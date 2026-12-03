@@ -1,0 +1,63 @@
+import fs from "node:fs";
+import http from "node:http";
+import path from "node:path";
+import cors from "cors";
+import express from "express";
+import { Server as SocketIOServer } from "socket.io";
+import { createApiRouter } from "./api/routes.js";
+import { env } from "./config/env.js";
+import { initDatabase } from "./database/db.js";
+import { loadKnowledge } from "./knowledge/loader.js";
+import { processCustomerMessage } from "./llm/deepseek.js";
+import { logger } from "./utils/logger.js";
+import { getWaState, startWhatsApp } from "./whatsapp/client.js";
+import { registerMessageProcessor } from "./whatsapp/messageHandler.js";
+
+initDatabase();
+loadKnowledge();
+registerMessageProcessor(processCustomerMessage);
+
+const app = express();
+const server = http.createServer(app);
+
+export const io = new SocketIOServer(server, {
+  cors: {
+    origin: "*",
+    methods: ["GET", "POST", "PUT", "PATCH", "DELETE"],
+  },
+});
+
+app.use(cors());
+app.use(express.json());
+app.use("/api", createApiRouter(io));
+
+io.on("connection", (socket) => {
+  logger.info({ socketId: socket.id }, "Dashboard client connected");
+  const waState = getWaState();
+  socket.emit("wa:status", {
+    status: waState.status,
+    phone: waState.phone,
+    name: waState.name,
+  });
+  if (waState.status === "qr" && waState.qr) {
+    socket.emit("wa:qr", { qr: waState.qr });
+  }
+
+  socket.on("disconnect", () => {
+    logger.debug({ socketId: socket.id }, "Dashboard client disconnected");
+  });
+});
+
+// Serve React Vite static build in production
+const clientDistPath = path.join(env.rootDir, "client", "dist");
+if (env.nodeEnv === "production" && fs.existsSync(clientDistPath)) {
+  app.use(express.static(clientDistPath));
+  app.get("*", (_req, res) => {
+    res.sendFile(path.join(clientDistPath, "index.html"));
+  });
+}
+
+server.listen(env.port, () => {
+  logger.info(`Server running on http://localhost:${env.port}`);
+  void startWhatsApp(io);
+});

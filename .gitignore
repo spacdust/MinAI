@@ -1,0 +1,28 @@
+# Dependencies
+node_modules/
+server/node_modules/
+client/node_modules/
+
+# Build outputs & TS caches
+dist/
+server/dist/
+client/dist/
+*.tsbuildinfo
+
+# Environment & Runtime Data
+.env
+.env.*
+data/
+*.db
+*.db-shm
+*.db-wal
+
+# Store-specific Knowledge (kept local, not pushed)
+knowledge/*
+!knowledge/.gitkeep
+
+# Logs & OS
+logs/
+*.log
+.DS_Store
+Thumbs.db

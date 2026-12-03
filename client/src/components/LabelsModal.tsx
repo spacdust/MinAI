@@ -1,0 +1,217 @@
+import { useState } from "react";
+import { Pencil, Plus, RefreshCw, Trash2, X } from "lucide-react";
+import { Button } from "@/components/ui/button";
+import { Input } from "@/components/ui/input";
+import { useToast } from "@/components/ui/toast";
+import { api } from "@/services/api";
+import { getLabelColorHex, WA_LABEL_COLORS } from "@/utils/labels";
+import type { WaLabel } from "@/types";
+
+interface LabelsModalProps {
+  open: boolean;
+  onClose: () => void;
+  labels: WaLabel[];
+}
+
+export function LabelsModal({ open, onClose, labels }: LabelsModalProps) {
+  const { toast } = useToast();
+  const [editingId, setEditingId] = useState<string | null>(null);
+  const [name, setName] = useState("");
+  const [color, setColor] = useState(1);
+  const [submitting, setSubmitting] = useState(false);
+  const [syncing, setSyncing] = useState(false);
+
+  if (!open) return null;
+
+  const resetForm = () => {
+    setEditingId(null);
+    setName("");
+    setColor(0);
+  };
+
+  const handleSubmit = async (e: React.FormEvent) => {
+    e.preventDefault();
+    const clean = name.trim();
+    if (!clean || submitting) return;
+    setSubmitting(true);
+    try {
+      if (editingId) {
+        await api.updateLabel(editingId, clean, color);
+        toast({ type: "success", title: `Daftar "${clean}" diperbarui` });
+      } else {
+        await api.createLabel(clean, color);
+        toast({ type: "success", title: `Daftar "${clean}" dibuat & disinkronkan ke WA` });
+      }
+      resetForm();
+    } catch (err) {
+      toast({
+        type: "error",
+        title: "Gagal menyimpan daftar",
+        description: err instanceof Error ? err.message : undefined,
+      });
+    } finally {
+      setSubmitting(false);
+    }
+  };
+
+  const handleSyncFromWa = async () => {
+    setSyncing(true);
+    try {
+      const res = await api.syncLabels();
+      toast({
+        type: "success",
+        title: `Sinkronisasi selesai (${res.labels.length} daftar)`,
+        description: "Daftar dari WhatsApp HP & WA Web berhasil ditarik.",
+      });
+    } catch (err) {
+      toast({
+        type: "error",
+        title: "Gagal sinkron dari WA",
+        description: err instanceof Error ? err.message : undefined,
+      });
+    } finally {
+      setSyncing(false);
+    }
+  };
+
+  const handleDelete = async (label: WaLabel) => {
+    try {
+      await api.deleteLabel(label.id);
+      if (editingId === label.id) resetForm();
+      toast({ type: "info", title: `Daftar "${label.name}" dihapus` });
+    } catch (err) {
+      toast({
+        type: "error",
+        title: "Gagal menghapus daftar",
+        description: err instanceof Error ? err.message : undefined,
+      });
+    }
+  };
+
+  return (
+    <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/50 p-4">
+      <div className="w-full max-w-md rounded-xl border border-border bg-card p-5 text-card-foreground shadow-xl">
+        <div className="flex items-center justify-between border-b border-border pb-3">
+          <div>
+            <h3 className="text-sm font-semibold">Kelola Daftar WhatsApp</h3>
+            <p className="text-xs text-muted-foreground">
+              Perubahan daftar otomatis tersinkron ke WhatsApp HP &amp; WA Web.
+            </p>
+          </div>
+          <div className="flex items-center gap-1">
+            <Button
+              type="button"
+              size="sm"
+              variant="outline"
+              onClick={() => void handleSyncFromWa()}
+              disabled={syncing}
+              className="h-7 gap-1.5 text-xs"
+            >
+              <RefreshCw className={`h-3 w-3 ${syncing ? "animate-spin" : ""}`} />
+              {syncing ? "Menyinkronkan..." : "Sinkron dari WA"}
+            </Button>
+            <button
+              type="button"
+              onClick={onClose}
+              className="rounded p-1 text-muted-foreground hover:bg-accent hover:text-foreground"
+            >
+              <X className="h-4 w-4" />
+            </button>
+          </div>
+        </div>
+
+        {/* Form Create / Edit */}
+        <form onSubmit={handleSubmit} className="mt-4 space-y-3 rounded-lg border border-border bg-secondary/20 p-3">
+          <div className="flex items-center justify-between">
+            <span className="text-xs font-semibold">
+              {editingId ? "Ubah Daftar" : "Tambah Daftar Baru"}
+            </span>
+            {editingId && (
+              <button
+                type="button"
+                onClick={resetForm}
+                className="text-xs text-muted-foreground underline hover:text-foreground"
+              >
+                Batal ubah
+              </button>
+            )}
+          </div>
+
+          <Input
+            value={name}
+            onChange={(e) => setName(e.target.value)}
+            placeholder="Contoh: Orderan baru, Prospek, Lunas..."
+          />
+
+          <div className="space-y-1.5">
+            <span className="text-[11px] text-muted-foreground">Pilih Warna:</span>
+            <div className="flex flex-wrap gap-1.5">
+              {WA_LABEL_COLORS.slice(0, 12).map((hex, idx) => (
+                <button
+                  key={hex}
+                  type="button"
+                  onClick={() => setColor(idx)}
+                  style={{ backgroundColor: hex }}
+                  className={`h-5 w-5 rounded-full transition-transform ${
+                    color === idx ? "scale-110 ring-2 ring-foreground ring-offset-2 ring-offset-card" : ""
+                  }`}
+                />
+              ))}
+            </div>
+          </div>
+
+          <Button type="submit" size="sm" className="w-full" disabled={submitting || !name.trim()}>
+            <Plus className="h-3.5 w-3.5" />
+            {editingId ? "Simpan Perubahan" : "Buat Daftar Baru"}
+          </Button>
+        </form>
+
+        {/* List Existing */}
+        <div className="mt-4 max-h-60 space-y-1.5 overflow-y-auto">
+          {labels.length === 0 ? (
+            <p className="py-6 text-center text-xs text-muted-foreground">
+              Belum ada daftar tersinkron. Buat daftar baru di atas atau buat dari HP.
+            </p>
+          ) : (
+            labels.map((label) => (
+              <div
+                key={label.id}
+                className="flex items-center justify-between rounded-md border border-border px-3 py-2"
+              >
+                <div className="flex items-center gap-2.5">
+                  <span
+                    className="h-3 w-3 shrink-0 rounded-full"
+                    style={{ backgroundColor: getLabelColorHex(label.color) }}
+                  />
+                  <span className="text-sm font-medium">{label.name}</span>
+                </div>
+                <div className="flex items-center gap-1">
+                  <button
+                    type="button"
+                    title="Ubah daftar"
+                    onClick={() => {
+                      setEditingId(label.id);
+                      setName(label.name);
+                      setColor(label.color);
+                    }}
+                    className="rounded p-1.5 text-muted-foreground hover:bg-accent hover:text-foreground"
+                  >
+                    <Pencil className="h-3.5 w-3.5" />
+                  </button>
+                  <button
+                    type="button"
+                    title="Hapus daftar"
+                    onClick={() => void handleDelete(label)}
+                    className="rounded p-1.5 text-muted-foreground hover:bg-destructive/10 hover:text-destructive"
+                  >
+                    <Trash2 className="h-3.5 w-3.5" />
+                  </button>
+                </div>
+              </div>
+            ))
+          )}
+        </div>
+      </div>
+    </div>
+  );
+}

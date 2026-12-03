@@ -1,0 +1,43 @@
+import { useEffect, useState } from "react";
+import { cn } from "@/lib/utils";
+
+interface LeadAvatarProps {
+  name: string;
+  avatarUrl?: string | null;
+  size?: "sm" | "md";
+  className?: string;
+}
+
+export function LeadAvatar({ name, avatarUrl, size = "md", className }: LeadAvatarProps) {
+  const [imgError, setImgError] = useState(false);
+
+  useEffect(() => {
+    setImgError(false);
+  }, [avatarUrl]);
+
+  const sizeClass = size === "sm" ? "h-8 w-8 text-xs" : "h-9 w-9 text-xs";
+  const initials = name.slice(0, 2).toUpperCase();
+
+  if (avatarUrl && !imgError) {
+    return (
+      <img
+        src={avatarUrl}
+        alt={name}
+        onError={() => setImgError(true)}
+        className={cn("shrink-0 rounded-full object-cover", sizeClass, className)}
+      />
+    );
+  }
+
+  return (
+    <div
+      className={cn(
+        "flex shrink-0 items-center justify-center rounded-full bg-primary/15 font-semibold text-primary",
+        sizeClass,
+        className
+      )}
+    >
+      {initials}
+    </div>
+  );
+}

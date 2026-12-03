@@ -1,0 +1,103 @@
+import type { ChatCompletionMessageParam } from "openai/resources/chat/completions";
+import { labelRepo, settingsRepo, type Lead, type Message } from "../database/repositories.js";
+import { getKnowledge } from "../knowledge/loader.js";
+
+export function buildStaticSystemPrompt(): string {
+  const { systemRules, products, faq } = getKnowledge();
+
+  return [
+    "=== ATURAN FORMAT WHATSAPP (WAJIB) ===",
+    "- Untuk menebalkan teks di WhatsApp, gunakan SATU tanda bintang: *teks* (contoh: *FREE ONGKIR*). DILARANG menggunakan **dua bintang** (**teks**) atau heading Markdown (#).",
+    "- Gunakan _miring_ untuk teks miring dan ~coret~ untuk teks dicoret.",
+    "- Selalu ikuti identitas CS, nama toko, dan daftar produk TERBARU di bawah ini; abaikan jika di riwayat chat lama pernah tertulis nama CS atau produk berbeda.",
+    "",
+    "=== ATURAN & PERSONA CS ===",
+    systemRules,
+    "",
+    "=== PRODUCT KNOWLEDGE ===",
+    products,
+    "",
+    "=== FAQ ===",
+    faq,
+  ].join("\n");
+}
+
+export function buildDynamicLeadContext(lead: Lead, latestText: string): string {
+  const { adsMapping } = getKnowledge();
+  const matchedCampaign = adsMapping.find(
+    (c) =>
+      (lead.ad_title && lead.ad_title.toLowerCase().includes(c.adName.toLowerCase())) ||
+      (c.keyword && latestText.toLowerCase().includes(c.keyword.toLowerCase()))
+  );
+
+  const lines = [
+    "=== KONTEKS CUSTOMER SAAT INI ===",
+    `Nama Customer: ${lead.custom_name ?? lead.push_name ?? "Belum diketahui"}`,
+    `Nomor WA: ${lead.phone}`,
+    `Status Funnel: ${lead.status}`,
+  ];
+
+  if (lead.ad_title || lead.ad_source) {
+    lines.push(`Asal Iklan FB: ${lead.ad_title ?? "-"} (${lead.ad_source ?? "FB Ads"})`);
+  }
+  if (matchedCampaign) {
+    lines.push(`Konteks Promo Iklan: ${matchedCampaign.context}`);
+  }
+
+  const availableLabels = labelRepo.listActive();
+  if (availableLabels.length > 0) {
+    lines.push(`Daftar WA Tersedia: ${availableLabels.map((l) => l.name).join(", ")}`);
+  }
+
+  if (settingsRepo.get("auto_use_customer_phone") !== "false") {
+    lines.push(
+      `Aturan No. WA Order: Nomor WA pelanggan sudah diketahui otomatis (${lead.phone}). JANGAN minta pelanggan mengetik ulang No. WA pada format order — gunakan langsung nomor tersebut saat konfirmasi dan saat memanggil save_order (kecuali pelanggan menyebutkan nomor penerima lain).`
+    );
+  }
+
+  if (settingsRepo.get("auto_handover_on_order") !== "false") {
+    lines.push(
+      `Aturan Order Lengkap: Setelah data order lengkap dan kamu memanggil save_order, sampaikan ke pelanggan bahwa data pesanan sudah dicatat dan chat segera diteruskan ke tim admin untuk konfirmasi & pengiriman.`
+    );
+  }
+
+  if (settingsRepo.get("auto_escalate_unknown") !== "false") {
+    lines.push(
+      `Aturan Pertanyaan di Luar Knowledge/FAQ: Jika pelanggan bertanya hal yang TIDAK ada jawabannya di Product Knowledge maupun FAQ (misal: area luar jangkauan, permintaan khusus, komplain, atau stok/harga yang tidak tercantum), JANGAN mengarang jawaban — sampaikan dengan sopan akan dibantu oleh admin lalu segera panggil tool escalate_to_human.`
+    );
+  } else {
+    lines.push(
+      `Aturan Pertanyaan di Luar Knowledge/FAQ: Jika ada pertanyaan yang tidak tercantum di Product Knowledge maupun FAQ, sampaikan dengan sopan bahwa informasi tersebut belum tersedia tanpa mengarang jawaban.`
+    );
+  }
+
+  return lines.join("\n");
+}
+
+export function buildDeepSeekMessages(
+  lead: Lead,
+  recentMessages: Message[],
+  latestText: string
+): ChatCompletionMessageParam[] {
+  const result: ChatCompletionMessageParam[] = [
+    { role: "system", content: buildStaticSystemPrompt() },
+    { role: "system", content: buildDynamicLeadContext(lead, latestText) },
+  ];
+
+  for (const msg of recentMessages) {
+    if (msg.sender_type === "customer") {
+      const prev = result[result.length - 1];
+      if (prev && prev.role === "user" && typeof prev.content === "string") {
+        prev.content = `${prev.content}\n${msg.content}`;
+      } else {
+        result.push({ role: "user", content: msg.content });
+      }
+    } else if (msg.sender_type === "bot") {
+      result.push({ role: "assistant", content: msg.content });
+    } else {
+      result.push({ role: "assistant", content: `[Admin Manusia]: ${msg.content}` });
+    }
+  }
+
+  return result;
+}
