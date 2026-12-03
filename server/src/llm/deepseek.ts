@@ -2,12 +2,16 @@ import OpenAI from "openai";
 import type { ChatCompletionMessageParam } from "openai/resources/chat/completions";
 import type { Server as SocketIOServer } from "socket.io";
 import { env } from "../config/env.js";
-import { leadRepo, messageRepo, settingsRepo } from "../database/repositories.js";
+import { leadRepo, messageRepo, settingsRepo, type Lead } from "../database/repositories.js";
 import { logger } from "../utils/logger.js";
-import { sendWhatsAppText } from "../whatsapp/client.js";
+import { sendWhatsAppImage, sendWhatsAppText } from "../whatsapp/client.js";
 import type { DebouncedPayload } from "../whatsapp/debouncer.js";
-import { buildDeepSeekMessages, buildStaticSystemPrompt } from "./promptBuilder.js";
-import { DEEPSEEK_TOOLS, executeToolCall } from "./tools.js";
+import {
+  buildDeepSeekMessages,
+  buildDynamicLeadContext,
+  buildStaticSystemPrompt,
+} from "./promptBuilder.js";
+import { DEEPSEEK_TOOLS, executeToolCall, type PendingProductImage } from "./tools.js";
 
 export const DEFAULT_DEEPSEEK_BASE_URL = "https://api.deepseek.com";
 
@@ -127,6 +131,7 @@ export async function processCustomerMessage(
 
   let totalTokens = 0;
   let finalReply = "";
+  const pendingImages: PendingProductImage[] = [];
 
   try {
     for (let round = 0; round < 3; round++) {
@@ -150,7 +155,7 @@ export async function processCustomerMessage(
           const toolResult = await executeToolCall(
             tc.function.name,
             tc.function.arguments,
-            { lead, io }
+            { lead, io, pendingImages }
           );
           messages.push({
             role: "tool",
@@ -165,21 +170,55 @@ export async function processCustomerMessage(
       break;
     }
 
-    if (!finalReply) {
+    if (!finalReply && pendingImages.length === 0) {
       logger.warn({ leadId: lead.id }, "DeepSeek returned empty response");
       return;
     }
 
-    const waMessageId = await sendWhatsAppText(payload.jid, finalReply, true);
-    const savedReply = messageRepo.create({
-      leadId: lead.id,
-      waMessageId,
-      senderType: "bot",
-      content: finalReply,
-      tokensUsed: totalTokens,
-    });
+    if (pendingImages.length > 0) {
+      const firstImg = pendingImages[0];
+      const waMessageId = await sendWhatsAppImage(
+        payload.jid,
+        firstImg.buffer,
+        finalReply || undefined
+      );
+      const savedReply = messageRepo.create({
+        leadId: lead.id,
+        waMessageId,
+        senderType: "bot",
+        messageType: "image",
+        content: finalReply || "📷 Foto",
+        mediaUrl: firstImg.mediaUrl,
+        mediaMime: firstImg.mediaMime,
+        tokensUsed: totalTokens,
+      });
+      io.emit("chat:message", { leadId: lead.id, message: savedReply });
 
-    io.emit("chat:message", { leadId: lead.id, message: savedReply });
+      for (const extraImg of pendingImages.slice(1)) {
+        const extraId = await sendWhatsAppImage(payload.jid, extraImg.buffer);
+        const savedExtra = messageRepo.create({
+          leadId: lead.id,
+          waMessageId: extraId,
+          senderType: "bot",
+          messageType: "image",
+          content: "📷 Foto",
+          mediaUrl: extraImg.mediaUrl,
+          mediaMime: extraImg.mediaMime,
+        });
+        io.emit("chat:message", { leadId: lead.id, message: savedExtra });
+      }
+    } else {
+      const waMessageId = await sendWhatsAppText(payload.jid, finalReply, true);
+      const savedReply = messageRepo.create({
+        leadId: lead.id,
+        waMessageId,
+        senderType: "bot",
+        messageType: "text",
+        content: finalReply,
+        tokensUsed: totalTokens,
+      });
+      io.emit("chat:message", { leadId: lead.id, message: savedReply });
+    }
     logger.info(
       { leadId: lead.id, model, tokensUsed: totalTokens },
       "DeepSeek reply sent via WhatsApp"
@@ -187,4 +226,106 @@ export async function processCustomerMessage(
   } catch (err) {
     logger.error({ err, leadId: lead.id }, "Error processing message with DeepSeek");
   }
+}
+
+export async function generateFollowUpMessage(
+  lead: Lead,
+  layerIndex: number,
+  guideline?: string
+): Promise<{ text: string; tokensUsed: number }> {
+  const { apiKey, baseURL, model } = resolveLlmConfig();
+  if (!apiKey) {
+    throw new Error("API Key LLM belum diisi");
+  }
+
+  const client = createLlmClient(apiKey, baseURL);
+  const recentMessages = messageRepo.getRecentForContext(lead.id, 14);
+  const history: ChatCompletionMessageParam[] = recentMessages.map((m) => ({
+    role: m.sender_type === "customer" ? "user" : "assistant",
+    content: m.content,
+  }));
+
+  const messages: ChatCompletionMessageParam[] = [
+    { role: "system", content: buildStaticSystemPrompt() },
+    { role: "system", content: buildDynamicLeadContext(lead, "") },
+    ...history,
+    {
+      role: "system",
+      content: [
+        `=== TUGAS FOLLOW-UP LAYER #${layerIndex + 1} ===`,
+        "Pelanggan belum membalas chat terakhirmu.",
+        "Buat 1 pesan follow-up WhatsApp yang singkat (1-3 kalimat), ramah, natural, dan langsung nyambung dengan konteks/pertanyaan terakhir pelanggan.",
+        "Jangan mengulang salam pembuka panjang atau daftar harga lengkap kecuali memang relevan dengan konteks terakhir.",
+        guideline?.trim()
+          ? `Arahan khusus layer ini: ${guideline.trim()}`
+          : "Tanyakan dengan ramah apakah ada yang masih ingin ditanyakan atau mau dilanjutkan ke pemesanan.",
+      ].join("\n"),
+    },
+  ];
+
+  const response = await client.chat.completions.create({
+    model,
+    messages,
+    temperature: 0.5,
+    max_tokens: 220,
+  });
+
+  const text = formatForWhatsApp(response.choices[0]?.message?.content ?? "");
+  return {
+    text,
+    tokensUsed: response.usage?.total_tokens ?? 0,
+  };
+}
+
+export async function generateCrmMessage(
+  contactName: string,
+  phone: string,
+  dayNumber: number,
+  guideline?: string,
+  lead?: Lead
+): Promise<{ text: string; tokensUsed: number }> {
+  const { apiKey, baseURL, model } = resolveLlmConfig();
+  if (!apiKey) {
+    throw new Error("API Key LLM belum diisi");
+  }
+
+  const client = createLlmClient(apiKey, baseURL);
+  const recentMessages = lead ? messageRepo.getRecentForContext(lead.id, 10) : [];
+  const history: ChatCompletionMessageParam[] = recentMessages.map((m) => ({
+    role: m.sender_type === "customer" ? "user" : "assistant",
+    content: m.content,
+  }));
+
+  const messages: ChatCompletionMessageParam[] = [
+    { role: "system", content: buildStaticSystemPrompt() },
+    ...(lead
+      ? [{ role: "system" as const, content: buildDynamicLeadContext(lead, "") }]
+      : []),
+    ...history,
+    {
+      role: "system",
+      content: [
+        `=== TUGAS CRM REPEAT ORDER (HARI KE-${dayNumber}) ===`,
+        `Nama Customer: ${contactName || "Kak"} (${phone})`,
+        `Ini adalah pesan CRM berkala hari ke-${dayNumber} setelah pembelian/interaksi terakhir.`,
+        "Buat 1 pesan WhatsApp yang hangat, personal, singkat (1-3 kalimat), tidak terasa seperti spam robot, dan sesuai gaya bahasa CS toko.",
+        guideline?.trim()
+          ? `Arahan khusus CRM tahap ini: ${guideline.trim()}`
+          : "Sapa dengan ramah dan tanyakan kabar atau tawarkan repeat order.",
+      ].join("\n"),
+    },
+  ];
+
+  const response = await client.chat.completions.create({
+    model,
+    messages,
+    temperature: 0.6,
+    max_tokens: 220,
+  });
+
+  const text = formatForWhatsApp(response.choices[0]?.message?.content ?? "");
+  return {
+    text,
+    tokensUsed: response.usage?.total_tokens ?? 0,
+  };
 }

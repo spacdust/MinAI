@@ -1,6 +1,12 @@
 import fs from "node:fs";
 import path from "node:path";
-import { downloadMediaMessage, type WAMessage, type WASocket } from "@whiskeysockets/baileys";
+import {
+  downloadContentFromMessage,
+  downloadMediaMessage,
+  type MediaType,
+  type WAMessage,
+  type WASocket,
+} from "@whiskeysockets/baileys";
 import { env } from "../config/env.js";
 import { logger } from "../utils/logger.js";
 
@@ -51,14 +57,77 @@ export function saveOutgoingMediaBuffer(
   return `/api/media/${fileName}`;
 }
 
+async function streamToBuffer(stream: AsyncIterable<Uint8Array>): Promise<Buffer> {
+  const chunks: Buffer[] = [];
+  for await (const chunk of stream) {
+    chunks.push(Buffer.from(chunk));
+  }
+  return Buffer.concat(chunks);
+}
+
+async function downloadViaContentFallback(msg: WAMessage): Promise<Buffer | null> {
+  const m = msg.message;
+  if (!m) return null;
+
+  const candidates: Array<{ type: MediaType; media: unknown }> = [
+    { type: "sticker", media: m.stickerMessage },
+    { type: "image", media: m.imageMessage },
+    { type: "video", media: m.videoMessage },
+    { type: "audio", media: m.audioMessage },
+    { type: "document", media: m.documentMessage },
+  ];
+
+  let lastErr: unknown = null;
+  for (const item of candidates) {
+    const media = item.media as
+      | { mediaKey?: Uint8Array | null; directPath?: string | null; url?: string | null }
+      | null
+      | undefined;
+    if (!media || (!media.url && !(media.directPath && media.mediaKey))) continue;
+
+    const attempts: Array<Parameters<typeof downloadContentFromMessage>> = [];
+    if (media.url && media.mediaKey) {
+      attempts.push([
+        { mediaKey: media.mediaKey, url: media.url },
+        item.type,
+      ]);
+    }
+    if (media.directPath && media.mediaKey) {
+      attempts.push([
+        { mediaKey: media.mediaKey, directPath: media.directPath },
+        item.type,
+        { host: "mmg.whatsapp.net" } as never,
+      ]);
+    }
+
+    for (const [dlArg, dlType, dlOpts] of attempts) {
+      try {
+        const stream = await downloadContentFromMessage(dlArg, dlType, dlOpts);
+        const buf = await streamToBuffer(stream);
+        if (buf.length > 0) return buf;
+      } catch (err) {
+        lastErr = err;
+      }
+    }
+  }
+
+  if (lastErr) throw lastErr;
+  return null;
+}
+
 export async function saveIncomingMedia(
   msg: WAMessage,
   sock: WASocket | null,
   mimeType?: string | null,
   originalName?: string | null
 ): Promise<string | null> {
+  let buffer: Buffer | null = null;
+  let primaryErrMsg: string | null = null;
+  let primaryCause: string | null = null;
+  let fallbackErrMsg: string | null = null;
+  let fallbackCause: string | null = null;
   try {
-    const buffer = await downloadMediaMessage(
+    buffer = await downloadMediaMessage(
       msg,
       "buffer",
       {},
@@ -69,15 +138,61 @@ export async function saveIncomingMedia(
           }
         : undefined
     );
+  } catch (primaryErr) {
+    primaryErrMsg = primaryErr instanceof Error ? primaryErr.message : String(primaryErr);
+    const pCause = (primaryErr as { cause?: unknown })?.cause;
+    if (pCause) {
+      primaryCause = pCause instanceof Error ? `${pCause.message} (${(pCause as { code?: string }).code ?? ""})` : String(pCause);
+    }
+    try {
+      buffer = await downloadViaContentFallback(msg);
+    } catch (fallbackErr) {
+      fallbackErrMsg = fallbackErr instanceof Error ? fallbackErr.message : String(fallbackErr);
+      const fCause = (fallbackErr as { cause?: unknown })?.cause;
+      if (fCause) {
+        fallbackCause = fCause instanceof Error ? `${fCause.message} (${(fCause as { code?: string }).code ?? ""})` : String(fCause);
+      }
+    }
+  }
 
-    const ext = guessExt(mimeType, originalName);
-    const fileName = `${Date.now()}-${Math.random().toString(36).slice(2, 8)}.${ext}`;
-    const targetPath = path.join(getMediaDir(), fileName);
-    fs.writeFileSync(targetPath, buffer);
-
-    return `/api/media/${fileName}`;
-  } catch (err) {
-    logger.warn({ err, msgId: msg.key.id }, "Failed to download WA media");
+  if (!buffer || buffer.length === 0) {
+    const stickerKeys = msg.message?.stickerMessage
+      ? Object.keys(msg.message.stickerMessage)
+      : [];
+    logger.warn(
+      { msgId: msg.key.id, primaryErrMsg, primaryCause, fallbackErrMsg, fallbackCause, stickerKeys },
+      "Failed to download WA media"
+    );
+    try {
+      fs.writeFileSync(
+        path.join(env.rootDir, "data", "last-media-error.json"),
+        JSON.stringify(
+          {
+            at: new Date().toISOString(),
+            msgId: msg.key.id,
+            primaryErrMsg,
+            primaryCause,
+            fallbackErrMsg,
+            fallbackCause,
+            stickerKeys,
+            urlHost: msg.message?.stickerMessage?.url
+              ? new URL(msg.message.stickerMessage.url).hostname
+              : null,
+          },
+          null,
+          2
+        )
+      );
+    } catch {
+      // ignore debug write failure
+    }
     return null;
   }
+
+  const ext = guessExt(mimeType, originalName);
+  const fileName = `${Date.now()}-${Math.random().toString(36).slice(2, 8)}.${ext}`;
+  const targetPath = path.join(getMediaDir(), fileName);
+  fs.writeFileSync(targetPath, buffer);
+
+  return `/api/media/${fileName}`;
 }

@@ -6,81 +6,78 @@ import { Card, CardContent, CardHeader, CardTitle } from "@/components/ui/card";
 import { Input } from "@/components/ui/input";
 import { SegmentedControl } from "@/components/ui/segmented-control";
 import { useToast } from "@/components/ui/toast";
+import { getSocket } from "@/lib/socket";
 import { api } from "@/services/api";
-import { LEAD_STATUS_LABELS, ORDER_STATUS_LABELS } from "@/utils/labels";
-import type { Lead, LeadStatus, Order, OrderStatus } from "@/types";
+import { getLabelColorHex, LEAD_STATUS_LABELS } from "@/utils/labels";
+import type { Lead, LeadStatus, Order } from "@/types";
 
 interface LeadsOrdersPageProps {
   onOrderUpdated: (order: Order) => void;
 }
 
-export function LeadsOrdersPage({ onOrderUpdated }: LeadsOrdersPageProps) {
+export function LeadsOrdersPage(_props: LeadsOrdersPageProps) {
   const { toast } = useToast();
-  const [tab, setTab] = useState<"leads" | "orders">("leads");
-  const [savingLeadId, setSavingLeadId] = useState<number | null>(null);
   const [search, setSearch] = useState("");
   const [dateRange, setDateRange] = useState<"today" | "7d" | "all">("all");
   const [statusFilter, setStatusFilter] = useState("ALL");
   const [page, setPage] = useState(1);
 
   const [leads, setLeads] = useState<Lead[]>([]);
-  const [orders, setOrders] = useState<Order[]>([]);
   const [total, setTotal] = useState(0);
   const [totalPages, setTotalPages] = useState(1);
+  const [savingLeadId, setSavingLeadId] = useState<number | null>(null);
 
   const fetchData = useCallback(async () => {
-    if (tab === "leads") {
-      const res = await api.getLeads({
-        search: search || undefined,
-        status: statusFilter !== "ALL" ? statusFilter : undefined,
-        dateRange,
-        page,
-        limit: 25,
-      });
-      setLeads(res.leads);
-      setTotal(res.total);
-      setTotalPages(res.totalPages);
-    } else {
-      const res = await api.getOrders({
-        search: search || undefined,
-        status: statusFilter !== "ALL" ? statusFilter : undefined,
-        dateRange,
-        page,
-        limit: 25,
-      });
-      setOrders(res.orders);
-      setTotal(res.total);
-      setTotalPages(res.totalPages);
-    }
-  }, [tab, search, statusFilter, dateRange, page]);
+    const res = await api.getLeads({
+      search: search || undefined,
+      status: statusFilter !== "ALL" ? statusFilter : undefined,
+      dateRange,
+      page,
+      limit: 15,
+    });
+    setLeads(res.leads);
+    setTotal(res.total);
+    setTotalPages(Math.max(1, res.totalPages));
+  }, [search, statusFilter, dateRange, page]);
 
   useEffect(() => {
-    const timer = setTimeout(() => {
-      void fetchData();
-    }, 200);
-    return () => clearTimeout(timer);
+    void fetchData();
   }, [fetchData]);
 
-  const handleTabChange = (nextTab: "leads" | "orders") => {
-    setTab(nextTab);
-    setStatusFilter("ALL");
-    setPage(1);
-  };
+  useEffect(() => {
+    const socket = getSocket();
+    let timer: ReturnType<typeof setTimeout> | null = null;
+    const scheduleRefresh = () => {
+      if (timer) clearTimeout(timer);
+      timer = setTimeout(() => {
+        void fetchData();
+      }, 200);
+    };
 
-  const handleStatusChange = async (orderId: number, status: OrderStatus) => {
-    const res = await api.updateOrderStatus(orderId, status);
-    onOrderUpdated(res.order);
-    setOrders((prev) => prev.map((o) => (o.id === orderId ? res.order : o)));
-  };
+    socket.on("lead:updated", scheduleRefresh);
+    socket.on("lead:deleted", scheduleRefresh);
+    socket.on("labels:updated", scheduleRefresh);
+    socket.on("history:synced", scheduleRefresh);
+    socket.on("data:cleared", scheduleRefresh);
+    socket.on("connect", scheduleRefresh);
+
+    return () => {
+      if (timer) clearTimeout(timer);
+      socket.off("lead:updated", scheduleRefresh);
+      socket.off("lead:deleted", scheduleRefresh);
+      socket.off("labels:updated", scheduleRefresh);
+      socket.off("history:synced", scheduleRefresh);
+      socket.off("data:cleared", scheduleRefresh);
+      socket.off("connect", scheduleRefresh);
+    };
+  }, [fetchData]);
 
   const exportUrl = (() => {
     const qs = new URLSearchParams();
     if (search) qs.set("search", search);
     if (statusFilter !== "ALL") qs.set("status", statusFilter);
     qs.set("dateRange", dateRange);
-    return tab === "leads"
-      ? `/api/leads/export?${qs.toString()}`
-      : `/api/orders/export?${qs.toString()}`;
+    return `/api/leads/export?${qs.toString()}`;
   })();
 
   const vcfExportUrl = (() => {
@@ -115,28 +112,21 @@ export function LeadsOrdersPage({ onOrderUpdated }: LeadsOrdersPageProps) {
   return (
     <div className="space-y-4">
       <div className="flex flex-wrap items-center justify-between gap-3">
-        <SegmentedControl
-          value={tab}
-          onChange={handleTabChange}
-          options={[
-            { value: "leads", label: "Prospek Iklan FB" },
-            { value: "orders", label: "Pesanan Masuk" },
-          ]}
-        />
+        <div className="text-sm font-medium text-muted-foreground">
+          Total {total} kontak tersimpan
+        </div>
 
         <div className="flex items-center gap-2">
-          {tab === "leads" && (
-            <a href={vcfExportUrl} download>
-              <Button variant="outline" size="sm">
-                <UserPlus className="h-4 w-4" />
-                Unduh Kontak (.vcf)
-              </Button>
-            </a>
-          )}
+          <a href={vcfExportUrl} download>
+            <Button variant="outline" size="sm">
+              <UserPlus className="h-4 w-4" />
+              Unduh Kontak (.vcf)
+            </Button>
+          </a>
           <a href={exportUrl} download>
             <Button variant="outline" size="sm">
               <Download className="h-4 w-4" />
-              Unduh CSV ({tab === "leads" ? "Prospek" : "Pesanan"})
+              Unduh CSV
             </Button>
           </a>
         </div>
@@ -153,11 +143,7 @@ export function LeadsOrdersPage({ onOrderUpdated }: LeadsOrdersPageProps) {
                 setSearch(e.target.value);
                 setPage(1);
               }}
-              placeholder={
-                tab === "leads"
-                  ? "Cari nama, no. HP, kampanye FB..."
-                  : "Cari penerima, no. HP, produk, alamat..."
-              }
+              placeholder="Cari nama atau no. WhatsApp..."
               className="pl-8"
             />
           </div>
@@ -184,179 +170,120 @@ export function LeadsOrdersPage({ onOrderUpdated }: LeadsOrdersPageProps) {
             className="h-9 rounded-md border border-input bg-background px-3 text-xs font-medium focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring"
           >
             <option value="ALL">Semua Status</option>
-            {tab === "leads"
-              ? (Object.keys(LEAD_STATUS_LABELS) as LeadStatus[]).map((s) => (
-                  <option key={s} value={s}>
-                    {LEAD_STATUS_LABELS[s]}
-                  </option>
-                ))
-              : (Object.keys(ORDER_STATUS_LABELS) as OrderStatus[]).map((s) => (
-                  <option key={s} value={s}>
-                    {ORDER_STATUS_LABELS[s]}
-                  </option>
-                ))}
+            {(Object.keys(LEAD_STATUS_LABELS) as LeadStatus[]).map((s) => (
+              <option key={s} value={s}>
+                {LEAD_STATUS_LABELS[s]}
+              </option>
+            ))}
           </select>
         </CardContent>
       </Card>
 
-      {tab === "leads" ? (
-        <Card>
-          <CardHeader className="flex flex-row items-center justify-between">
-            <CardTitle>Daftar Prospek ({total})</CardTitle>
-          </CardHeader>
-          <CardContent className="overflow-x-auto">
-            <table className="w-full text-left text-sm">
-              <thead className="border-b border-border text-xs text-muted-foreground">
+      <Card>
+        <CardHeader className="flex flex-row items-center justify-between">
+          <CardTitle>List Kontak ({total})</CardTitle>
+        </CardHeader>
+        <CardContent className="overflow-x-auto">
+          <table className="w-full text-left text-sm">
+            <thead className="border-b border-border text-xs text-muted-foreground">
+              <tr>
+                <th className="py-2 pr-4">Pelanggan</th>
+                <th className="py-2 pr-4">No. WA</th>
+                <th className="py-2 pr-4">Daftar / Label WA</th>
+                <th className="py-2 pr-4">Tahap</th>
+                <th className="py-2 pr-4">Mode</th>
+                <th className="py-2 text-right">Kontak WA</th>
+              </tr>
+            </thead>
+            <tbody className="divide-y divide-border">
+              {leads.length === 0 ? (
                 <tr>
-                  <th className="py-2 pr-4">Pelanggan</th>
-                  <th className="py-2 pr-4">No. WA</th>
-                  <th className="py-2 pr-4">Sumber Iklan FB</th>
-                  <th className="py-2 pr-4">Tahap</th>
-                  <th className="py-2 pr-4">Mode</th>
-                  <th className="py-2 text-right">Kontak WA</th>
+                  <td colSpan={6} className="py-8 text-center text-muted-foreground">
+                    Tidak ada data kontak sesuai filter.
+                  </td>
                 </tr>
-              </thead>
-              <tbody className="divide-y divide-border">
-                {leads.length === 0 ? (
-                  <tr>
-                    <td colSpan={6} className="py-8 text-center text-muted-foreground">
-                      Tidak ada data prospek sesuai filter.
+              ) : (
+                leads.map((l) => (
+                  <tr key={l.id}>
+                    <td className="py-2.5 pr-4 font-medium">
+                      {l.custom_name || l.push_name || "-"}
                     </td>
-                  </tr>
-                ) : (
-                  leads.map((l) => (
-                    <tr key={l.id}>
-                      <td className="py-2.5 pr-4 font-medium">
-                        {l.custom_name || l.push_name || "-"}
-                      </td>
-                      <td className="py-2.5 pr-4 font-mono text-xs">{l.phone}</td>
-                      <td className="py-2.5 pr-4 text-xs">{l.ad_title || l.ad_source || "Organik"}</td>
-                      <td className="py-2.5 pr-4">
-                        <Badge variant="outline">{LEAD_STATUS_LABELS[l.status]}</Badge>
-                      </td>
-                      <td className="py-2.5 pr-4">
-                        <Badge variant={l.is_paused ? "destructive" : "secondary"}>
-                          {l.is_paused ? "Dijeda" : "AI Aktif"}
-                        </Badge>
-                      </td>
-                      <td className="py-2.5 text-right">
-                        <Button
-                          type="button"
-                          size="sm"
-                          variant={l.contact_saved_at ? "secondary" : "outline"}
-                          disabled={savingLeadId === l.id}
-                          onClick={() => void handleSaveContact(l.id)}
-                          className="h-7 px-2.5 text-xs"
-                        >
-                          {l.contact_saved_at ? (
-                            <>
-                              <Check className="h-3.5 w-3.5 text-emerald-600" />
-                              Tersimpan
-                            </>
-                          ) : (
-                            <>
-                              <UserPlus className="h-3.5 w-3.5" />
-                              {savingLeadId === l.id ? "Menyimpan..." : "Simpan WA"}
-                            </>
-                          )}
-                        </Button>
-                      </td>
-                    </tr>
-                  ))
-                )}
-              </tbody>
-            </table>
-          </CardContent>
-        </Card>
-      ) : (
-        <Card>
-          <CardHeader className="flex flex-row items-center justify-between">
-            <CardTitle>Daftar Pesanan ({total})</CardTitle>
-          </CardHeader>
-          <CardContent className="overflow-x-auto">
-            <table className="w-full text-left text-sm">
-              <thead className="border-b border-border text-xs text-muted-foreground">
-                <tr>
-                  <th className="py-2 pr-4">Penerima</th>
-                  <th className="py-2 pr-4">Pesanan</th>
-                  <th className="py-2 pr-4">Alamat</th>
-                  <th className="py-2 pr-4">Status</th>
-                  <th className="py-2">Aksi</th>
-                </tr>
-              </thead>
-              <tbody className="divide-y divide-border">
-                {orders.length === 0 ? (
-                  <tr>
-                    <td colSpan={5} className="py-8 text-center text-muted-foreground">
-                      Tidak ada pesanan sesuai filter.
-                    </td>
-                  </tr>
-                ) : (
-                  orders.map((o) => (
-                    <tr key={o.id}>
-                      <td className="py-2.5 pr-4">
-                        <div className="font-medium">{o.customer_name}</div>
-                        <div className="font-mono text-xs text-muted-foreground">{o.phone}</div>
-                      </td>
-                      <td className="py-2.5 pr-4">{o.items_summary}</td>
-                      <td className="py-2.5 pr-4 text-xs">{o.address}</td>
-                      <td className="py-2.5 pr-4">
-                        <Badge
-                          variant={
-                            o.status === "CONFIRMED"
-                              ? "default"
-                              : o.status === "CANCELLED"
-                                ? "destructive"
-                                : "secondary"
-                          }
-                        >
-                          {ORDER_STATUS_LABELS[o.status]}
-                        </Badge>
-                      </td>
-                      <td className="py-2.5">
-                        <div className="flex gap-1.5">
-                          <Button
-                            size="sm"
-                            variant="outline"
-                            onClick={() => void handleStatusChange(o.id, "CONFIRMED")}
-                          >
-                            Konfirmasi
-                          </Button>
-                          <Button
-                            size="sm"
-                            variant="ghost"
-                            onClick={() => void handleStatusChange(o.id, "CANCELLED")}
-                          >
-                            Batalkan
-                          </Button>
+                    <td className="py-2.5 pr-4 font-mono text-xs">{l.phone}</td>
+                    <td className="py-2.5 pr-4">
+                      {(l.labels ?? []).length === 0 ? (
+                        <span className="text-xs text-muted-foreground">-</span>
+                      ) : (
+                        <div className="flex flex-wrap gap-1">
+                          {(l.labels ?? []).map((lb) => (
+                            <span
+                              key={lb.id}
+                              className="inline-flex items-center gap-1 rounded-full border border-border bg-secondary/70 px-2 py-0.5 text-[10px]"
+                            >
+                              <span
+                                className="h-1.5 w-1.5 rounded-full"
+                                style={{ backgroundColor: getLabelColorHex(lb.color) }}
+                              />
+                              {lb.name}
+                            </span>
+                          ))}
                         </div>
-                      </td>
-                    </tr>
-                  ))
-                )}
-              </tbody>
-            </table>
-          </CardContent>
-        </Card>
-      )}
+                      )}
+                    </td>
+                    <td className="py-2.5 pr-4">
+                      <Badge variant="outline">{LEAD_STATUS_LABELS[l.status]}</Badge>
+                    </td>
+                    <td className="py-2.5 pr-4">
+                      <Badge variant={l.is_paused ? "destructive" : "secondary"}>
+                        {l.is_paused ? "Dijeda" : "AI Aktif"}
+                      </Badge>
+                    </td>
+                    <td className="py-2.5 text-right">
+                      <Button
+                        type="button"
+                        size="sm"
+                        variant={l.contact_saved_at ? "secondary" : "outline"}
+                        disabled={savingLeadId === l.id}
+                        onClick={() => void handleSaveContact(l.id)}
+                        className="h-7 px-2.5 text-xs"
+                      >
+                        {l.contact_saved_at ? (
+                          <>
+                            <Check className="h-3.5 w-3.5 text-emerald-600" />
+                            Tersimpan
+                          </>
+                        ) : (
+                          <>
+                            <UserPlus className="h-3.5 w-3.5" />
+                            {savingLeadId === l.id ? "Menyimpan..." : "Simpan WA"}
+                          </>
+                        )}
+                      </Button>
+                    </td>
+                  </tr>
+                ))
+              )}
+            </tbody>
+          </table>
+        </CardContent>
+      </Card>
 
       {/* Pagination */}
       <div className="flex items-center justify-between text-xs text-muted-foreground">
         <span>
           Halaman {page} dari {totalPages} &bull; Total {total} data
         </span>
-        <div className="flex gap-2">
+        <div className="flex items-center gap-2">
           <Button
-            size="sm"
             variant="outline"
+            size="sm"
             disabled={page <= 1}
             onClick={() => setPage((p) => Math.max(1, p - 1))}
           >
             <ChevronLeft className="h-4 w-4" /> Sebelumnya
           </Button>
           <Button
-            size="sm"
             variant="outline"
+            size="sm"
             disabled={page >= totalPages}
             onClick={() => setPage((p) => Math.min(totalPages, p + 1))}
           >

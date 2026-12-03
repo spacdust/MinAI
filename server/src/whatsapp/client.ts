@@ -12,10 +12,20 @@ import makeWASocket, {
 } from "@whiskeysockets/baileys";
 import type { Server as SocketIOServer } from "socket.io";
 import { env } from "../config/env.js";
-import { labelRepo, leadRepo, messageRepo, type WaLabel } from "../database/repositories.js";
+import {
+  crmRepo,
+  historySyncRepo,
+  labelRepo,
+  leadRepo,
+  messageRepo,
+  settingsRepo,
+  type HistorySyncContactInput,
+  type HistorySyncMessageInput,
+  type WaLabel,
+} from "../database/repositories.js";
 import { logger } from "../utils/logger.js";
 import { extractPhoneFromJid, isPrivateUserJid } from "../utils/phone.js";
-import { handleIncomingMessages } from "./messageHandler.js";
+import { handleIncomingMessages, parseIncomingMessage } from "./messageHandler.js";
 
 export type WaConnectionStatus = "disconnected" | "connecting" | "qr" | "connected";
 
@@ -44,6 +54,49 @@ const state: WaStateSnapshot = {
   phone: null,
   name: null,
 };
+
+export interface HistorySyncState {
+  active: boolean;
+  progress: number;
+  isLatest: boolean;
+  totalBytes: number;
+  totalContacts: number;
+  totalMessages: number;
+  chunks: number;
+  syncType: string;
+}
+
+const historySyncState: HistorySyncState = {
+  active: false,
+  progress: 0,
+  isLatest: false,
+  totalBytes: 0,
+  totalContacts: 0,
+  totalMessages: 0,
+  chunks: 0,
+  syncType: "",
+};
+
+export function getHistorySyncState(): HistorySyncState {
+  return { ...historySyncState };
+}
+
+let historySyncIdleTimer: ReturnType<typeof setTimeout> | null = null;
+
+function resetHistorySyncState(): void {
+  if (historySyncIdleTimer) {
+    clearTimeout(historySyncIdleTimer);
+    historySyncIdleTimer = null;
+  }
+  historySyncState.active = false;
+  historySyncState.progress = 0;
+  historySyncState.isLatest = false;
+  historySyncState.totalBytes = 0;
+  historySyncState.totalContacts = 0;
+  historySyncState.totalMessages = 0;
+  historySyncState.chunks = 0;
+  historySyncState.syncType = "";
+}
 
 function getAuthDir(): string {
   return path.join(env.rootDir, "data", "auth_info_baileys");
@@ -116,8 +169,21 @@ export async function fetchProfilePictureUrl(jid: string): Promise<string | null
   }
 }
 
-export async function startWhatsApp(io: SocketIOServer): Promise<void> {
+export async function startWhatsApp(io: SocketIOServer, forceRestart = false): Promise<void> {
   ioRef = io;
+  if (forceRestart) {
+    reconnectAttempts = 0;
+    consecutive405Count = 0;
+    isStarting = false;
+    if (sock) {
+      try {
+        sock.end(undefined);
+      } catch {
+        // ignore
+      }
+      sock = null;
+    }
+  }
   if (isStarting) return;
   isStarting = true;
 
@@ -138,17 +204,28 @@ export async function startWhatsApp(io: SocketIOServer): Promise<void> {
 
     const { state: authState, saveCreds } = await useMultiFileAuthState(authDir);
     authKeysRef = authState.keys;
-    let version: [number, number, number];
+    let version: [number, number, number] = [2, 3000, 1027934701];
     try {
-      const waWeb = await fetchLatestWaWebVersion({});
+      const withTimeout = <T>(p: Promise<T>, ms: number): Promise<T> =>
+        Promise.race([
+          p,
+          new Promise<never>((_, reject) => setTimeout(() => reject(new Error("timeout")), ms)),
+        ]);
+      const waWeb = await withTimeout(fetchLatestWaWebVersion({}), 4000);
       if (waWeb.version && waWeb.isLatest) {
         version = waWeb.version;
       } else {
-        version = (await fetchLatestBaileysVersion()).version;
+        version = (await withTimeout(fetchLatestBaileysVersion(), 4000)).version;
       }
     } catch {
-      version = (await fetchLatestBaileysVersion()).version;
+      try {
+        version = (await fetchLatestBaileysVersion()).version;
+      } catch {
+        // keep fallback version
+      }
     }
+
+    const syncFullHistory = settingsRepo.get("sync_full_history") !== "false";
 
     const socket = makeWASocket({
       version,
@@ -156,7 +233,8 @@ export async function startWhatsApp(io: SocketIOServer): Promise<void> {
       browser: Browsers.appropriate("Chrome"),
       logger: logger.child({ module: "baileys" }, { level: "warn" }),
       markOnlineOnConnect: false,
-      syncFullHistory: false,
+      syncFullHistory,
+      shouldSyncHistoryMessage: () => syncFullHistory,
     });
 
     sock = socket;
@@ -241,6 +319,223 @@ export async function startWhatsApp(io: SocketIOServer): Promise<void> {
       await handleIncomingMessages(messages as WAMessage[], io);
     });
 
+    const toSqliteUtc = (ts: unknown): string | null => {
+      const sec = Number(ts ?? 0);
+      if (!Number.isFinite(sec) || sec <= 0) return null;
+      const ms = sec > 1e12 ? sec : sec * 1000;
+      return new Date(ms).toISOString().replace("T", " ").slice(0, 19);
+    };
+
+    const resolveContactInput = async (c: {
+      id: string;
+      phoneNumber?: string;
+      name?: string;
+      notify?: string;
+      verifiedName?: string;
+    }): Promise<HistorySyncContactInput | null> => {
+      if (!c.id || !isPrivateUserJid(c.id)) return null;
+      const altPn = c.phoneNumber ? `${extractPhoneFromJid(c.phoneNumber)}@s.whatsapp.net` : null;
+      const phone = await resolvePhoneNumber(c.id, altPn);
+      if (!phone || phone.length < 7) return null;
+      return {
+        jid: c.id,
+        phone,
+        pushName: c.notify || c.verifiedName || null,
+        customName: c.name || null,
+        contactSaved: Boolean(c.name?.trim()),
+      };
+    };
+
+    socket.ev.on("contacts.upsert", async (contacts) => {
+      try {
+        const resolved: HistorySyncContactInput[] = [];
+        for (const c of contacts) {
+          const item = await resolveContactInput(c);
+          if (item) resolved.push(item);
+        }
+        if (resolved.length === 0) return;
+        const result = historySyncRepo.ingestChunk({ contacts: resolved, messages: [] });
+        if (result.contactsSynced > 0) {
+          logger.info({ contactsSynced: result.contactsSynced }, "WA contacts.upsert synced");
+          io.emit("history:synced", { ...result, source: "contacts" });
+        }
+      } catch (err) {
+        logger.warn({ err }, "Failed to sync contacts.upsert");
+      }
+    });
+
+    socket.ev.on("contacts.update", async (updates) => {
+      try {
+        const resolved: HistorySyncContactInput[] = [];
+        for (const c of updates) {
+          if (!c.id) continue;
+          const item = await resolveContactInput({
+            id: c.id,
+            phoneNumber: (c as { phoneNumber?: string }).phoneNumber,
+            name: c.name ?? undefined,
+            notify: c.notify ?? undefined,
+            verifiedName: c.verifiedName ?? undefined,
+          });
+          if (item) resolved.push(item);
+        }
+        if (resolved.length === 0) return;
+        const result = historySyncRepo.ingestChunk({ contacts: resolved, messages: [] });
+        if (result.contactsSynced > 0) {
+          io.emit("history:synced", { ...result, source: "contacts" });
+        }
+      } catch (err) {
+        logger.warn({ err }, "Failed to sync contacts.update");
+      }
+    });
+
+    socket.ev.on("chats.upsert", async (chats) => {
+      try {
+        const resolved: HistorySyncContactInput[] = [];
+        for (const chat of chats) {
+          if (!chat.id || !isPrivateUserJid(chat.id)) continue;
+          const phone = await resolvePhoneNumber(chat.id);
+          if (!phone || phone.length < 7) continue;
+          resolved.push({
+            jid: chat.id,
+            phone,
+            customName: chat.name || null,
+            lastMessageAt: toSqliteUtc(chat.conversationTimestamp),
+          });
+        }
+        if (resolved.length === 0) return;
+        const result = historySyncRepo.ingestChunk({ contacts: resolved, messages: [] });
+        if (result.contactsSynced > 0) {
+          io.emit("history:synced", { ...result, source: "chats" });
+        }
+      } catch (err) {
+        logger.warn({ err }, "Failed to sync chats.upsert");
+      }
+    });
+
+    socket.ev.on("messaging-history.set", async ({ chats, contacts, messages, syncType, progress, isLatest }) => {
+      try {
+        const resolvedContacts: HistorySyncContactInput[] = [];
+        for (const c of contacts) {
+          const item = await resolveContactInput(c);
+          if (item) resolvedContacts.push(item);
+        }
+
+        for (const chat of chats) {
+          if (!chat.id || !isPrivateUserJid(chat.id)) continue;
+          const phone = await resolvePhoneNumber(chat.id);
+          if (!phone || phone.length < 7) continue;
+          resolvedContacts.push({
+            jid: chat.id,
+            phone,
+            customName: chat.name || null,
+            lastMessageAt: toSqliteUtc(chat.conversationTimestamp),
+          });
+        }
+
+        const resolvedMessages: HistorySyncMessageInput[] = [];
+        const fallbackNow = new Date().toISOString().replace("T", " ").slice(0, 19);
+
+        for (const msg of messages) {
+          const remoteJid = msg.key?.remoteJid;
+          const waMessageId = msg.key?.id;
+          if (!remoteJid || !waMessageId || !isPrivateUserJid(remoteJid)) continue;
+          const parsed = parseIncomingMessage(msg);
+          if (!parsed) continue;
+
+          const phone = await resolvePhoneNumber(
+            remoteJid,
+            (msg.key as { remoteJidAlt?: string } | undefined)?.remoteJidAlt ?? null
+          );
+          if (!phone || phone.length < 7) continue;
+
+          resolvedMessages.push({
+            jid: remoteJid,
+            phone,
+            waMessageId,
+            senderType: msg.key?.fromMe ? "admin" : "customer",
+            messageType: parsed.messageType,
+            content: parsed.displayText,
+            createdAt: toSqliteUtc(msg.messageTimestamp) ?? fallbackNow,
+          });
+        }
+
+        if (resolvedContacts.length === 0 && resolvedMessages.length === 0) return;
+
+        const chunkBytes = Buffer.byteLength(
+          JSON.stringify({ contacts: resolvedContacts, messages: resolvedMessages }),
+          "utf8"
+        );
+
+        const result = historySyncRepo.ingestChunk({
+          contacts: resolvedContacts,
+          messages: resolvedMessages,
+        });
+
+        if (historySyncState.isLatest && !historySyncState.active) {
+          resetHistorySyncState();
+        }
+        if (historySyncIdleTimer) {
+          clearTimeout(historySyncIdleTimer);
+          historySyncIdleTimer = null;
+        }
+
+        const nextProgress =
+          typeof progress === "number"
+            ? Math.min(100, Math.max(0, Math.round(progress)))
+            : isLatest
+              ? 100
+              : Math.min(95, Math.max(historySyncState.progress + 10, 15));
+        const finished = Boolean(isLatest) || nextProgress >= 100;
+
+        historySyncState.chunks += 1;
+        historySyncState.totalBytes += chunkBytes;
+        historySyncState.totalContacts += result.contactsSynced;
+        historySyncState.totalMessages += result.messagesInserted;
+        historySyncState.syncType = syncType != null ? String(syncType) : "HISTORY";
+        historySyncState.progress = finished ? 100 : nextProgress;
+        historySyncState.isLatest = finished;
+        historySyncState.active = !finished;
+
+        if (!finished) {
+          historySyncIdleTimer = setTimeout(() => {
+            historySyncIdleTimer = null;
+            if (!historySyncState.active) return;
+            historySyncState.active = false;
+            historySyncState.isLatest = true;
+            historySyncState.progress = 100;
+            io.emit("history:synced", {
+              contactsSynced: 0,
+              messagesInserted: 0,
+              ...historySyncState,
+              chunkBytes: 0,
+              source: "history",
+            });
+          }, 8000);
+        }
+
+        logger.info(
+          {
+            syncType,
+            progress: historySyncState.progress,
+            isLatest: historySyncState.isLatest,
+            chunkBytes,
+            contactsSynced: result.contactsSynced,
+            messagesInserted: result.messagesInserted,
+          },
+          "Baileys history sync chunk ingested"
+        );
+
+        io.emit("history:synced", {
+          ...result,
+          ...historySyncState,
+          chunkBytes,
+          source: "history",
+        });
+      } catch (err) {
+        logger.warn({ err }, "Failed to ingest messaging-history.set chunk");
+      }
+    });
+
     socket.ev.on("labels.edit", (label) => {
       labelRepo.upsert({
         id: label.id,
@@ -259,6 +554,11 @@ export async function startWhatsApp(io: SocketIOServer): Promise<void> {
 
       if (type === "add") {
         labelRepo.attachToLead(lead.id, association.labelId);
+        const addedLabel = labelRepo.listActive().find((l) => l.id === association.labelId);
+        if (addedLabel) {
+          crmRepo.enrollOnTriggerLabel(lead, addedLabel.name);
+          io.emit("crm:updated", { phone: lead.phone });
+        }
       } else {
         labelRepo.detachFromLead(lead.id, association.labelId);
       }
@@ -386,19 +686,33 @@ export async function logoutWhatsApp(): Promise<void> {
   }
   reconnectAttempts = 0;
   consecutive405Count = 0;
+  isStarting = false;
   try {
     if (sock) {
-      await sock.logout();
+      if (state.status === "connected") {
+        await Promise.race([
+          sock.logout(),
+          new Promise<void>((resolve) => setTimeout(resolve, 2500)),
+        ]);
+      } else {
+        sock.end(undefined);
+      }
     }
   } catch (err) {
     logger.warn({ err }, "Error during sock.logout()");
   } finally {
+    try {
+      sock?.end(undefined);
+    } catch {
+      // ignore
+    }
     sock = null;
     fs.rmSync(authDir, { recursive: true, force: true });
     state.status = "disconnected";
     state.qr = null;
     state.phone = null;
     state.name = null;
+    resetHistorySyncState();
     emitState();
   }
 }
@@ -463,6 +777,11 @@ export async function syncAssignChatLabel(
 
   if (assign) {
     labelRepo.attachToLead(leadId, labelId);
+    const leadForCrm = leadRepo.findById(leadId);
+    const addedLabel = labelRepo.listActive().find((l) => l.id === labelId);
+    if (leadForCrm && addedLabel) {
+      crmRepo.enrollOnTriggerLabel(leadForCrm, addedLabel.name);
+    }
   } else {
     labelRepo.detachFromLead(leadId, labelId);
   }

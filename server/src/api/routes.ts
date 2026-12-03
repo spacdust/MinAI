@@ -5,6 +5,8 @@ import multer from "multer";
 import type { Server as SocketIOServer } from "socket.io";
 import { env } from "../config/env.js";
 import {
+  crmRepo,
+  historySyncRepo,
   labelRepo,
   leadRepo,
   messageRepo,
@@ -25,6 +27,7 @@ import {
   testKnowledgeChat,
 } from "../llm/deepseek.js";
 import {
+  getHistorySyncState,
   getWaState,
   logoutWhatsApp,
   resyncWaLabels,
@@ -35,11 +38,14 @@ import {
   syncCreateOrUpdateWaLabel,
   syncDeleteWaLabel,
 } from "../whatsapp/client.js";
+import { applyAutoLabelRules } from "../whatsapp/autoLabeler.js";
 import {
   formatWhatsAppContactName,
   maybeAutoSaveLeadContact,
   syncLeadToWhatsAppContact,
 } from "../whatsapp/contactSync.js";
+import { parseCrmRules, sendCrmLayerToContact } from "../whatsapp/crmScheduler.js";
+import { createBackupZipBuffer, getBackupInfo } from "../utils/backup.js";
 import { getMediaDir, saveOutgoingMediaBuffer } from "../whatsapp/media.js";
 
 const uploadImage = multer({
@@ -72,13 +78,24 @@ export function createApiRouter(io: SocketIOServer): Router {
     res.json(getWaState());
   });
 
+  apiRouter.get("/whatsapp/history-sync", (_req, res) => {
+    res.json(getHistorySyncState());
+  });
+
   apiRouter.post("/whatsapp/connect", (_req, res) => {
-    void startWhatsApp(io);
+    void startWhatsApp(io, true);
     res.json({ ok: true, status: getWaState().status });
   });
 
-  apiRouter.post("/whatsapp/logout", async (_req, res) => {
+  apiRouter.post("/whatsapp/logout", async (req, res) => {
+    const clearData = Boolean((req.body as { clearData?: boolean } | undefined)?.clearData);
     await logoutWhatsApp();
+    if (clearData) {
+      const result = historySyncRepo.clearContactsAndChats();
+      io.emit("data:cleared", { scope: "contacts_chats" });
+      res.json({ ok: true, cleared: result });
+      return;
+    }
     res.json({ ok: true });
   });
 
@@ -150,6 +167,7 @@ export function createApiRouter(io: SocketIOServer): Router {
     const leadId = Number(req.params.id);
     const { status } = req.body as { status?: LeadStatus };
     const allowed: LeadStatus[] = [
+      "HISTORY_CHAT",
       "NEW_LEAD",
       "ASKING",
       "INTERESTED",
@@ -167,6 +185,7 @@ export function createApiRouter(io: SocketIOServer): Router {
       return;
     }
     leadRepo.updateStatus(leadId, status);
+    void applyAutoLabelRules(leadId, "on_status", { status });
     const updated = leadRepo.findById(leadId);
     if (updated) {
       io.emit("lead:updated", { lead: updated });
@@ -226,6 +245,7 @@ export function createApiRouter(io: SocketIOServer): Router {
   apiRouter.post("/labels/sync", async (_req, res) => {
     try {
       const labels = await resyncWaLabels();
+      io.emit("labels:updated", { labels });
       res.json({ ok: true, labels });
     } catch (err) {
       res.status(400).json({
@@ -246,6 +266,7 @@ export function createApiRouter(io: SocketIOServer): Router {
         name: cleanName,
         color: color ?? 0,
       });
+      io.emit("labels:updated", { labels: labelRepo.listActive() });
       res.json({ label });
     } catch (err) {
       res.status(500).json({
@@ -268,6 +289,7 @@ export function createApiRouter(io: SocketIOServer): Router {
         name: name?.trim() || existing.name,
         color: color ?? existing.color,
       });
+      io.emit("labels:updated", { labels: labelRepo.listActive() });
       res.json({ label });
     } catch (err) {
       res.status(500).json({
@@ -285,6 +307,7 @@ export function createApiRouter(io: SocketIOServer): Router {
     }
     try {
       await syncDeleteWaLabel(existing);
+      io.emit("labels:updated", { labels: labelRepo.listActive() });
       res.json({ ok: true });
     } catch (err) {
       res.status(500).json({
@@ -303,6 +326,11 @@ export function createApiRouter(io: SocketIOServer): Router {
     }
     try {
       const labels = await syncAssignChatLabel(lead.jid, lead.id, labelId, Boolean(assign));
+      const updatedLead = leadRepo.findById(lead.id);
+      if (updatedLead) {
+        io.emit("lead:updated", { lead: { ...updatedLead, labels } });
+      }
+      io.emit("crm:updated", { phone: lead.phone });
       res.json({ ok: true, labels });
     } catch (err) {
       res.status(500).json({
@@ -345,7 +373,7 @@ export function createApiRouter(io: SocketIOServer): Router {
         content: text,
       });
 
-      const pauseMinutes = Number(settingsRepo.get("auto_pause_minutes") ?? 60);
+      const pauseMinutes = settingsRepo.getAutoPauseMinutes();
       const updatedLead = leadRepo.setPaused(lead.id, true, pauseMinutes) ?? lead;
 
       io.emit("chat:message", { leadId: lead.id, message: savedMsg });
@@ -389,7 +417,7 @@ export function createApiRouter(io: SocketIOServer): Router {
         mediaName: file.originalname,
       });
 
-      const pauseMinutes = Number(settingsRepo.get("auto_pause_minutes") ?? 60);
+      const pauseMinutes = settingsRepo.getAutoPauseMinutes();
       const updatedLead = leadRepo.setPaused(lead.id, true, pauseMinutes) ?? lead;
 
       io.emit("chat:message", { leadId: lead.id, message: savedMsg });
@@ -455,7 +483,100 @@ export function createApiRouter(io: SocketIOServer): Router {
       res.status(404).json({ error: "Order tidak ditemukan" });
       return;
     }
+    io.emit("order:updated", { order: updated });
     res.json({ order: updated });
+  });
+
+  // === CRM Pelanggan (1-30 Hari) ===
+  apiRouter.get("/crm/contacts", (req, res) => {
+    const q = req.query as Record<string, string | undefined>;
+    const filter =
+      q.filter === "active" || q.filter === "paused" ? q.filter : "all";
+    const contacts = crmRepo.list({ search: q.search, filter });
+    res.json({ contacts });
+  });
+
+  apiRouter.post("/crm/contacts", (req, res) => {
+    const { name, phone } = req.body as { name?: string; phone?: string };
+    if (!phone || phone.replace(/\D/g, "").length < 9) {
+      res.status(400).json({ error: "Nomor WhatsApp tidak valid" });
+      return;
+    }
+    const result = crmRepo.upsertBulk([{ phone, name }], "manual");
+    io.emit("crm:updated", { source: "manual" });
+    res.json({ ok: true, ...result });
+  });
+
+  apiRouter.post("/crm/contacts/import", (req, res) => {
+    const { contacts } = req.body as {
+      contacts?: Array<{ phone: string; name?: string }>;
+    };
+    if (!Array.isArray(contacts)) {
+      res.status(400).json({ error: "Payload contacts harus berupa array" });
+      return;
+    }
+    const result = crmRepo.upsertBulk(contacts, "import");
+    io.emit("crm:updated", { source: "import" });
+    res.json({ ok: true, ...result });
+  });
+
+  apiRouter.post("/crm/contacts/sync-orders", (_req, res) => {
+    const synced = crmRepo.syncFromExistingOrders();
+    io.emit("crm:updated", { source: "sync" });
+    res.json({ ok: true, synced });
+  });
+
+  apiRouter.patch("/crm/contacts/:id", (req, res) => {
+    const id = Number(req.params.id);
+    const { name, crm_enabled } = req.body as {
+      name?: string;
+      crm_enabled?: boolean;
+    };
+    const updated = crmRepo.update(id, { name, crm_enabled });
+    if (!updated) {
+      res.status(404).json({ error: "Kontak CRM tidak ditemukan" });
+      return;
+    }
+    io.emit("crm:updated", { contact: updated });
+    res.json({ contact: updated });
+  });
+
+  apiRouter.delete("/crm/contacts/:id", (req, res) => {
+    const id = Number(req.params.id);
+    const ok = crmRepo.deleteById(id);
+    if (!ok) {
+      res.status(404).json({ error: "Kontak CRM tidak ditemukan" });
+      return;
+    }
+    io.emit("crm:updated", { deletedId: id });
+    res.json({ ok: true, id });
+  });
+
+  apiRouter.post("/crm/contacts/:id/send-now", async (req, res) => {
+    const id = Number(req.params.id);
+    const contact = crmRepo.findById(id);
+    if (!contact) {
+      res.status(404).json({ error: "Kontak CRM tidak ditemukan" });
+      return;
+    }
+    if (getWaState().status !== "connected") {
+      res.status(400).json({ error: "WhatsApp belum terhubung" });
+      return;
+    }
+    const rules = parseCrmRules(settingsRepo.get("auto_crm_rules"));
+    if (rules.length === 0) {
+      res.status(400).json({ error: "Belum ada layer pesan CRM yang dikonfigurasi" });
+      return;
+    }
+    const step = Math.min(contact.crm_step ?? 0, rules.length - 1);
+    try {
+      await sendCrmLayerToContact(contact.id, step, rules[step], io);
+      res.json({ ok: true, contact: crmRepo.findById(contact.id) });
+    } catch (err) {
+      res.status(500).json({
+        error: err instanceof Error ? err.message : "Gagal mengirim pesan CRM",
+      });
+    }
   });
 
   apiRouter.get("/knowledge", (_req, res) => {
@@ -480,12 +601,23 @@ export function createApiRouter(io: SocketIOServer): Router {
 
     try {
       const bundle = updateKnowledgeFile(filename, content);
+      io.emit("knowledge:updated", { filename, rawFiles: bundle.rawFiles });
       res.json({ ok: true, filename, rawFiles: bundle.rawFiles });
     } catch (err) {
       res.status(400).json({
         error: err instanceof Error ? err.message : "Gagal menyimpan file knowledge",
       });
     }
+  });
+
+  apiRouter.post("/knowledge/upload-image", uploadImage.single("image"), (req, res) => {
+    const file = req.file;
+    if (!file) {
+      res.status(400).json({ error: "File gambar tidak ditemukan" });
+      return;
+    }
+    const imageUrl = saveOutgoingMediaBuffer(file.buffer, file.mimetype, file.originalname);
+    res.json({ ok: true, imageUrl });
   });
 
   apiRouter.get("/settings", (_req, res) => {
@@ -511,7 +643,34 @@ export function createApiRouter(io: SocketIOServer): Router {
     for (const [key, value] of Object.entries(settings)) {
       settingsRepo.set(key, String(value));
     }
-    res.json({ settings: settingsRepo.getAll() });
+    const allSettings = settingsRepo.getAll();
+    io.emit("settings:updated", { settings: allSettings });
+    res.json({ settings: allSettings });
+  });
+
+  apiRouter.get("/backup/info", (_req, res) => {
+    res.json(getBackupInfo());
+  });
+
+  apiRouter.post("/data/clear-contacts-chats", (_req, res) => {
+    const result = historySyncRepo.clearContactsAndChats();
+    io.emit("data:cleared", { scope: "contacts_chats" });
+    res.json({ ok: true, ...result });
+  });
+
+  apiRouter.get("/backup/download", (req, res) => {
+    const includeMedia = req.query.includeMedia !== "false";
+    try {
+      const { buffer, filename } = createBackupZipBuffer(includeMedia);
+      res.setHeader("Content-Type", "application/zip");
+      res.setHeader("Content-Disposition", `attachment; filename="${filename}"`);
+      res.setHeader("Content-Length", String(buffer.length));
+      res.send(buffer);
+    } catch (err) {
+      res.status(500).json({
+        error: err instanceof Error ? err.message : "Gagal membuat file backup",
+      });
+    }
   });
 
   apiRouter.post("/llm/models", async (req, res) => {

@@ -10,6 +10,8 @@ export function buildStaticSystemPrompt(): string {
     "- Untuk menebalkan teks di WhatsApp, gunakan SATU tanda bintang: *teks* (contoh: *FREE ONGKIR*). DILARANG menggunakan **dua bintang** (**teks**) atau heading Markdown (#).",
     "- Gunakan _miring_ untuk teks miring dan ~coret~ untuk teks dicoret.",
     "- Selalu ikuti identitas CS, nama toko, dan daftar produk TERBARU di bawah ini; abaikan jika di riwayat chat lama pernah tertulis nama CS atau produk berbeda.",
+    "- Jika di PRODUCT KNOWLEDGE terdapat `Gambar Katalog Universal` (/api/media/...) atau `Gambar Produk` pada produk tertentu, HANYA panggil tool `send_product_image` ketika pelanggan menanyakan katalog, daftar produk, daftar harga, atau foto/gambar produk. JANGAN kirim gambar produk saat mengirim form order, proses closing, atau konfirmasi pesanan.",
+    "- Jika pelanggan sudah memberikan Nama Pemesan, Jumlah/Paket, dan Alamat Lengkap (meski belum mengirim Share Lokasi), WAJIB langsung panggil tool `save_order` saat itu juga.",
     "",
     "=== ATURAN & PERSONA CS ===",
     systemRules,
@@ -51,7 +53,7 @@ export function buildDynamicLeadContext(lead: Lead, latestText: string): string 
 
   if (settingsRepo.get("auto_use_customer_phone") !== "false") {
     lines.push(
-      `Aturan No. WA Order: Nomor WA pelanggan sudah diketahui otomatis (${lead.phone}). JANGAN minta pelanggan mengetik ulang No. WA pada format order — gunakan langsung nomor tersebut saat konfirmasi dan saat memanggil save_order (kecuali pelanggan menyebutkan nomor penerima lain).`
+      `Aturan No. WA Order: Nomor WA pelanggan sudah diketahui otomatis (${lead.phone}). Saat mengirim Format Data Order, tetap CANTUMKAN baris \`No. Wa: ${lead.phone}\` yang sudah terisi otomatis (jangan dikosongkan dan jangan minta pelanggan mengetik ulang, kecuali ada nomor penerima lain), lalu gunakan nomor tersebut saat memanggil save_order.`
     );
   }
 

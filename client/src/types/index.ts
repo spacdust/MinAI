@@ -8,6 +8,7 @@ export interface WaStatusSnapshot {
 }
 
 export type LeadStatus =
+  | "HISTORY_CHAT"
   | "NEW_LEAD"
   | "ASKING"
   | "INTERESTED"
@@ -36,6 +37,8 @@ export interface Lead {
   is_paused: number;
   paused_until: string | null;
   contact_saved_at?: string | null;
+  followup_step?: number;
+  last_followup_at?: string | null;
   last_message_at: string;
   created_at: string;
   last_sender?: SenderType | null;
@@ -100,4 +103,17 @@ export interface Order {
   created_at: string;
 }
 
-export type NavTab = "overview" | "inbox" | "leads" | "knowledge" | "settings";
+export interface CrmContact {
+  id: number;
+  phone: string;
+  name: string;
+  source: "order" | "import" | "manual";
+  lead_id: number | null;
+  last_order_at: string;
+  crm_step: number;
+  last_crm_at: string | null;
+  crm_enabled: number;
+  created_at: string;
+}
+
+export type NavTab = "overview" | "inbox" | "leads" | "crm" | "knowledge" | "settings";

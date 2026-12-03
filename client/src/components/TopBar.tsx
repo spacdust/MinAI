@@ -22,8 +22,12 @@ const TAB_TITLES: Record<NavTab, { title: string; subtitle: string }> = {
     subtitle: "Pantau percakapan langsung dan ambil alih chat kapan saja",
   },
   leads: {
-    title: "Prospek & Pesanan",
-    subtitle: "Kelola calon pembeli iklan FB dan konfirmasi pesanan masuk",
+    title: "List Kontak",
+    subtitle: "Daftar kontak pelanggan WhatsApp, label daftar, dan ekspor kontak",
+  },
+  crm: {
+    title: "CRM Pelanggan",
+    subtitle: "Kelola repeat order terjadwal (1–30 hari) & daftar kontak pelanggan",
   },
   knowledge: {
     title: "Produk & Aturan",

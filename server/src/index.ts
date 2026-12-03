@@ -11,11 +11,16 @@ import { loadKnowledge } from "./knowledge/loader.js";
 import { processCustomerMessage } from "./llm/deepseek.js";
 import { logger } from "./utils/logger.js";
 import { getWaState, startWhatsApp } from "./whatsapp/client.js";
+import { startCrmScheduler } from "./whatsapp/crmScheduler.js";
+import { startFollowUpScheduler } from "./whatsapp/followUpScheduler.js";
 import { registerMessageProcessor } from "./whatsapp/messageHandler.js";
+import { enqueueAutoReply } from "./whatsapp/sendQueue.js";
 
 initDatabase();
 loadKnowledge();
-registerMessageProcessor(processCustomerMessage);
+registerMessageProcessor((payload, socketIo) =>
+  enqueueAutoReply(() => processCustomerMessage(payload, socketIo))
+);
 
 const app = express();
 const server = http.createServer(app);
@@ -60,4 +65,6 @@ if (env.nodeEnv === "production" && fs.existsSync(clientDistPath)) {
 server.listen(env.port, () => {
   logger.info(`Server running on http://localhost:${env.port}`);
   void startWhatsApp(io);
+  startFollowUpScheduler(io);
+  startCrmScheduler(io);
 });

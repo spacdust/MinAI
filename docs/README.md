@@ -13,7 +13,7 @@ Dokumentasi ini berisi perancangan awal, status progres, rencana pengembangan, s
 
 ## Ringkasan Teknologi Utama
 
-- **WhatsApp Engine**: `@whiskeysockets/baileys` (multi-device, deteksi konteks iklan Click-to-WhatsApp).
-- **Otak AI / LLM**: DeepSeek API (`deepseek-chat` via OpenAI-compatible SDK + Tool Calling + Prompt Caching).
-- **Backend Server**: Node.js + TypeScript + Express/Fastify + Socket.IO + SQLite (`better-sqlite3`).
-- **Frontend Dashboard**: React + Vite + TypeScript + Tailwind CSS (UI fluid, real-time monitoring, scan QR, live chat & human takeover).
+- **WhatsApp Engine**: `@whiskeysockets/baileys` (multi-device, sinkronisasi label WA, full history & contacts sync, deteksi konteks iklan Click-to-WhatsApp).
+- **Otak AI / LLM**: DeepSeek / OpenAI-compatible API (`openai` SDK + Tool Calling + Prompt Caching).
+- **Backend Server**: Node.js + TypeScript + Express + Socket.IO + SQLite (`node:sqlite` / `DatabaseSync`).
+- **Frontend Dashboard**: React + Vite + TypeScript + Tailwind CSS (real-time multi-halaman via Socket.IO, scan QR, live chat, List Kontak, CRM 1–30 hari, & Auto-Labeling dinamis).

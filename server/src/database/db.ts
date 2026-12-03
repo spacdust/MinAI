@@ -41,6 +41,8 @@ export function initDatabase(): DatabaseSync {
       is_paused INTEGER NOT NULL DEFAULT 0,
       paused_until TEXT,
       contact_saved_at TEXT,
+      followup_step INTEGER NOT NULL DEFAULT 0,
+      last_followup_at TEXT,
       last_message_at TEXT NOT NULL DEFAULT (datetime('now')),
       created_at TEXT NOT NULL DEFAULT (datetime('now'))
     );
@@ -97,6 +99,19 @@ export function initDatabase(): DatabaseSync {
       FOREIGN KEY (lead_id) REFERENCES leads(id) ON DELETE CASCADE,
       FOREIGN KEY (label_id) REFERENCES wa_labels(id) ON DELETE CASCADE
     );
+
+    CREATE TABLE IF NOT EXISTS crm_contacts (
+      id INTEGER PRIMARY KEY AUTOINCREMENT,
+      phone TEXT NOT NULL UNIQUE,
+      name TEXT NOT NULL DEFAULT '',
+      source TEXT NOT NULL DEFAULT 'order',
+      lead_id INTEGER,
+      last_order_at TEXT NOT NULL DEFAULT (datetime('now')),
+      crm_step INTEGER NOT NULL DEFAULT 0,
+      last_crm_at TEXT,
+      crm_enabled INTEGER NOT NULL DEFAULT 1,
+      created_at TEXT NOT NULL DEFAULT (datetime('now'))
+    );
   `);
 
   const leadCols = db.prepare(`PRAGMA table_info(leads)`).all() as Array<{ name: string }>;
@@ -108,6 +123,12 @@ export function initDatabase(): DatabaseSync {
   }
   if (!leadCols.some((c) => c.name === "contact_saved_at")) {
     db.exec(`ALTER TABLE leads ADD COLUMN contact_saved_at TEXT`);
+  }
+  if (!leadCols.some((c) => c.name === "followup_step")) {
+    db.exec(`ALTER TABLE leads ADD COLUMN followup_step INTEGER NOT NULL DEFAULT 0`);
+  }
+  if (!leadCols.some((c) => c.name === "last_followup_at")) {
+    db.exec(`ALTER TABLE leads ADD COLUMN last_followup_at TEXT`);
   }
 
   const msgCols = db.prepare(`PRAGMA table_info(messages)`).all() as Array<{ name: string }>;
@@ -126,16 +147,70 @@ export function initDatabase(): DatabaseSync {
 
   const defaults: Record<string, string> = {
     bot_enabled: "true",
+    sync_full_history: "true",
     fb_auto_detect: "true",
     auto_use_customer_phone: "true",
     auto_handover_on_order: "true",
     auto_escalate_unknown: "true",
+    auto_escalate_non_text: "true",
     auto_save_contact_enabled: "false",
     auto_save_contact_trigger: "on_order",
     auto_save_contact_format: "SD - {nama}",
     auto_save_contact_addressbook: "true",
+    auto_followup_enabled: "false",
+    auto_followup_rules: JSON.stringify([
+      {
+        id: "layer-1",
+        delayMinutes: 30,
+        message: "Halo Kak {nama} 😊 Ada yang masih ingin ditanyakan atau mau lanjut pesan?",
+      },
+      {
+        id: "layer-2",
+        delayMinutes: 180,
+        message: "Halo Kak {nama}, stoknya hari ini masih ready ya. Kalau mau dikirim hari ini boleh kabari aja 🙏🏻",
+      },
+    ]),
     debounce_ms: String(env.debounceMs),
+    auto_pause_enabled: "true",
     auto_pause_minutes: String(env.autoPauseMinutes),
+    send_cooldown_enabled: "true",
+    send_cooldown_seconds: "3",
+    followup_cooldown_seconds: "8",
+    auto_crm_enabled: "false",
+    auto_crm_cooldown_seconds: "12",
+    auto_crm_hours_enabled: "true",
+    auto_crm_start_time: "08:00",
+    auto_crm_end_time: "21:00",
+    auto_label_on_order_name: "",
+    auto_crm_require_label: "",
+    auto_crm_apply_label_name: "",
+    auto_labeling_rules: "[]",
+    auto_crm_rules: JSON.stringify([
+      {
+        id: "crm-1",
+        delayDays: 1,
+        mode: "manual",
+        message: "Halo Kak {nama} 😊 Paket duriannya sudah sampai dengan baik? Semoga suka ya Kak! 🙏🏻",
+      },
+      {
+        id: "crm-2",
+        delayDays: 5,
+        mode: "manual",
+        message: "Halo Kak {nama}, stok durian kupas hari ini lagi bagus banget loh 🍈 Kalau mau repeat order kabari aja ya Kak!",
+      },
+      {
+        id: "crm-3",
+        delayDays: 15,
+        mode: "manual",
+        message: "Halo Kak {nama} 😊 Sudah 2 mingguan nih sejak order terakhir, ada rencana mau order durian lagi untuk keluarga?",
+      },
+      {
+        id: "crm-4",
+        delayDays: 30,
+        mode: "manual",
+        message: "Halo Kak {nama}, kangen durian kupas Super Montong? Hari ini ready kirim Same Day & masih free ongkir Jabodetabek ya Kak 🚚✨",
+      },
+    ]),
     llm_use_default_key: "true",
     llm_api_key: "",
     llm_base_url: "https://api.deepseek.com",

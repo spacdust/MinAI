@@ -6,6 +6,7 @@ import {
   Settings,
   ShoppingBag,
   Sun,
+  Users,
 } from "lucide-react";
 import { MinAiLogo } from "@/components/MinAiLogo";
 import { Badge } from "@/components/ui/badge";
@@ -26,7 +27,8 @@ interface SidebarProps {
 const NAV_ITEMS: Array<{ id: NavTab; label: string; icon: typeof LayoutDashboard }> = [
   { id: "overview", label: "Ringkasan", icon: LayoutDashboard },
   { id: "inbox", label: "Kotak Masuk", icon: MessageSquare },
-  { id: "leads", label: "Prospek & Pesanan", icon: ShoppingBag },
+  { id: "leads", label: "List Kontak", icon: ShoppingBag },
+  { id: "crm", label: "CRM", icon: Users },
   { id: "knowledge", label: "Produk & Aturan", icon: BookOpen },
   { id: "settings", label: "Pengaturan", icon: Settings },
 ];

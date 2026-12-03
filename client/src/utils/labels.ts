@@ -1,6 +1,7 @@
 import type { LeadStatus, OrderStatus, SenderType, WaConnectionStatus } from "@/types";
 
 export const LEAD_STATUS_LABELS: Record<LeadStatus, string> = {
+  HISTORY_CHAT: "Riwayat Lama",
   NEW_LEAD: "Prospek Baru",
   ASKING: "Bertanya",
   INTERESTED: "Tertarik",
@@ -10,21 +11,33 @@ export const LEAD_STATUS_LABELS: Record<LeadStatus, string> = {
 };
 
 export const LEAD_STATUS_BADGE_STYLES: Record<LeadStatus, string> = {
+  HISTORY_CHAT: "border-border/60 bg-muted/50 text-muted-foreground",
   NEW_LEAD: "border-border/70 bg-secondary/40 text-muted-foreground",
   ASKING: "border-border/70 bg-secondary/40 text-foreground",
   INTERESTED: "border-border/70 bg-secondary/40 text-foreground",
   CLOSING: "border-border/70 bg-secondary/40 text-amber-700 dark:text-amber-300",
   ORDERED: "border-border/70 bg-secondary/40 text-emerald-700 dark:text-emerald-300",
-  NEED_HUMAN: "border-rose-200/80 bg-rose-50/70 text-rose-700 dark:border-rose-900/60 dark:bg-rose-950/30 dark:text-rose-300",
+  NEED_HUMAN: "border-rose-300 bg-rose-100/90 text-rose-700 font-semibold dark:border-rose-800 dark:bg-rose-950/50 dark:text-rose-300",
 };
 
 export const LEAD_STATUS_DOT_COLORS: Record<LeadStatus, string> = {
+  HISTORY_CHAT: "bg-zinc-400",
   NEW_LEAD: "bg-slate-400",
   ASKING: "bg-sky-500",
   INTERESTED: "bg-fuchsia-500",
   CLOSING: "bg-amber-500",
   ORDERED: "bg-emerald-500",
   NEED_HUMAN: "bg-rose-500",
+};
+
+export const LEAD_STATUS_TEXT_STYLES: Record<LeadStatus, string> = {
+  HISTORY_CHAT: "text-zinc-500 dark:text-zinc-400",
+  NEW_LEAD: "text-slate-500 dark:text-slate-400",
+  ASKING: "text-sky-600 dark:text-sky-400",
+  INTERESTED: "text-fuchsia-600 dark:text-fuchsia-400",
+  CLOSING: "text-amber-600 dark:text-amber-400",
+  ORDERED: "text-emerald-600 dark:text-emerald-400",
+  NEED_HUMAN: "text-rose-600 dark:text-rose-400 font-bold",
 };
 
 export const ORDER_STATUS_LABELS: Record<OrderStatus, string> = {

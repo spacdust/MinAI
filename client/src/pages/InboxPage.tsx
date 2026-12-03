@@ -32,6 +32,7 @@ import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import { useToast } from "@/components/ui/toast";
+import { getSocket } from "@/lib/socket";
 import { cn } from "@/lib/utils";
 import { api } from "@/services/api";
 import {
@@ -39,6 +40,7 @@ import {
   LEAD_STATUS_BADGE_STYLES,
   LEAD_STATUS_DOT_COLORS,
   LEAD_STATUS_LABELS,
+  LEAD_STATUS_TEXT_STYLES,
   SENDER_LABELS,
 } from "@/utils/labels";
 import type { Lead, LeadStatus, Message, WaLabel } from "@/types";
@@ -54,6 +56,7 @@ interface InboxPageProps {
 type InboxFilter = "all" | "need_human" | "ai" | "paused";
 
 const FUNNEL_STATUSES: LeadStatus[] = [
+  "HISTORY_CHAT",
   "NEW_LEAD",
   "ASKING",
   "INTERESTED",
@@ -111,6 +114,7 @@ export function InboxPage({
   const filteredLeads = useMemo(() => {
     const q = search.trim().toLowerCase();
     return leads.filter((l) => {
+      if (!l.last_message_preview) return false;
       if (filter === "need_human" && l.status !== "NEED_HUMAN") return false;
       if (filter === "ai" && l.is_paused) return false;
       if (filter === "paused" && !l.is_paused) return false;
@@ -129,7 +133,10 @@ export function InboxPage({
 
   useEffect(() => {
     if (!selectedLeadId && leads.length > 0) {
-      setSelectedLeadId(leads[0].id);
+      const firstWithChat = leads.find((l) => Boolean(l.last_message_preview));
+      if (firstWithChat) {
+        setSelectedLeadId(firstWithChat.id);
+      }
     }
   }, [leads, selectedLeadId]);
 
@@ -159,6 +166,18 @@ export function InboxPage({
           description: err instanceof Error ? err.message : undefined,
         })
       );
+
+    const socket = getSocket();
+    const onReconnect = () => {
+      void api
+        .getLeadMessages(selectedLeadId)
+        .then((res) => setMessages(res.messages))
+        .catch(() => {});
+    };
+    socket.on("connect", onReconnect);
+    return () => {
+      socket.off("connect", onReconnect);
+    };
   }, [selectedLeadId, toast]);
 
   useEffect(() => {
@@ -432,6 +451,7 @@ export function InboxPage({
               const active = lead.id === selectedLeadId;
               const displayName = lead.custom_name || lead.push_name || lead.phone;
               const waitingReply = lead.last_sender === "customer";
+              const needHuman = lead.status === "NEED_HUMAN";
               return (
                 <button
                   key={lead.id}
@@ -439,31 +459,48 @@ export function InboxPage({
                   onClick={() => setSelectedLeadId(lead.id)}
                   className={cn(
                     "flex w-full items-start gap-3 p-3 text-left transition-colors hover:bg-accent/60",
-                    active && "bg-primary/10"
+                    needHuman &&
+                      "border-l-[3px] border-l-rose-500 bg-rose-50/45 hover:bg-rose-50/80 dark:bg-rose-950/20 dark:hover:bg-rose-950/35",
+                    active && (needHuman ? "bg-rose-100/60 dark:bg-rose-950/40" : "bg-primary/10")
                   )}
                 >
                   <div className="relative shrink-0">
                     <LeadAvatar name={displayName} avatarUrl={lead.avatar_url} />
-                    {waitingReply && (
+                    {needHuman ? (
+                      <span
+                        title="Butuh Admin"
+                        className="absolute -right-0.5 -top-0.5 h-3 w-3 rounded-full border-2 border-card bg-rose-500"
+                      />
+                    ) : waitingReply ? (
                       <span
                         title="Menunggu balasan"
                         className="absolute -right-0.5 -top-0.5 h-2.5 w-2.5 rounded-full border-2 border-card bg-amber-500"
                       />
-                    )}
+                    ) : null}
                   </div>
                   <div className="min-w-0 flex-1">
                     <div className="flex items-center justify-between gap-2">
                       <span className="truncate text-sm font-medium">{displayName}</span>
-                      <span
-                        className={cn(
-                          "shrink-0 rounded px-1.5 py-0.5 text-[9px] font-medium leading-none",
-                          lead.is_paused
-                            ? "bg-rose-500/15 text-rose-600 dark:text-rose-400"
-                            : "bg-muted text-muted-foreground"
+                      <div className="flex shrink-0 items-center gap-1">
+                        {(lead.followup_step ?? 0) > 0 && (
+                          <span
+                            title={`Sudah follow-up layer #${lead.followup_step}`}
+                            className="text-[10px] font-semibold leading-none text-sky-600 dark:text-sky-400"
+                          >
+                            FU #{lead.followup_step}
+                          </span>
                         )}
-                      >
-                        {lead.is_paused ? "Dijeda" : "AI"}
-                      </span>
+                        <span
+                          className={cn(
+                            "shrink-0 rounded px-1.5 py-0.5 text-[9px] font-medium leading-none",
+                            lead.is_paused
+                              ? "bg-rose-500/15 text-rose-600 dark:text-rose-400"
+                              : "bg-muted text-muted-foreground"
+                          )}
+                        >
+                          {lead.is_paused ? "Dijeda" : "AI"}
+                        </span>
+                      </div>
                     </div>
                     <p
                       className={cn(
@@ -479,16 +516,10 @@ export function InboxPage({
                       </span>
                       <span
                         className={cn(
-                          "inline-flex shrink-0 items-center gap-1.5 rounded-full border px-2 py-0.5 text-[10px] font-medium leading-tight",
-                          LEAD_STATUS_BADGE_STYLES[lead.status]
+                          "shrink-0 text-[10.5px] font-semibold leading-tight",
+                          LEAD_STATUS_TEXT_STYLES[lead.status]
                         )}
                       >
-                        <span
-                          className={cn(
-                            "h-1.5 w-1.5 shrink-0 rounded-full",
-                            LEAD_STATUS_DOT_COLORS[lead.status]
-                          )}
-                        />
                         {LEAD_STATUS_LABELS[lead.status]}
                       </span>
                     </div>
@@ -598,6 +629,14 @@ export function InboxPage({
                       >
                         <Pencil className="h-3 w-3" />
                       </button>
+                      {(selectedLead.followup_step ?? 0) > 0 && (
+                        <span
+                          title={`Sudah terkirim Follow-Up Layer #${selectedLead.followup_step}`}
+                          className="rounded-md bg-sky-500/10 px-1.5 py-0.5 text-[10px] font-semibold text-sky-600 dark:text-sky-400"
+                        >
+                          Follow-Up #{selectedLead.followup_step}
+                        </span>
+                      )}
                     </div>
                   )}
                   <p className="text-xs text-muted-foreground">
@@ -937,7 +976,9 @@ export function InboxPage({
                         <span>{formatTime(m.created_at)}</span>
                       </div>
 
-                      {(msgType === "image" || msgType === "sticker") && m.media_url && (
+                      {(msgType === "image" ||
+                        (msgType === "sticker" && !m.media_url?.endsWith(".was"))) &&
+                        m.media_url && (
                         <button
                           type="button"
                           onClick={() => setPreviewImageUrl(m.media_url ?? null)}
@@ -946,21 +987,33 @@ export function InboxPage({
                           <img
                             src={m.media_url}
                             alt={m.content}
+                            decoding="async"
                             className={cn(
-                              "rounded-lg object-contain",
-                              msgType === "sticker" ? "max-h-32" : "max-h-64"
+                              "transform-gpu rounded-lg object-contain will-change-transform",
+                              msgType === "sticker" ? "max-h-32 max-w-[160px]" : "max-h-52"
                             )}
                           />
                         </button>
                       )}
 
-                      {msgType === "video" && m.media_url && (
-                        <video
-                          controls
-                          src={m.media_url}
-                          className="mb-1.5 max-h-64 rounded-lg"
-                        />
-                      )}
+                      {msgType === "video" &&
+                        m.media_url &&
+                        (m.content === "🎞️ GIF" ? (
+                          <video
+                            autoPlay
+                            loop
+                            muted
+                            playsInline
+                            src={m.media_url}
+                            className="mb-1.5 max-h-56 transform-gpu rounded-lg will-change-transform"
+                          />
+                        ) : (
+                          <video
+                            controls
+                            src={m.media_url}
+                            className="mb-1.5 max-h-64 rounded-lg"
+                          />
+                        ))}
 
                       {msgType === "audio" && m.media_url && (
                         <audio controls src={m.media_url} className="mb-1.5 max-w-full" />
@@ -981,7 +1034,13 @@ export function InboxPage({
                       )}
 
                       {(!(msgType === "image" && m.content === "📷 Foto" && m.media_url) &&
-                        !(msgType === "sticker" && m.content === "🎭 Stiker" && m.media_url)) && (
+                        !(msgType === "video" && m.content === "🎞️ GIF" && m.media_url) &&
+                        !(
+                          msgType === "sticker" &&
+                          m.content === "🎭 Stiker" &&
+                          m.media_url &&
+                          !m.media_url.endsWith(".was")
+                        )) && (
                         <p className="whitespace-pre-wrap break-words leading-relaxed">{m.content}</p>
                       )}
                     </div>

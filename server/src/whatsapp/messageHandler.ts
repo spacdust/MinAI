@@ -1,5 +1,8 @@
+import fs from "node:fs";
+import path from "node:path";
 import type { WAMessage } from "@whiskeysockets/baileys";
 import type { Server as SocketIOServer } from "socket.io";
+import { env } from "../config/env.js";
 import { leadRepo, messageRepo, settingsRepo, type MessageType } from "../database/repositories.js";
 import { getKnowledge } from "../knowledge/loader.js";
 import { logger } from "../utils/logger.js";
@@ -7,9 +10,12 @@ import { isPrivateUserJid } from "../utils/phone.js";
 import {
   fetchProfilePictureUrl,
   getWaSocket,
+  getWaState,
   resolvePhoneNumber,
+  sendWhatsAppText,
   wasSentByBot,
 } from "./client.js";
+import { applyAutoLabelRules } from "./autoLabeler.js";
 import { maybeAutoSaveLeadContact } from "./contactSync.js";
 import { MessageDebouncer, type DebouncedPayload } from "./debouncer.js";
 import { saveIncomingMedia } from "./media.js";
@@ -47,18 +53,37 @@ interface ParsedIncomingMessage {
   hasMedia?: boolean;
 }
 
+const NON_TEXT_ESCALATION_TYPES = new Set<MessageType>([
+  "image",
+  "video",
+  "audio",
+  "sticker",
+  "document",
+  "location",
+  "contact",
+]);
+
 function unwrapMessageContent(m: WAMessage["message"]): WAMessage["message"] {
   if (!m) return undefined;
   if (m.ephemeralMessage?.message) return unwrapMessageContent(m.ephemeralMessage.message);
   if (m.viewOnceMessage?.message) return unwrapMessageContent(m.viewOnceMessage.message);
   if (m.viewOnceMessageV2?.message) return unwrapMessageContent(m.viewOnceMessageV2.message);
+  if (m.viewOnceMessageV2Extension?.message) {
+    return unwrapMessageContent(m.viewOnceMessageV2Extension.message);
+  }
+  if (m.lottieStickerMessage?.message) {
+    return unwrapMessageContent(m.lottieStickerMessage.message);
+  }
+  if (m.associatedChildMessage?.message) {
+    return unwrapMessageContent(m.associatedChildMessage.message);
+  }
   if (m.documentWithCaptionMessage?.message) {
     return unwrapMessageContent(m.documentWithCaptionMessage.message);
   }
   return m;
 }
 
-function parseIncomingMessage(msg: WAMessage): ParsedIncomingMessage | null {
+export function parseIncomingMessage(msg: WAMessage): ParsedIncomingMessage | null {
   const m = unwrapMessageContent(msg.message);
   if (!m) return null;
 
@@ -91,12 +116,13 @@ function parseIncomingMessage(msg: WAMessage): ParsedIncomingMessage | null {
   const videoMsg = m.videoMessage ?? m.ptvMessage;
   if (videoMsg) {
     const caption = videoMsg.caption?.trim() ?? "";
+    const isGif = Boolean(m.videoMessage?.gifPlayback);
     return {
       messageType: "video",
-      displayText: caption || "🎥 Video",
+      displayText: caption || (isGif ? "🎞️ GIF" : "🎥 Video"),
       aiText: caption
-        ? `[Pelanggan mengirim video]: ${caption}`
-        : "[Pelanggan mengirim video]",
+        ? `[Pelanggan mengirim ${isGif ? "GIF" : "video"}]: ${caption}`
+        : `[Pelanggan mengirim ${isGif ? "GIF" : "video"}]`,
       mimeType: videoMsg.mimetype,
       hasMedia: true,
     };
@@ -133,6 +159,17 @@ function parseIncomingMessage(msg: WAMessage): ParsedIncomingMessage | null {
       aiText: "[Pelanggan mengirim stiker]",
       mimeType: m.stickerMessage.mimetype,
       hasMedia: true,
+    };
+  }
+
+  if (m.stickerPackMessage) {
+    const packName = m.stickerPackMessage.name?.trim();
+    return {
+      messageType: "sticker",
+      displayText: packName ? `🎭 Paket Stiker: ${packName}` : "🎭 Paket Stiker",
+      aiText: packName
+        ? `[Pelanggan mengirim paket stiker: ${packName}]`
+        : "[Pelanggan mengirim paket stiker]",
     };
   }
 
@@ -207,14 +244,52 @@ export async function handleIncomingMessages(
     if (!isPrivateUserJid(jid)) continue;
 
     const parsed = parseIncomingMessage(msg);
-    if (!parsed) continue;
+    if (!parsed) {
+      const rawKeys = Object.keys(msg.message ?? {}).filter(
+        (k) =>
+          k !== "messageContextInfo" &&
+          k !== "protocolMessage" &&
+          k !== "reactionMessage" &&
+          k !== "senderKeyDistributionMessage"
+      );
+      if (rawKeys.length > 0 || !msg.message) {
+        logger.info(
+          { msgId: msg.key.id, rawKeys, hasMessage: Boolean(msg.message), stubType: msg.messageStubType },
+          "Ignored unhandled WA message type"
+        );
+        try {
+          fs.writeFileSync(
+            path.join(env.rootDir, "data", "last-ignored-msg.json"),
+            JSON.stringify(
+              {
+                at: new Date().toISOString(),
+                msgId: msg.key.id,
+                fromMe: msg.key.fromMe,
+                hasMessage: Boolean(msg.message),
+                stubType: msg.messageStubType ?? null,
+                stubParams: msg.messageStubParameters ?? null,
+                rawKeys,
+                messagePreview: msg.message ?? null,
+              },
+              null,
+              2
+            )
+          );
+        } catch {
+          // ignore
+        }
+      }
+      continue;
+    }
 
     const waMessageId = msg.key.id ?? null;
 
     let mediaUrl: string | null = null;
     if (parsed.hasMedia) {
+      const unwrapped = unwrapMessageContent(msg.message);
+      const mediaMsg = unwrapped ? ({ ...msg, message: unwrapped } as WAMessage) : msg;
       mediaUrl = await saveIncomingMedia(
-        msg,
+        mediaMsg,
         getWaSocket(),
         parsed.mimeType,
         parsed.fileName
@@ -239,7 +314,7 @@ export async function handleIncomingMessages(
         mediaName: parsed.fileName ?? null,
       });
 
-      const pauseMinutes = Number(settingsRepo.get("auto_pause_minutes") ?? 60);
+      const pauseMinutes = settingsRepo.getAutoPauseMinutes();
       const updatedLead = leadRepo.setPaused(lead.id, true, pauseMinutes) ?? lead;
       debouncer.clear(jid);
 
@@ -272,6 +347,10 @@ export async function handleIncomingMessages(
 
     if (isNewLead) {
       void maybeAutoSaveLeadContact(lead.id, "on_new_chat", { io });
+      void applyAutoLabelRules(lead.id, "on_new_chat");
+    }
+    if (parsed.messageType === "text" && parsed.displayText) {
+      void applyAutoLabelRules(lead.id, "on_keyword", { text: parsed.displayText });
     }
     if (detectedName || lead.push_name || lead.custom_name) {
       void maybeAutoSaveLeadContact(lead.id, "on_name_known", {
@@ -309,6 +388,36 @@ export async function handleIncomingMessages(
 
     if (!botEnabled || isPaused) {
       logger.debug({ jid, botEnabled, isPaused }, "Skipping AI reply (bot off or lead paused)");
+      continue;
+    }
+
+    if (
+      NON_TEXT_ESCALATION_TYPES.has(parsed.messageType) &&
+      settingsRepo.get("auto_escalate_non_text") !== "false"
+    ) {
+      debouncer.clear(jid);
+      const pauseMinutes = settingsRepo.getAutoPauseMinutes();
+      leadRepo.updateStatus(lead.id, "NEED_HUMAN");
+      const escalatedLead = leadRepo.setPaused(lead.id, true, pauseMinutes) ?? lead;
+      void applyAutoLabelRules(lead.id, "on_status", { status: "NEED_HUMAN" });
+      const reason = `Pelanggan mengirim pesan non-teks (${parsed.displayText}) — dialihkan ke admin`;
+
+      io.emit("lead:updated", { lead: escalatedLead });
+      io.emit("bot:escalation", {
+        leadId: lead.id,
+        phone: lead.phone,
+        reason,
+      });
+
+      if (env.adminPhones.length > 0 && getWaState().status === "connected") {
+        const adminJid = `${env.adminPhones[0]}@s.whatsapp.net`;
+        const notifText = `*[Eskalasi Pesan Non-Teks]*\nCustomer: ${lead.custom_name ?? lead.push_name ?? lead.phone} (${lead.phone})\nPesan: ${parsed.displayText}\nBot otomatis di-pause untuk nomor ini.`;
+        void sendWhatsAppText(adminJid, notifText, false).catch((err) =>
+          logger.warn({ err }, "Failed to notify admin WhatsApp on non-text escalation")
+        );
+      }
+
+      logger.info({ jid, leadId: lead.id, messageType: parsed.messageType }, "Escalated non-text message to human admin");
       continue;
     }
 

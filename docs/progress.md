@@ -3,8 +3,8 @@
 Dokumen ini mencatat status pengerjaan aktual dari proyek **MinAI (Admin AI)**.
 
 ## Status Saat Ini
-- **Fase Aktif**: Fase 6 Selesai — Aplikasi siap digunakan (tinggal isi `.env` & scan QR WhatsApp)
-- **Tanggal Update**: 2026-11-26
+- **Fase Aktif**: Fase 6 Selesai + Pengembangan Fitur Operasional Lanjutan (CRM, Auto-Labeling, Live Sync, History Sync)
+- **Tanggal Update**: 2026-12-03
 
 ---
 
@@ -53,6 +53,19 @@ Dokumen ini mencatat status pengerjaan aktual dari proyek **MinAI (Admin AI)**.
 ---
 
 ## Catatan Update
+- **2026-12-03 (Opsi Hapus Data Saat Putuskan & Ganti Nomor)**: Menambahkan opsi centang *Sekaligus bersihkan data kontak & chat* pada konfirmasi **Putuskan & Ganti Nomor** di `SettingsPage.tsx` (`POST /api/whatsapp/logout` dengan `{ clearData }`).
+- **2026-12-03 (Popup Progress Sinkronisasi Riwayat & Perbaikan Chat Preview)**: Menambahkan komponen `HistorySyncBanner.tsx` (popup mini di atas dengan progress bar `%`, ukuran data KB/MB, jumlah kontak/pesan, serta detail paket yang bisa diperluas/ditutup), endpoint `GET /api/whatsapp/history-sync`, serta memperbaiki subquery `last_sender` dan `last_message_preview` di `leadRepo` agar mengurutkan berdasarkan `created_at DESC, id DESC`.
+- **2026-12-03 (Status `HISTORY_CHAT` & Auto-Pause Riwayat Sync)**: Menambahkan status funnel `HISTORY_CHAT` (*Riwayat Lama*) pada `LeadStatus` (`repositories.ts`, `routes.ts`, `types/index.ts`, `labels.ts`, `InboxPage.tsx`), serta mengatur agar kontak/chat baru hasil `historySyncRepo.ingestChunk()` otomatis berstatus `HISTORY_CHAT` dengan `is_paused = 1` (mode **Dijeda**, bukan AI aktif).
+- **2026-12-03 (Bersihkan Data Kontak & Chat + Filter Kotak Masuk)**: Menambahkan fitur **Bersihkan Data Kontak & Chat** (`POST /api/data/clear-contacts-chats` + `historySyncRepo.clearContactsAndChats()`) di **Pengaturan → Backup & Data**, serta menyaring **Kotak Masuk** (`InboxPage.tsx`) agar hanya menampilkan nomor yang memiliki riwayat chat (bukan kontak kosong dari phonebook).
+- **2026-12-03 (Full History & Contacts Sync Baileys)**: Menambahkan opsi `sync_full_history` (default ON) di `db.ts`, `SettingsPage.tsx`, dan `client.ts` (`messaging-history.set` & `contacts.upsert`) + `historySyncRepo.ingestChunk()` di `repositories.ts` untuk menyedot kontak & riwayat chat saat scan QR secara aman tanpa memicu balasan AI, serta event `history:synced` ke UI.
+- **2026-12-03 (Live-Update Socket.IO Seluruh Halaman)**: Membuat shared Socket.IO singleton `client/src/lib/socket.ts`, melengkapi event server (`labels:updated`, `crm:updated`, `order:updated`, `knowledge:updated`, `settings:updated`), serta memasang listener live & auto-resync saat `connect` di `App.tsx`, `InboxPage.tsx`, `LeadsOrdersPage.tsx`, `CrmPage.tsx`, `KnowledgePage.tsx`, dan `SettingsPage.tsx`.
+- **2026-12-03 (Jam Kirim CRM WIB)**: Menambahkan pengaturan `auto_crm_hours_enabled`, `auto_crm_start_time` (default `08:00`), dan `auto_crm_end_time` (default `21:00`) berbasis zona waktu `Asia/Jakarta` di `crmScheduler.ts` dan UI `CrmPage.tsx`.
+- **2026-12-03 (Auto-Labeling Dinamis & Halaman List Kontak)**:
+  - Mengubah tab **Prospek & Pesanan** menjadi halaman **List Kontak** (`LeadsOrdersPage.tsx` & `Sidebar.tsx`).
+  - Menambahkan engine aturan auto-labeling dinamis (`server/src/whatsapp/autoLabeler.ts`) + tab **Auto-Labeling** di `SettingsPage.tsx` (`auto_labeling_rules`), sehingga aturan pasang/lepas label WA berdasarkan kata kunci, status, order, maupun layer Follow-Up/CRM bisa dikonfigurasi dari UI.
+- **2026-12-03 (CRM Repeat Order 1–30 Hari & Prioritas Antrean Kirim)**:
+  - Menambahkan tabel `crm_contacts`, `crmRepo`, `server/src/whatsapp/crmScheduler.ts`, dan halaman `CrmPage.tsx` (daftar pelanggan CRM, import CSV/VCF, sinkron dari pesanan, jadwal layer 1–30 hari, serta trigger label WA).
+  - Menambahkan `server/src/whatsapp/sendQueue.ts` agar pengiriman pesan CRM & Follow-Up memiliki jeda aman (*cooldown*) dan selalu mendahulukan antrean chat aktif CS.
 - **2026-12-02 (Handover Order Lengkap & Eskalasi Luar Knowledge)**: Menambahkan saklar ON/OFF `auto_handover_on_order` (jeda AI & alihkan ke admin saat `save_order` terpanggil) dan `auto_escalate_unknown` (eskalasi ke admin jika pertanyaan di luar katalog & FAQ) di `db.ts`, `tools.ts`, `promptBuilder.ts`, dan tab **Aturan CS** (`KnowledgePage.tsx`).
 - **2026-12-02 (Toggle Ambil No. WA dari Nomor Customer)**: Menambahkan saklar `auto_use_customer_phone` (default ON) tepat di atas *Format Data Order* di tab **Aturan CS** (`KnowledgePage.tsx`) serta instruksi otomatis di `promptBuilder.ts` agar bot langsung memakai nomor WA pengirim tanpa meminta customer mengetik ulang No. WA.
 - **2026-12-02 (Field Nama Toko / Brand di Aturan CS)**: Menambahkan input **Nama Toko / Brand** di tab **Aturan CS** (`KnowledgePage.tsx` & `knowledgeParser.ts`) serta mengisi default **Super Durian** di `knowledge/system-rules.md`.

@@ -5,10 +5,12 @@ export interface ProductItem {
   promoPrice: string;
   stockStatus: "Tersedia" | "Habis";
   description: string;
+  imageUrl?: string;
 }
 
 export interface ProductsData {
   products: ProductItem[];
+  catalogImageUrl?: string;
   shippingArea: string;
   paymentMethods: string;
   operatingHours: string;
@@ -56,6 +58,7 @@ export function parseProductsMarkdown(md: string): ProductsData {
     const normalMatch = block.match(/\*\*Harga(?:\s+Normal)?\*\*:\s*(.+)/i);
     const promoMatch = block.match(/\*\*Harga Promo[^*]*\*\*:\s*(.+)/i);
     const stockMatch = block.match(/\*\*Status Stok\*\*:\s*(.+)/i);
+    const imageMatch = block.match(/\*\*Gambar Produk\*\*:\s*(.+)/i);
     const descMatch = block.match(/\*\*Deskripsi\*\*:\s*(.+)/i);
 
     const extraLines = block
@@ -66,6 +69,7 @@ export function parseProductsMarkdown(md: string): ProductsData {
           l.trim().startsWith("-") &&
           !/\*\*Harga/i.test(l) &&
           !/\*\*Status Stok/i.test(l) &&
+          !/\*\*Gambar Produk/i.test(l) &&
           !/\*\*Deskripsi/i.test(l)
       )
       .map((l) => l.replace(/^\s*-\s*/, "").trim());
@@ -80,15 +84,18 @@ export function parseProductsMarkdown(md: string): ProductsData {
       promoPrice: promoMatch?.[1]?.trim() ?? "",
       stockStatus: stockRaw.includes("habis") ? "Habis" : "Tersedia",
       description,
+      imageUrl: imageMatch?.[1]?.trim() ?? "",
     });
   }
 
+  const catalogImgMatch = md.match(/\*\*Gambar Katalog Universal\*\*:\s*(.+)/i);
   const areaMatch = md.match(/\*\*Area Pengiriman\*\*:\s*(.+)/i);
   const payMatch = md.match(/\*\*Metode Pembayaran\*\*:\s*(.+)/i);
   const hoursMatch = md.match(/\*\*Jam Operasional[^*]*\*\*:\s*(.+)/i);
 
   return {
     products,
+    catalogImageUrl: catalogImgMatch?.[1]?.trim() ?? "",
     shippingArea: areaMatch?.[1]?.trim() ?? "Jabodetabek (Instant / Same Day)",
     paymentMethods: payMatch?.[1]?.trim() ?? "Transfer Bank (BCA / Mandiri) atau COD",
     operatingHours: hoursMatch?.[1]?.trim() ?? "Setiap hari pukul 09.00 – 17.00 WIB",
@@ -108,11 +115,15 @@ export function serializeProductsMarkdown(data: ProductsData): string {
     if (p.normalPrice) lines.push(`- **Harga Normal**: ${p.normalPrice}`);
     if (p.promoPrice) lines.push(`- **Harga Promo Iklan FB**: ${p.promoPrice}`);
     lines.push(`- **Status Stok**: ${p.stockStatus}`);
+    if (p.imageUrl?.trim()) lines.push(`- **Gambar Produk**: ${p.imageUrl.trim()}`);
     if (p.description) lines.push(`- **Deskripsi**: ${p.description}`);
     lines.push("");
   });
 
   lines.push("## Informasi Pengiriman & Pembayaran");
+  if (data.catalogImageUrl?.trim()) {
+    lines.push(`- **Gambar Katalog Universal**: ${data.catalogImageUrl.trim()}`);
+  }
   lines.push(`- **Area Pengiriman**: ${data.shippingArea}`);
   lines.push(`- **Metode Pembayaran**: ${data.paymentMethods}`);
   lines.push(`- **Jam Operasional Pengiriman**: ${data.operatingHours}`);
@@ -153,7 +164,7 @@ export function parseRulesMarkdown(md: string): RulesData {
     strictEscalateComplaint: /escalate_to_human/i.test(md),
     extraGuidelines:
       parsedGuidelines ||
-      "Customer yang masuk sebagian besar berasal dari iklan Facebook. Jawab dengan antusias, jelas, dan arahkan secara halus menuju pemesanan.",
+      "Jawab setiap chat dengan antusias, jelas, ramah, dan arahkan secara halus menuju pemesanan.",
     orderFormat:
       parsedOrderFormat ||
       "- Nama Penerima:\n- No. WhatsApp Aktif:\n- Alamat Lengkap (termasuk Kecamatan & Kota):\n- Pesanan & Jumlah:\n- Catatan (opsional):",

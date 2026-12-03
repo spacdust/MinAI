@@ -25,6 +25,51 @@ Setiap bug yang sudah diperbaiki wajib dicatat menggunakan format berikut:
 
 ## Daftar Bug Teratasi
 
+### [BUG-012] Popup Sinkronisasi Stuck di 100% & Riwayat Lama Terhitung di Prospek Hari Ini
+- **Tanggal Ditemukan / Diperbaiki**: 2026-12-03
+- **Komponen**: `server/whatsapp/client.ts`, `server/database/repositories.ts`
+- **Tingkat Keparahan**: Medium
+- **Gejala (Symptom)**: Popup progress sinkronisasi riwayat terus muncul saat refresh meski sudah 100%, dan seluruh chat `HISTORY_CHAT` terhitung sebagai **Prospek Hari Ini** di Ringkasan.
+- **Akar Masalah (Root Cause)**: `historySyncState.active` hanya diset `false` jika `isLatest === true` (bukan saat `progress >= 100` atau timeout idle), dan `leadRepo.getStats()` menghitung semua baris `leads` termasuk `status = 'HISTORY_CHAT'`.
+- **Perbaikan (Fix)**: Menandai sinkronisasi selesai saat `isLatest || progress >= 100` (ditambah fallback idle timer 8 detik), serta mengecualikan `status = 'HISTORY_CHAT'` dari metrik `totalLeads`, `leadsToday`, `fbLeadsTotal`, dan `campaigns` di `leadRepo.getStats()`.
+- **Status**: Resolved / Verified
+
+### [BUG-011] Preview Pesan Terakhir di List Chat Kotak Masuk Tidak Sesuai Pesan Terbaru
+- **Tanggal Ditemukan / Diperbaiki**: 2026-12-03
+- **Komponen**: `server/database/repositories.ts`
+- **Tingkat Keparahan**: Medium
+- **Gejala (Symptom)**: Preview pesan terakhir di sidebar **Kotak Masuk** terkadang menampilkan pesan lama padahal di ruang chat sudah ada pesan yang lebih baru.
+- **Akar Masalah (Root Cause)**: Subquery `last_sender` dan `last_message_preview` pada `leadRepo.listAll()` dan `leadRepo.query()` memakai `ORDER BY m.id DESC`, padahal chunk `messaging-history.set` dapat menyisipkan pesan lebih lama setelah pesan baru masuk sehingga `id` lebih besar tidak selalu berarti waktu pesan paling baru.
+- **Perbaikan (Fix)**: Mengubah subquery `last_sender` dan `last_message_preview` pada `leadRepo.listAll()` dan `leadRepo.query()` menjadi `ORDER BY m.created_at DESC, m.id DESC LIMIT 1`.
+- **Status**: Resolved / Verified
+
+### [BUG-010] Kontak Tanpa Riwayat Chat Muncul di Paling Atas Kotak Masuk
+- **Tanggal Ditemukan / Diperbaiki**: 2026-12-03
+- **Komponen**: `server/database/repositories.ts`, `client/pages/InboxPage.tsx`
+- **Tingkat Keparahan**: Medium
+- **Gejala (Symptom)**: Setelah sinkronisasi kontak WA, nomor yang belum pernah chat ("Belum ada pesan") ikut tampil di urutan paling atas **Kotak Masuk**.
+- **Akar Masalah (Root Cause)**: `historySyncRepo.ingestChunk()` mengisi `last_message_at` dengan waktu sekarang untuk kontak tanpa riwayat chat, dan `InboxPage.tsx` belum memfilter kontak yang memiliki pesan.
+- **Perbaikan (Fix)**: Menggunakan fallback `1970-01-01 00:00:00` untuk kontak tanpa `lastMessageAt` saat sync dan memfilter `InboxPage.tsx` agar hanya menampilkan percakapan yang memiliki pesan (`Boolean(l.last_message_preview)`), sementara semua kontak tetap tersedia di **List Kontak**.
+- **Status**: Resolved / Verified
+
+### [BUG-009] Full History Sync Baileys Terblokir Default `shouldSyncHistoryMessage`
+- **Tanggal Ditemukan / Diperbaiki**: 2026-12-03
+- **Komponen**: `server/whatsapp/client.ts`
+- **Tingkat Keparahan**: Medium
+- **Gejala (Symptom)**: Setelah scan QR dengan `syncFullHistory: true`, kontak dan riwayat chat penuh dari HP utama belum masuk ke database.
+- **Akar Masalah (Root Cause)**: Default Baileys v7 menolak chunk `HistorySyncType.FULL` melalui `shouldSyncHistoryMessage: ({ syncType }) => syncType !== proto.HistorySync.HistorySyncType.FULL`, serta belum mendengarkan `contacts.update` dan `chats.upsert`.
+- **Perbaikan (Fix)**: Menambahkan `shouldSyncHistoryMessage: () => syncFullHistory` pada `makeWASocket`, listener `contacts.update` dan `chats.upsert` di `server/src/whatsapp/client.ts`, serta memperbaiki nama kolom SQLite di `historySyncRepo.ingestChunk()` dari `contact_saved` menjadi `contact_saved_at`.
+- **Status**: Resolved / Verified
+
+### [BUG-008] Tombol Buat QR & Hubungkan Stuck di Status Terputus (`Connection Terminated` 428)
+- **Tanggal Ditemukan / Diperbaiki**: 2026-12-03
+- **Komponen**: `server/whatsapp/client.ts`
+- **Tingkat Keparahan**: High
+- **Gejala (Symptom)**: Saat mengklik **Buat QR & Hubungkan** atau **Reset Sesi**, status langsung kembali ke `Terputus` tanpa menampilkan QR Code.
+- **Akar Masalah (Root Cause)**: Penggunaan `browser: Browsers.macOS("Desktop")` pada `makeWASocket` ditolak langsung oleh server WhatsApp dengan `Connection Terminated` (status `428`) saat registrasi perangkat baru. Selain itu `logoutWhatsApp()` bisa menggantung saat socket terputus.
+- **Perbaikan (Fix)**: Mengembalikan `browser` ke `Browsers.appropriate("Chrome")` sambil mempertahankan `syncFullHistory`, menambahkan `forceRestart` + timeout 4 detik pada cek versi WA Web di `startWhatsApp()`, serta timeout 2,5 detik pada `sock.logout()` di `logoutWhatsApp()`.
+- **Status**: Resolved / Verified
+
 ### [BUG-007] Informasi Pengiriman & Pembayaran Masuk ke Deskripsi Produk Terakhir
 - **Tanggal Ditemukan / Diperbaiki**: 2026-12-02
 - **Komponen**: `client/utils/knowledgeParser.ts`

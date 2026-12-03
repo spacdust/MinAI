@@ -1,17 +1,27 @@
+import fs from "node:fs";
+import path from "node:path";
 import type { ChatCompletionTool } from "openai/resources/chat/completions";
 import type { Server as SocketIOServer } from "socket.io";
 import { env } from "../config/env.js";
 import {
   labelRepo,
   leadRepo,
+  messageRepo,
   orderRepo,
   settingsRepo,
   type Lead,
   type LeadStatus,
 } from "../database/repositories.js";
 import { logger } from "../utils/logger.js";
-import { getWaState, sendWhatsAppText, syncAssignChatLabel } from "../whatsapp/client.js";
+import {
+  getWaState,
+  sendWhatsAppImage,
+  sendWhatsAppText,
+  syncAssignChatLabel,
+} from "../whatsapp/client.js";
+import { applyAutoLabelRules } from "../whatsapp/autoLabeler.js";
 import { maybeAutoSaveLeadContact } from "../whatsapp/contactSync.js";
+import { getMediaDir } from "../whatsapp/media.js";
 
 export const DEEPSEEK_TOOLS: ChatCompletionTool[] = [
   {
@@ -96,12 +106,36 @@ export const DEEPSEEK_TOOLS: ChatCompletionTool[] = [
       },
     },
   },
+  {
+    type: "function",
+    function: {
+      name: "send_product_image",
+      description:
+        "Sertakan gambar produk/katalog dari PRODUCT KNOWLEDGE pada balasanmu. Gambar akan otomatis dikirim dalam 1 bubble bersama teks balasanmu sebagai caption (jangan buat caption terpisah).",
+      parameters: {
+        type: "object",
+        properties: {
+          image_url: {
+            type: "string",
+            description: "Path Gambar dari PRODUCT KNOWLEDGE (contoh: /api/media/...)",
+          },
+        },
+        required: ["image_url"],
+      },
+    },
+  },
 ];
+
+export interface PendingProductImage {
+  buffer: Buffer;
+  mediaUrl: string;
+  mediaMime: string;
+}
 
 export async function executeToolCall(
   toolName: string,
   rawArgs: string,
-  ctx: { lead: Lead; io: SocketIOServer }
+  ctx: { lead: Lead; io: SocketIOServer; pendingImages?: PendingProductImage[] }
 ): Promise<string> {
   let args: Record<string, unknown> = {};
   try {
@@ -135,6 +169,8 @@ export async function executeToolCall(
 
     leadRepo.updateCustomName(ctx.lead.id, customerName);
     leadRepo.updateStatus(ctx.lead.id, "ORDERED");
+    void applyAutoLabelRules(ctx.lead.id, "on_order");
+    void applyAutoLabelRules(ctx.lead.id, "on_status", { status: "ORDERED" });
     void maybeAutoSaveLeadContact(ctx.lead.id, "on_order", {
       overrideName: customerName,
       io: ctx.io,
@@ -146,7 +182,7 @@ export async function executeToolCall(
 
     const autoHandoverOrder = settingsRepo.get("auto_handover_on_order") !== "false";
     if (autoHandoverOrder) {
-      const pauseMinutes = Number(settingsRepo.get("auto_pause_minutes") ?? 60);
+      const pauseMinutes = settingsRepo.getAutoPauseMinutes();
       leadRepo.setPaused(ctx.lead.id, true, pauseMinutes);
       ctx.io.emit("bot:escalation", {
         leadId: ctx.lead.id,
@@ -164,7 +200,18 @@ export async function executeToolCall(
 
     const updatedLead = leadRepo.findById(ctx.lead.id);
 
+    const autoOrderLabelName = settingsRepo.get("auto_label_on_order_name")?.trim();
+    if (autoOrderLabelName) {
+      const orderLabel = labelRepo.findByName(autoOrderLabelName);
+      if (orderLabel) {
+        await syncAssignChatLabel(ctx.lead.jid, ctx.lead.id, orderLabel.id, true).catch((err) =>
+          logger.warn({ err, leadId: ctx.lead.id }, "Failed to auto-apply order label")
+        );
+      }
+    }
+
     ctx.io.emit("order:created", { order });
+    ctx.io.emit("crm:updated", { source: "order" });
     if (updatedLead) {
       ctx.io.emit("lead:updated", { lead: updatedLead });
     }
@@ -197,6 +244,7 @@ export async function executeToolCall(
     }
 
     leadRepo.updateStatus(ctx.lead.id, status);
+    void applyAutoLabelRules(ctx.lead.id, "on_status", { status });
     const updatedLead = leadRepo.findById(ctx.lead.id);
     if (updatedLead) {
       ctx.io.emit("lead:updated", { lead: updatedLead });
@@ -216,9 +264,10 @@ export async function executeToolCall(
 
   if (toolName === "escalate_to_human") {
     const reason = String(args.reason ?? "Permintaan eskalasi customer");
-    const pauseMinutes = Number(settingsRepo.get("auto_pause_minutes") ?? 60);
+    const pauseMinutes = settingsRepo.getAutoPauseMinutes();
 
     leadRepo.updateStatus(ctx.lead.id, "NEED_HUMAN");
+    void applyAutoLabelRules(ctx.lead.id, "on_status", { status: "NEED_HUMAN" });
     const updatedLead = leadRepo.setPaused(ctx.lead.id, true, pauseMinutes);
     if (updatedLead) {
       ctx.io.emit("lead:updated", { lead: updatedLead });
@@ -239,6 +288,59 @@ export async function executeToolCall(
 
     logger.info({ leadId: ctx.lead.id, reason }, "Lead escalated to human");
     return JSON.stringify({ ok: true, paused: true, reason });
+  }
+
+  if (toolName === "send_product_image") {
+    const rawUrl = String(args.image_url ?? "").trim();
+    if (!rawUrl.startsWith("/api/media/")) {
+      return JSON.stringify({ ok: false, error: "URL gambar produk tidak valid" });
+    }
+    const fileName = path.basename(rawUrl);
+    const filePath = path.join(getMediaDir(), fileName);
+    if (!fs.existsSync(filePath)) {
+      return JSON.stringify({ ok: false, error: "File gambar produk tidak ditemukan" });
+    }
+    if (getWaState().status !== "connected") {
+      return JSON.stringify({ ok: false, error: "WhatsApp belum terhubung" });
+    }
+
+    const buffer = fs.readFileSync(filePath);
+    const ext = path.extname(fileName).toLowerCase();
+    const mimeMap: Record<string, string> = {
+      ".png": "image/png",
+      ".webp": "image/webp",
+      ".gif": "image/gif",
+      ".jpg": "image/jpeg",
+      ".jpeg": "image/jpeg",
+    };
+    const mediaMime = mimeMap[ext] ?? "image/jpeg";
+    const mediaUrl = `/api/media/${fileName}`;
+
+    if (ctx.pendingImages) {
+      if (!ctx.pendingImages.some((img) => img.mediaUrl === mediaUrl)) {
+        ctx.pendingImages.push({ buffer, mediaUrl, mediaMime });
+      }
+      logger.info({ leadId: ctx.lead.id, fileName }, "Queued product image for combined reply");
+      return JSON.stringify({
+        ok: true,
+        queued: true,
+        note: "Gambar akan otomatis dikirim bersama teks balasan akhirmu dalam 1 bubble.",
+      });
+    }
+
+    const waMessageId = await sendWhatsAppImage(ctx.lead.jid, buffer);
+    const savedMsg = messageRepo.create({
+      leadId: ctx.lead.id,
+      waMessageId,
+      senderType: "bot",
+      messageType: "image",
+      content: "📷 Foto",
+      mediaUrl,
+      mediaMime,
+    });
+    ctx.io.emit("chat:message", { leadId: ctx.lead.id, message: savedMsg });
+    logger.info({ leadId: ctx.lead.id, fileName }, "Sent product image via DeepSeek tool");
+    return JSON.stringify({ ok: true, sent: true, image_url: mediaUrl });
   }
 
   return JSON.stringify({ ok: false, error: `Unknown tool: ${toolName}` });

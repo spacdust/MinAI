@@ -1,7 +1,9 @@
 import { useEffect, useState } from "react";
+import { createPortal } from "react-dom";
 import {
   Bot,
   Code2,
+  ImagePlus,
   LayoutList,
   Loader2,
   Plus,
@@ -9,6 +11,7 @@ import {
   Send,
   Sparkles,
   Trash2,
+  X,
 } from "lucide-react";
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
@@ -18,6 +21,7 @@ import { SegmentedControl } from "@/components/ui/segmented-control";
 import { Switch } from "@/components/ui/switch";
 import { Textarea } from "@/components/ui/textarea";
 import { useToast } from "@/components/ui/toast";
+import { getSocket } from "@/lib/socket";
 import { api } from "@/services/api";
 import {
   parseAdsMappingJson,
@@ -53,6 +57,7 @@ export function KnowledgePage() {
   // Visual states
   const [productsData, setProductsData] = useState<ProductsData>({
     products: [],
+    catalogImageUrl: "",
     shippingArea: "",
     paymentMethods: "",
     operatingHours: "",
@@ -72,8 +77,11 @@ export function KnowledgePage() {
   const [autoUseCustomerPhone, setAutoUseCustomerPhone] = useState(true);
   const [autoHandoverOnOrder, setAutoHandoverOnOrder] = useState(true);
   const [autoEscalateUnknown, setAutoEscalateUnknown] = useState(true);
+  const [autoEscalateNonText, setAutoEscalateNonText] = useState(true);
 
   const [saving, setSaving] = useState(false);
+  const [uploadingProductId, setUploadingProductId] = useState<string | null>(null);
+  const [previewImageUrl, setPreviewImageUrl] = useState<string | null>(null);
 
   // Simulator state
   const [simAdTitle, setSimAdTitle] = useState("");
@@ -100,21 +108,93 @@ export function KnowledgePage() {
   };
 
   useEffect(() => {
-    void api.getKnowledge().then((res) => {
-      setRawFiles(res.rawFiles);
-      const initialContent = res.rawFiles["products.md"] ?? "";
-      setRawDraft(initialContent);
-      syncVisualFromRaw("products.md", initialContent);
-    });
-    void api
-      .getSettings()
-      .then((res) => {
-        setAutoUseCustomerPhone(res.settings.auto_use_customer_phone !== "false");
-        setAutoHandoverOnOrder(res.settings.auto_handover_on_order !== "false");
-        setAutoEscalateUnknown(res.settings.auto_escalate_unknown !== "false");
-      })
-      .catch(() => {});
+    const applySettings = (settings: Record<string, string>) => {
+      setAutoUseCustomerPhone(settings.auto_use_customer_phone !== "false");
+      setAutoHandoverOnOrder(settings.auto_handover_on_order !== "false");
+      setAutoEscalateUnknown(settings.auto_escalate_unknown !== "false");
+      setAutoEscalateNonText(settings.auto_escalate_non_text !== "false");
+    };
+
+    const loadAll = () => {
+      void api.getKnowledge().then((res) => {
+        setRawFiles(res.rawFiles);
+        const initialContent = res.rawFiles["products.md"] ?? "";
+        setRawDraft(initialContent);
+        syncVisualFromRaw("products.md", initialContent);
+      });
+      void api
+        .getSettings()
+        .then((res) => applySettings(res.settings))
+        .catch(() => {});
+    };
+
+    loadAll();
+
+    const socket = getSocket();
+    const onKnowledgeUpdated = (payload: { rawFiles: Record<string, string> }) => {
+      setRawFiles(payload.rawFiles);
+    };
+    const onSettingsUpdated = ({ settings }: { settings: Record<string, string> }) => {
+      applySettings(settings);
+    };
+
+    socket.on("knowledge:updated", onKnowledgeUpdated);
+    socket.on("settings:updated", onSettingsUpdated);
+    socket.on("connect", loadAll);
+
+    return () => {
+      socket.off("knowledge:updated", onKnowledgeUpdated);
+      socket.off("settings:updated", onSettingsUpdated);
+      socket.off("connect", loadAll);
+    };
   }, []);
+
+  const handleUploadCatalogImage = async (file: File) => {
+    setUploadingProductId("catalog-universal");
+    try {
+      const res = await api.uploadKnowledgeImage(file);
+      setProductsData((prev) => ({ ...prev, catalogImageUrl: res.imageUrl }));
+      toast({
+        type: "success",
+        title: "Gambar katalog universal diunggah",
+        description: "Jangan lupa klik Simpan & Aktifkan untuk menyimpan perubahan.",
+      });
+    } catch (err) {
+      toast({
+        type: "error",
+        title: "Gagal unggah gambar katalog",
+        description: err instanceof Error ? err.message : undefined,
+      });
+    } finally {
+      setUploadingProductId(null);
+    }
+  };
+
+  const handleUploadProductImage = async (productId: string, file: File) => {
+    setUploadingProductId(productId);
+    try {
+      const res = await api.uploadKnowledgeImage(file);
+      setProductsData((prev) => ({
+        ...prev,
+        products: prev.products.map((item) =>
+          item.id === productId ? { ...item, imageUrl: res.imageUrl } : item
+        ),
+      }));
+      toast({
+        type: "success",
+        title: "Gambar produk diunggah",
+        description: "Jangan lupa klik Simpan & Aktifkan untuk menyimpan perubahan.",
+      });
+    } catch (err) {
+      toast({
+        type: "error",
+        title: "Gagal unggah gambar produk",
+        description: err instanceof Error ? err.message : undefined,
+      });
+    } finally {
+      setUploadingProductId(null);
+    }
+  };
 
   const handleSelectTab = (tab: KnowledgeTab) => {
     setActiveTab(tab);
@@ -236,6 +316,69 @@ export function KnowledgePage() {
               />
             ) : activeTab === "products.md" ? (
               <div className="space-y-6">
+                <div className="rounded-lg border border-border bg-secondary/20 p-3.5">
+                  <div>
+                    <h4 className="text-sm font-semibold">Gambar Katalog Universal</h4>
+                    <p className="text-xs text-muted-foreground">
+                      1 gambar yang mewakili semua produk. Otomatis dikirim Bot AI saat pelanggan menanyakan katalog atau foto produk.
+                    </p>
+                  </div>
+                  <div className="mt-3 flex flex-wrap items-center gap-3">
+                    {productsData.catalogImageUrl ? (
+                      <div className="relative h-20 w-20 overflow-hidden rounded-md border border-border bg-background">
+                        <button
+                          type="button"
+                          title="Klik untuk memperbesar"
+                          onClick={() => setPreviewImageUrl(productsData.catalogImageUrl ?? null)}
+                          className="block h-full w-full cursor-zoom-in"
+                        >
+                          <img
+                            src={productsData.catalogImageUrl}
+                            alt="Gambar Katalog Universal"
+                            className="h-full w-full object-cover"
+                          />
+                        </button>
+                        <button
+                          type="button"
+                          title="Hapus gambar katalog"
+                          onClick={() =>
+                            setProductsData((prev) => ({ ...prev, catalogImageUrl: "" }))
+                          }
+                          className="absolute right-0.5 top-0.5 rounded-full bg-black/65 p-0.5 text-white hover:bg-black"
+                        >
+                          <X className="h-3 w-3" />
+                        </button>
+                      </div>
+                    ) : null}
+
+                    <label className="inline-flex cursor-pointer items-center gap-1.5 rounded-md border border-input bg-background px-3 py-1.5 text-xs font-medium hover:bg-accent">
+                      {uploadingProductId === "catalog-universal" ? (
+                        <Loader2 className="h-3.5 w-3.5 animate-spin" />
+                      ) : (
+                        <ImagePlus className="h-3.5 w-3.5 text-muted-foreground" />
+                      )}
+                      <span>
+                        {uploadingProductId === "catalog-universal"
+                          ? "Mengunggah..."
+                          : productsData.catalogImageUrl
+                            ? "Ganti Gambar Katalog"
+                            : "Upload Gambar Katalog"}
+                      </span>
+                      <input
+                        type="file"
+                        accept="image/*"
+                        className="hidden"
+                        disabled={uploadingProductId === "catalog-universal"}
+                        onChange={(e) => {
+                          const f = e.target.files?.[0];
+                          e.target.value = "";
+                          if (f) void handleUploadCatalogImage(f);
+                        }}
+                      />
+                    </label>
+                  </div>
+                </div>
+
                 <div className="flex items-center justify-between">
                   <h4 className="text-sm font-semibold">Daftar Produk</h4>
                   <Button
@@ -375,6 +518,72 @@ export function KnowledgePage() {
                           className="min-h-[64px]"
                           placeholder="Daging tebal, legit manis, beli 3 lebih hemat..."
                         />
+                      </div>
+
+                      <div className="space-y-1.5">
+                        <label className="text-xs font-medium">Gambar Produk (opsional)</label>
+                        <div className="flex flex-wrap items-center gap-3">
+                          {p.imageUrl ? (
+                            <div className="relative h-16 w-16 overflow-hidden rounded-md border border-border bg-background">
+                              <button
+                                type="button"
+                                title="Klik untuk memperbesar"
+                                onClick={() => setPreviewImageUrl(p.imageUrl ?? null)}
+                                className="block h-full w-full cursor-zoom-in"
+                              >
+                                <img
+                                  src={p.imageUrl}
+                                  alt={p.name || "Gambar produk"}
+                                  className="h-full w-full object-cover"
+                                />
+                              </button>
+                              <button
+                                type="button"
+                                title="Hapus gambar"
+                                onClick={() =>
+                                  setProductsData((prev) => ({
+                                    ...prev,
+                                    products: prev.products.map((item) =>
+                                      item.id === p.id ? { ...item, imageUrl: "" } : item
+                                    ),
+                                  }))
+                                }
+                                className="absolute right-0.5 top-0.5 rounded-full bg-black/65 p-0.5 text-white hover:bg-black"
+                              >
+                                <X className="h-3 w-3" />
+                              </button>
+                            </div>
+                          ) : null}
+
+                          <label className="inline-flex cursor-pointer items-center gap-1.5 rounded-md border border-input bg-background px-3 py-1.5 text-xs font-medium hover:bg-accent">
+                            {uploadingProductId === p.id ? (
+                              <Loader2 className="h-3.5 w-3.5 animate-spin" />
+                            ) : (
+                              <ImagePlus className="h-3.5 w-3.5 text-muted-foreground" />
+                            )}
+                            <span>
+                              {uploadingProductId === p.id
+                                ? "Mengunggah..."
+                                : p.imageUrl
+                                  ? "Ganti Gambar"
+                                  : "Upload Gambar"}
+                            </span>
+                            <input
+                              type="file"
+                              accept="image/*"
+                              className="hidden"
+                              disabled={uploadingProductId === p.id}
+                              onChange={(e) => {
+                                const f = e.target.files?.[0];
+                                e.target.value = "";
+                                if (f) void handleUploadProductImage(p.id, f);
+                              }}
+                            />
+                          </label>
+                          <span className="text-[11px] text-muted-foreground">
+                            Otomatis dikirim Bot AI saat pelanggan menanyakan katalog/foto produk.
+                          </span>
+                        </div>
                       </div>
                     </div>
                   ))}
@@ -536,10 +745,32 @@ export function KnowledgePage() {
                       }}
                     />
                   </div>
+                  <div className="flex items-center justify-between rounded-md border border-border p-3">
+                    <div>
+                      <p className="text-sm font-medium">Eskalasi Pesan Non-Teks ke Admin</p>
+                      <p className="text-xs text-muted-foreground">
+                        Jika pelanggan mengirim foto, video, audio/VN, stiker, dokumen, Share Lokasi, atau kontak, otomatis jeda AI dan alihkan ke admin.
+                      </p>
+                    </div>
+                    <Switch
+                      checked={autoEscalateNonText}
+                      onCheckedChange={(val) => {
+                        setAutoEscalateNonText(val);
+                        void api.updateSettings({ auto_escalate_non_text: String(val) }).then(() => {
+                          toast({
+                            type: "info",
+                            title: val
+                              ? "Eskalasi pesan non-teks diaktifkan"
+                              : "Eskalasi pesan non-teks dimatikan",
+                          });
+                        });
+                      }}
+                    />
+                  </div>
                 </div>
 
                 <div className="space-y-1">
-                  <label className="text-xs font-medium">Instruksi Tambahan Lead Iklan FB</label>
+                  <label className="text-xs font-medium">Instruksi Tambahan</label>
                   <Textarea
                     value={rulesData.extraGuidelines}
                     onChange={(e) =>
@@ -841,6 +1072,34 @@ export function KnowledgePage() {
           </CardContent>
         </Card>
       </div>
+
+      {previewImageUrl &&
+        createPortal(
+          <div
+            onClick={() => setPreviewImageUrl(null)}
+            className="fixed inset-0 z-50 flex items-center justify-center bg-black/75 p-4"
+          >
+            <div
+              onClick={(e) => e.stopPropagation()}
+              className="relative max-h-[90vh] max-w-[90vw]"
+            >
+              <button
+                type="button"
+                onClick={() => setPreviewImageUrl(null)}
+                className="absolute -right-3 -top-3 rounded-full bg-card p-1.5 text-foreground shadow-md hover:bg-accent"
+                title="Tutup preview"
+              >
+                <X className="h-4 w-4" />
+              </button>
+              <img
+                src={previewImageUrl}
+                alt="Preview gambar produk"
+                className="max-h-[85vh] max-w-[85vw] rounded-lg object-contain shadow-2xl"
+              />
+            </div>
+          </div>,
+          document.body
+        )}
     </div>
   );
 }

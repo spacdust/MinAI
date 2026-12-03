@@ -62,21 +62,26 @@ botwa-superdurian/
 │       ├── config/
 │       │   └── env.ts              # Validasi environment variables (.env)
 │       ├── whatsapp/
-│       │   ├── client.ts           # Koneksi Baileys, QR emitter, auto-reconnect, typing presence
+│       │   ├── client.ts           # Koneksi Baileys, QR emitter, auto-reconnect, history sync, labels, calls
 │       │   ├── messageHandler.ts   # Filter pesan, deteksi iklan FB, cek takeover & admin HP
-│       │   └── debouncer.ts        # Penampung chat beruntun per JID (2.5 - 3 detik)
+│       │   ├── debouncer.ts        # Penampung chat beruntun per JID (2.5 - 3 detik)
+│       │   ├── sendQueue.ts        # Antrean kirim prioritas (CS > Follow-Up/CRM) & cooldown
+│       │   ├── followUpScheduler.ts# Scheduler follow-up otomatis
+│       │   ├── crmScheduler.ts     # Scheduler CRM repeat order (1-30 hari) + window jam WIB
+│       │   ├── autoLabeler.ts      # Engine aturan auto-labeling dinamis
+│       │   ├── contactSync.ts      # Auto-simpan kontak ke WhatsApp
+│       │   └── media.ts            # Unduh & simpan media pesan masuk/keluar
 │       ├── llm/
-│       │   ├── deepseek.ts         # Wrapper DeepSeek API (chat completions + tool calls)
+│       │   ├── deepseek.ts         # Wrapper DeepSeek / OpenAI-compatible API + tool calls
 │       │   ├── promptBuilder.ts    # Susunan system prompt (cache-friendly) + history
-│       │   └── tools.ts            # Definisi & eksekusi tools (save_order, escalate_human)
+│       │   └── tools.ts            # Definisi & eksekusi tools (save_order, assign_chat_label, dll.)
 │       ├── knowledge/
 │       │   └── loader.ts           # Membaca, validasi, dan update file folder knowledge/
 │       ├── database/
-│       │   ├── db.ts               # Koneksi SQLite & inisialisasi tabel
-│       │   └── repositories.ts     # Query helper untuk leads, messages, orders, settings
+│       │   ├── db.ts               # Koneksi SQLite (node:sqlite) & inisialisasi tabel
+│       │   └── repositories.ts     # Query helper (leads, messages, orders, labels, crm_contacts, historySyncRepo)
 │       ├── api/
-│       │   ├── routes.ts           # REST API untuk dashboard React
-│       │   └── socket.ts           # Handler & emitter Socket.IO
+│       │   └── routes.ts           # REST API & Socket.IO emitter untuk dashboard React
 │       └── utils/
 │           ├── logger.ts           # Logger terstruktur (Pino)
 │           └── phone.ts            # Normalisasi JID & nomor HP (628xxx)
@@ -87,16 +92,19 @@ botwa-superdurian/
     └── src/
         ├── main.tsx
         ├── App.tsx
+        ├── lib/
+        │   ├── socket.ts           # Shared Socket.IO singleton untuk live-update semua halaman
+        │   └── utils.ts
         ├── services/
-        │   ├── api.ts              # HTTP client ke backend
-        │   └── socket.ts           # Koneksi Socket.IO real-time
+        │   └── api.ts              # HTTP client ke backend
         ├── pages/
-        │   ├── DashboardPage.tsx   # Ringkasan metrik lead, status WA & QR pairing
-        │   ├── InboxPage.tsx       # Live chat monitor + manual reply + toggle Pause/Resume AI
-        │   ├── LeadsOrdersPage.tsx # Tabel daftar lead iklan FB & pesanan masuk
+        │   ├── OverviewPage.tsx    # Ringkasan metrik harian, kesiapan bot, & status WA
+        │   ├── InboxPage.tsx       # Live chat monitor + media + label WA + Pause/Resume AI
+        │   ├── LeadsOrdersPage.tsx # Halaman List Kontak + filter + ekspor CSV/VCF
+        │   ├── CrmPage.tsx         # Manajemen CRM 1-30 hari + Jam Kirim WIB + import/export
         │   ├── KnowledgePage.tsx   # Editor Product Knowledge, Rules, & Mapping Iklan FB
-        │   └── SettingsPage.tsx    # Pengaturan global bot, durasi debounce, auto-pause
-        └── components/             # Komponen UI reusable (Sidebar, ChatBubble, QRModal, dll.)
+        │   └── SettingsPage.tsx    # Pengaturan koneksi WA/QR, AI, Follow-Up, Auto-Labeling, & Backup
+        └── components/             # Komponen UI reusable (Sidebar, TopBar, LabelsModal, dll.)
 ```
 
 ---

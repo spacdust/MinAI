@@ -1,4 +1,5 @@
 import type {
+  CrmContact,
   DashboardStats,
   Lead,
   LeadStatus,
@@ -23,8 +24,26 @@ async function requestJson<T>(url: string, init?: RequestInit): Promise<T> {
 
 export const api = {
   getWaStatus: () => requestJson<WaStatusSnapshot>("/api/whatsapp/status"),
+  getHistorySyncState: () =>
+    requestJson<{
+      active: boolean;
+      progress: number;
+      isLatest: boolean;
+      totalBytes: number;
+      totalContacts: number;
+      totalMessages: number;
+      chunks: number;
+      syncType: string;
+    }>("/api/whatsapp/history-sync"),
   connectWa: () => requestJson<{ ok: boolean }>("/api/whatsapp/connect", { method: "POST" }),
-  logoutWa: () => requestJson<{ ok: boolean }>("/api/whatsapp/logout", { method: "POST" }),
+  logoutWa: (clearData = false) =>
+    requestJson<{ ok: boolean; cleared?: { leadsDeleted: number; messagesDeleted: number } }>(
+      "/api/whatsapp/logout",
+      {
+        method: "POST",
+        body: JSON.stringify({ clearData }),
+      }
+    ),
 
   getStats: () => requestJson<DashboardStats>("/api/stats"),
   getLeads: (params?: {
@@ -154,6 +173,19 @@ export const api = {
         body: JSON.stringify({ content }),
       }
     ),
+  uploadKnowledgeImage: async (file: File) => {
+    const formData = new FormData();
+    formData.append("image", file);
+    const res = await fetch("/api/knowledge/upload-image", {
+      method: "POST",
+      body: formData,
+    });
+    if (!res.ok) {
+      const text = await res.text();
+      throw new Error(text || `Upload gagal (${res.status})`);
+    }
+    return res.json() as Promise<{ ok: boolean; imageUrl: string }>;
+  },
 
   getSettings: () =>
     requestJson<{
@@ -178,9 +210,56 @@ export const api = {
       method: "POST",
       body: JSON.stringify(payload),
     }),
+  getBackupInfo: () =>
+    requestJson<{
+      dbSizeBytes: number;
+      knowledgeCount: number;
+      mediaCount: number;
+      mediaSizeBytes: number;
+    }>("/api/backup/info"),
+
+  // CRM Pelanggan
+  getCrmContacts: (params?: { search?: string; filter?: "all" | "active" | "paused" }) => {
+    const qs = new URLSearchParams();
+    if (params?.search) qs.set("search", params.search);
+    if (params?.filter) qs.set("filter", params.filter);
+    return requestJson<{ contacts: CrmContact[] }>(`/api/crm/contacts?${qs.toString()}`);
+  },
+  createCrmContact: (name: string, phone: string) =>
+    requestJson<{ ok: boolean; added: number; updated: number }>("/api/crm/contacts", {
+      method: "POST",
+      body: JSON.stringify({ name, phone }),
+    }),
+  importCrmContacts: (contacts: Array<{ phone: string; name?: string }>) =>
+    requestJson<{ ok: boolean; added: number; updated: number }>("/api/crm/contacts/import", {
+      method: "POST",
+      body: JSON.stringify({ contacts }),
+    }),
+  syncCrmFromOrders: () =>
+    requestJson<{ ok: boolean; synced: number }>("/api/crm/contacts/sync-orders", {
+      method: "POST",
+    }),
+  updateCrmContact: (id: number, patch: { name?: string; crm_enabled?: boolean }) =>
+    requestJson<{ contact: CrmContact }>(`/api/crm/contacts/${id}`, {
+      method: "PATCH",
+      body: JSON.stringify(patch),
+    }),
+  deleteCrmContact: (id: number) =>
+    requestJson<{ ok: boolean; id: number }>(`/api/crm/contacts/${id}`, {
+      method: "DELETE",
+    }),
+  sendCrmContactNow: (id: number) =>
+    requestJson<{ ok: boolean; contact: CrmContact }>(`/api/crm/contacts/${id}/send-now`, {
+      method: "POST",
+    }),
   testLlmChat: (payload: { message: string; adTitle?: string }) =>
     requestJson<{ reply: string; tokensUsed: number; model: string }>("/api/llm/test", {
       method: "POST",
       body: JSON.stringify(payload),
     }),
+  clearContactsAndChats: () =>
+    requestJson<{ ok: boolean; leadsDeleted: number; messagesDeleted: number }>(
+      "/api/data/clear-contacts-chats",
+      { method: "POST" }
+    ),
 };
