@@ -632,9 +632,9 @@ export function LeadsOrdersPage(_props: LeadsOrdersPageProps) {
                         </div>
                       )}
                     </td>
-                    <td className="py-2.5 pr-4">
+                    <td className="px-4 py-3 align-middle whitespace-nowrap">
                       <div className="flex flex-wrap items-center gap-1.5">
-                        <Badge variant="outline">{LEAD_STATUS_LABELS[l.status]}</Badge>
+                        <Badge variant="outline" className="whitespace-nowrap">{LEAD_STATUS_LABELS[l.status]}</Badge>
                         {(l.order_count ?? 0) > 0 && (
                           <Badge variant="secondary" className="text-[10px]">
                             {l.order_count} order
@@ -642,8 +642,8 @@ export function LeadsOrdersPage(_props: LeadsOrdersPageProps) {
                         )}
                       </div>
                     </td>
-                    <td className="py-2.5 pr-4">
-                      <Badge variant={l.is_paused ? "destructive" : "secondary"}>
+                    <td className="px-4 py-3 align-middle whitespace-nowrap">
+                      <Badge variant={l.is_paused ? "destructive" : "secondary"} className="whitespace-nowrap">
                         {l.is_paused ? "Dijeda" : "AI Aktif"}
                       </Badge>
                     </td>

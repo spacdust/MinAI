@@ -929,7 +929,7 @@ export function FollowUpPage({ onOpenInInbox }: { onOpenInInbox?: (leadId: numbe
             ) : (
               <>
                 {/* Desktop Table */}
-                <div className="hidden overflow-x-auto lg:block">
+                <div className="hidden overflow-x-auto md:block">
                   <table className="w-full border-collapse text-left">
                     <thead>
                       <tr className="border-b border-border bg-muted/50 text-[11px] font-semibold uppercase tracking-wider text-muted-foreground">
@@ -1188,7 +1188,7 @@ export function FollowUpPage({ onOpenInInbox }: { onOpenInInbox?: (leadId: numbe
                 </div>
 
                 {/* Mobile Card List */}
-                <div className="divide-y divide-border/60 lg:hidden">
+                <div className="divide-y divide-border/60 md:hidden">
                   {paginatedQueue.map((item) => {
                     const sched = getNextScheduleInfo(item, followUpLayers, nowTickMs, skipLabeledLeads);
                     return (
