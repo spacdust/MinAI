@@ -112,6 +112,9 @@ function getNextScheduleInfo(
   if (item.last_sender === "customer") {
     return { label: "Menunggu balasan", tone: "waiting" };
   }
+  if (item.last_sender === "admin") {
+    return { label: "Dibalas Admin", tone: "waiting" };
+  }
   const dueMs = getNextDueMs(item, layers);
   if (dueMs === Number.MAX_SAFE_INTEGER) return { label: "—", tone: "waiting" };
   const diffMin = Math.ceil((dueMs - nowMs) / 60_000);

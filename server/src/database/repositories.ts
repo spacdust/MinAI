@@ -855,7 +855,7 @@ export const leadRepo = {
            WHERE m.lead_id = l.id
            ORDER BY m.id DESC
            LIMIT 1
-         ) IN ('bot', 'admin')`
+         ) = 'bot'`
     );
     return (accountId !== undefined ? stmt.all(accountId) : stmt.all()) as unknown as Lead[];
   },

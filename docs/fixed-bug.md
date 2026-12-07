@@ -25,15 +25,6 @@ Setiap bug yang sudah diperbaiki wajib dicatat menggunakan format berikut:
 
 ## Daftar Bug Teratasi
 
-### [BUG-024] Chat Dengan Pesan Terakhir `Admin` Stuck di `Pending` (`Siap kirim`) dan Tidak Terkirim Follow-Up
-- **Tanggal Ditemukan / Diperbaiki**: 2026-12-07
-- **Komponen**: `server/database/repositories.ts` (`leadRepo.listFollowUpCandidates`)
-- **Tingkat Keparahan**: High
-- **Gejala (Symptom)**: Pelanggan di antrean Follow-Up berstatus `Siap kirim` (`Pending`) dan tidak dijeda (`is_paused = 0`), namun scheduler tidak pernah mengirim pesan follow-up karena pesan terakhir berstatus `Admin:` (`sender_type = 'admin'`).
-- **Akar Masalah (Root Cause)**: Query `listFollowUpCandidates()` menyaring pesan terakhir dengan `= 'bot'` saja, sehingga chat yang pesan terakhirnya dikirim oleh `'admin'` (balasan manual admin sebelum AI dilanjutkan kembali) tidak pernah masuk kandidat scheduler meskipun tampil `Siap kirim` di UI.
-- **Perbaikan (Fix)**: Mengubah filter `sender_type` terakhir di `listFollowUpCandidates()` menjadi `IN ('bot', 'admin')` (tetap menghormati `is_paused = 0` dan `isCurrentlyPaused()`).
-- **Status**: Resolved / Verified
-
 ### [BUG-023] Truncation Batas 200/500 Data pada Antrean Follow-Up & CRM + Dangling `crm_contacts.lead_id` Saat Hapus Lead
 - **Tanggal Ditemukan / Diperbaiki**: 2026-12-07
 - **Komponen**: `server/database/repositories.ts` (`leadRepo.deleteById`, `crmRepo.list`, `automationLogRepo.getFollowUpMetrics`)
