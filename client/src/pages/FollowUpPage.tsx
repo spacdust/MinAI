@@ -192,8 +192,11 @@ export function FollowUpPage({ onOpenInInbox }: { onOpenInInbox?: (leadId: numbe
     for (const item of list) {
       const sched = getNextScheduleInfo(item, followUpLayers, nowTickMs, skipLabeledLeads);
       if (!item.is_paused && item.followup_step < maxLayers) {
-        active += 1;
-        if (sched.tone === "ready") pending += 1;
+        if (sched.tone === "ready") {
+          pending += 1;
+        } else if (sched.tone === "waiting") {
+          active += 1;
+        }
       }
       if ((item.labels?.length ?? 0) > 0) labeled += 1;
       if (item.is_paused) paused += 1;
@@ -214,7 +217,10 @@ export function FollowUpPage({ onOpenInInbox }: { onOpenInInbox?: (leadId: numbe
         if (item.is_paused || item.followup_step >= maxLayers) return false;
         if (getNextScheduleInfo(item, followUpLayers, nowMs, skipLabeledLeads).tone !== "ready") return false;
       }
-      if (queueFilter === "active" && (item.is_paused || item.followup_step >= maxLayers)) return false;
+      if (queueFilter === "active") {
+        if (item.is_paused || item.followup_step >= maxLayers) return false;
+        if (getNextScheduleInfo(item, followUpLayers, nowMs, skipLabeledLeads).tone !== "waiting") return false;
+      }
       if (queueFilter === "labeled" && (item.labels?.length ?? 0) === 0) return false;
       if (queueFilter === "paused" && !item.is_paused) return false;
       if (queueFilter === "completed" && item.followup_step < maxLayers) return false;
