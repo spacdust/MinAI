@@ -1,4 +1,5 @@
 import { useState } from "react";
+import { createPortal } from "react-dom";
 import { Pencil, Plus, RefreshCw, Trash2, X } from "lucide-react";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
@@ -37,16 +38,16 @@ export function LabelsModal({ open, onClose, labels }: LabelsModalProps) {
     try {
       if (editingId) {
         await api.updateLabel(editingId, clean, color);
-        toast({ type: "success", title: `Daftar "${clean}" diperbarui` });
+        toast({ type: "success", title: `Label "${clean}" diperbarui` });
       } else {
         await api.createLabel(clean, color);
-        toast({ type: "success", title: `Daftar "${clean}" dibuat & disinkronkan ke WA` });
+        toast({ type: "success", title: `Label "${clean}" dibuat & disinkronkan ke WA` });
       }
       resetForm();
     } catch (err) {
       toast({
         type: "error",
-        title: "Gagal menyimpan daftar",
+        title: "Gagal menyimpan label",
         description: err instanceof Error ? err.message : undefined,
       });
     } finally {
@@ -60,8 +61,8 @@ export function LabelsModal({ open, onClose, labels }: LabelsModalProps) {
       const res = await api.syncLabels();
       toast({
         type: "success",
-        title: `Sinkronisasi selesai (${res.labels.length} daftar)`,
-        description: "Daftar dari WhatsApp HP & WA Web berhasil ditarik.",
+        title: `Sinkronisasi selesai (${res.labels.length} label)`,
+        description: "Label dari WhatsApp HP & WA Web berhasil ditarik.",
       });
     } catch (err) {
       toast({
@@ -78,24 +79,24 @@ export function LabelsModal({ open, onClose, labels }: LabelsModalProps) {
     try {
       await api.deleteLabel(label.id);
       if (editingId === label.id) resetForm();
-      toast({ type: "info", title: `Daftar "${label.name}" dihapus` });
+      toast({ type: "info", title: `Label "${label.name}" dihapus` });
     } catch (err) {
       toast({
         type: "error",
-        title: "Gagal menghapus daftar",
+        title: "Gagal menghapus label",
         description: err instanceof Error ? err.message : undefined,
       });
     }
   };
 
-  return (
-    <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/50 p-4">
+  return createPortal(
+    <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/50 p-4 backdrop-blur-[2px]">
       <div className="w-full max-w-md rounded-xl border border-border bg-card p-5 text-card-foreground shadow-xl">
         <div className="flex items-center justify-between border-b border-border pb-3">
           <div>
-            <h3 className="text-sm font-semibold">Kelola Daftar WhatsApp</h3>
+            <h3 className="text-sm font-semibold">Kelola Label WhatsApp</h3>
             <p className="text-xs text-muted-foreground">
-              Perubahan daftar otomatis tersinkron ke WhatsApp HP &amp; WA Web.
+              Perubahan label otomatis tersinkron ke WhatsApp HP &amp; WA Web.
             </p>
           </div>
           <div className="flex items-center gap-1">
@@ -124,7 +125,7 @@ export function LabelsModal({ open, onClose, labels }: LabelsModalProps) {
         <form onSubmit={handleSubmit} className="mt-4 space-y-3 rounded-lg border border-border bg-secondary/20 p-3">
           <div className="flex items-center justify-between">
             <span className="text-xs font-semibold">
-              {editingId ? "Ubah Daftar" : "Tambah Daftar Baru"}
+              {editingId ? "Ubah Label" : "Tambah Label Baru"}
             </span>
             {editingId && (
               <button
@@ -162,7 +163,7 @@ export function LabelsModal({ open, onClose, labels }: LabelsModalProps) {
 
           <Button type="submit" size="sm" className="w-full" disabled={submitting || !name.trim()}>
             <Plus className="h-3.5 w-3.5" />
-            {editingId ? "Simpan Perubahan" : "Buat Daftar Baru"}
+            {editingId ? "Simpan Perubahan" : "Buat Label Baru"}
           </Button>
         </form>
 
@@ -170,7 +171,7 @@ export function LabelsModal({ open, onClose, labels }: LabelsModalProps) {
         <div className="mt-4 max-h-60 space-y-1.5 overflow-y-auto">
           {labels.length === 0 ? (
             <p className="py-6 text-center text-xs text-muted-foreground">
-              Belum ada daftar tersinkron. Buat daftar baru di atas atau buat dari HP.
+              Belum ada label tersinkron. Buat label baru di atas atau buat dari HP.
             </p>
           ) : (
             labels.map((label) => (
@@ -188,7 +189,7 @@ export function LabelsModal({ open, onClose, labels }: LabelsModalProps) {
                 <div className="flex items-center gap-1">
                   <button
                     type="button"
-                    title="Ubah daftar"
+                    title="Ubah label"
                     onClick={() => {
                       setEditingId(label.id);
                       setName(label.name);
@@ -200,7 +201,7 @@ export function LabelsModal({ open, onClose, labels }: LabelsModalProps) {
                   </button>
                   <button
                     type="button"
-                    title="Hapus daftar"
+                    title="Hapus label"
                     onClick={() => void handleDelete(label)}
                     className="rounded p-1.5 text-muted-foreground hover:bg-destructive/10 hover:text-destructive"
                   >
@@ -212,6 +213,7 @@ export function LabelsModal({ open, onClose, labels }: LabelsModalProps) {
           )}
         </div>
       </div>
-    </div>
+    </div>,
+    document.body
   );
 }

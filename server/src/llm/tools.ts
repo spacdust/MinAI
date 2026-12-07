@@ -111,13 +111,18 @@ export const DEEPSEEK_TOOLS: ChatCompletionTool[] = [
     function: {
       name: "send_product_image",
       description:
-        "Sertakan gambar produk/katalog dari PRODUCT KNOWLEDGE pada balasanmu. Gambar akan otomatis dikirim dalam 1 bubble bersama teks balasanmu sebagai caption (jangan buat caption terpisah).",
+        "Kirim gambar produk dari PRODUCT KNOWLEDGE. Jika mengirim beberapa produk yang masing-masing punya Gambar Produk, panggil tool ini satu per satu per produk dan isi parameter caption dengan rincian produk tersebut agar setiap produk terkirim dalam 1 bubble (gambar + info masing-masing produk).",
       parameters: {
         type: "object",
         properties: {
           image_url: {
             type: "string",
             description: "Path Gambar dari PRODUCT KNOWLEDGE (contoh: /api/media/...)",
+          },
+          caption: {
+            type: "string",
+            description:
+              "Isi/rincian khusus produk ini (nama produk, harga/varian, deskripsi singkat) untuk dikirim bersama gambar ini dalam 1 bubble. Gunakan format WhatsApp (*tebal* 1 bintang).",
           },
         },
         required: ["image_url"],
@@ -130,6 +135,7 @@ export interface PendingProductImage {
   buffer: Buffer;
   mediaUrl: string;
   mediaMime: string;
+  caption?: string;
 }
 
 export async function executeToolCall(
@@ -137,6 +143,7 @@ export async function executeToolCall(
   rawArgs: string,
   ctx: { lead: Lead; io: SocketIOServer; pendingImages?: PendingProductImage[] }
 ): Promise<string> {
+  const accountId = ctx.lead.account_id ?? 1;
   let args: Record<string, unknown> = {};
   try {
     args = JSON.parse(rawArgs || "{}") as Record<string, unknown>;
@@ -159,6 +166,7 @@ export async function executeToolCall(
     }
 
     const order = orderRepo.create({
+      accountId,
       leadId: ctx.lead.id,
       customerName,
       phone,
@@ -169,7 +177,8 @@ export async function executeToolCall(
 
     leadRepo.updateCustomName(ctx.lead.id, customerName);
     leadRepo.updateStatus(ctx.lead.id, "ORDERED");
-    void applyAutoLabelRules(ctx.lead.id, "on_order");
+    const orderCount = orderRepo.countForLead(ctx.lead.id);
+    void applyAutoLabelRules(ctx.lead.id, "on_order", { orderCount });
     void applyAutoLabelRules(ctx.lead.id, "on_status", { status: "ORDERED" });
     void maybeAutoSaveLeadContact(ctx.lead.id, "on_order", {
       overrideName: customerName,
@@ -180,40 +189,41 @@ export async function executeToolCall(
       io: ctx.io,
     });
 
-    const autoHandoverOrder = settingsRepo.get("auto_handover_on_order") !== "false";
+    const autoHandoverOrder = settingsRepo.get("auto_handover_on_order", accountId) !== "false";
     if (autoHandoverOrder) {
-      const pauseMinutes = settingsRepo.getAutoPauseMinutes();
+      const pauseMinutes = settingsRepo.getAutoPauseMinutes(accountId);
       leadRepo.setPaused(ctx.lead.id, true, pauseMinutes);
       ctx.io.emit("bot:escalation", {
+        accountId,
         leadId: ctx.lead.id,
         phone: ctx.lead.phone,
         reason: `Order baru lengkap (${itemsSummary}) — dialihkan ke admin`,
       });
-      if (env.adminPhones.length > 0 && getWaState().status === "connected") {
+      if (env.adminPhones.length > 0 && getWaState(accountId).status === "connected") {
         const adminJid = `${env.adminPhones[0]}@s.whatsapp.net`;
         const notifText = `*[Order Masuk — Dialihkan ke Admin]*\nPemesan: ${customerName} (${phone})\nPesanan: ${itemsSummary}\nAlamat: ${address}`;
-        void sendWhatsAppText(adminJid, notifText, false).catch((err) =>
-          logger.warn({ err }, "Failed to notify admin WhatsApp on order")
+        void sendWhatsAppText(adminJid, notifText, false, accountId).catch((err) =>
+          logger.warn({ err, accountId }, "Failed to notify admin WhatsApp on order")
         );
       }
     }
 
     const updatedLead = leadRepo.findById(ctx.lead.id);
 
-    const autoOrderLabelName = settingsRepo.get("auto_label_on_order_name")?.trim();
+    const autoOrderLabelName = settingsRepo.get("auto_label_on_order_name", accountId)?.trim();
     if (autoOrderLabelName) {
-      const orderLabel = labelRepo.findByName(autoOrderLabelName);
+      const orderLabel = labelRepo.findByName(autoOrderLabelName, accountId);
       if (orderLabel) {
-        await syncAssignChatLabel(ctx.lead.jid, ctx.lead.id, orderLabel.id, true).catch((err) =>
-          logger.warn({ err, leadId: ctx.lead.id }, "Failed to auto-apply order label")
+        await syncAssignChatLabel(ctx.lead.jid, ctx.lead.id, orderLabel.id, true, false, accountId).catch((err) =>
+          logger.warn({ err, accountId, leadId: ctx.lead.id }, "Failed to auto-apply order label")
         );
       }
     }
 
-    ctx.io.emit("order:created", { order });
-    ctx.io.emit("crm:updated", { source: "order" });
+    ctx.io.emit("order:created", { accountId, order });
+    ctx.io.emit("crm:updated", { accountId, source: "order" });
     if (updatedLead) {
-      ctx.io.emit("lead:updated", { lead: updatedLead });
+      ctx.io.emit("lead:updated", { accountId, lead: updatedLead });
     }
 
     logger.info({ orderId: order.id, leadId: ctx.lead.id, autoHandoverOrder }, "Order saved via DeepSeek tool");
@@ -227,7 +237,7 @@ export async function executeToolCall(
     }
     const updatedLead = leadRepo.updateCustomName(ctx.lead.id, customerName);
     if (updatedLead) {
-      ctx.io.emit("lead:updated", { lead: updatedLead });
+      ctx.io.emit("lead:updated", { accountId, lead: updatedLead });
     }
     void maybeAutoSaveLeadContact(ctx.lead.id, "on_name_known", {
       overrideName: customerName,
@@ -247,42 +257,43 @@ export async function executeToolCall(
     void applyAutoLabelRules(ctx.lead.id, "on_status", { status });
     const updatedLead = leadRepo.findById(ctx.lead.id);
     if (updatedLead) {
-      ctx.io.emit("lead:updated", { lead: updatedLead });
+      ctx.io.emit("lead:updated", { accountId, lead: updatedLead });
     }
     return JSON.stringify({ ok: true, status });
   }
 
   if (toolName === "assign_chat_label") {
     const labelName = String(args.label_name ?? "").trim();
-    const label = labelRepo.findByName(labelName);
+    const label = labelRepo.findByName(labelName, accountId);
     if (!label) {
       return JSON.stringify({ ok: false, error: `Daftar '${labelName}' tidak ditemukan` });
     }
-    await syncAssignChatLabel(ctx.lead.jid, ctx.lead.id, label.id, true);
+    await syncAssignChatLabel(ctx.lead.jid, ctx.lead.id, label.id, true, false, accountId);
     return JSON.stringify({ ok: true, label: label.name });
   }
 
   if (toolName === "escalate_to_human") {
     const reason = String(args.reason ?? "Permintaan eskalasi customer");
-    const pauseMinutes = settingsRepo.getAutoPauseMinutes();
+    const pauseMinutes = settingsRepo.getAutoPauseMinutes(accountId);
 
     leadRepo.updateStatus(ctx.lead.id, "NEED_HUMAN");
     void applyAutoLabelRules(ctx.lead.id, "on_status", { status: "NEED_HUMAN" });
     const updatedLead = leadRepo.setPaused(ctx.lead.id, true, pauseMinutes);
     if (updatedLead) {
-      ctx.io.emit("lead:updated", { lead: updatedLead });
+      ctx.io.emit("lead:updated", { accountId, lead: updatedLead });
     }
     ctx.io.emit("bot:escalation", {
+      accountId,
       leadId: ctx.lead.id,
       phone: ctx.lead.phone,
       reason,
     });
 
-    if (env.adminPhones.length > 0 && getWaState().status === "connected") {
+    if (env.adminPhones.length > 0 && getWaState(accountId).status === "connected") {
       const adminJid = `${env.adminPhones[0]}@s.whatsapp.net`;
       const notifText = `*[Eskalasi CS Bot]*\nCustomer: ${ctx.lead.push_name ?? ctx.lead.phone} (${ctx.lead.phone})\nAlasan: ${reason}\nBot otomatis di-pause untuk nomor ini.`;
-      void sendWhatsAppText(adminJid, notifText, false).catch((err) =>
-        logger.warn({ err }, "Failed to notify admin WhatsApp")
+      void sendWhatsAppText(adminJid, notifText, false, accountId).catch((err) =>
+        logger.warn({ err, accountId }, "Failed to notify admin WhatsApp")
       );
     }
 
@@ -300,7 +311,7 @@ export async function executeToolCall(
     if (!fs.existsSync(filePath)) {
       return JSON.stringify({ ok: false, error: "File gambar produk tidak ditemukan" });
     }
-    if (getWaState().status !== "connected") {
+    if (getWaState(accountId).status !== "connected") {
       return JSON.stringify({ ok: false, error: "WhatsApp belum terhubung" });
     }
 
@@ -315,21 +326,30 @@ export async function executeToolCall(
     };
     const mediaMime = mimeMap[ext] ?? "image/jpeg";
     const mediaUrl = `/api/media/${fileName}`;
+    const caption = typeof args.caption === "string" ? args.caption.trim() : "";
 
     if (ctx.pendingImages) {
       if (!ctx.pendingImages.some((img) => img.mediaUrl === mediaUrl)) {
-        ctx.pendingImages.push({ buffer, mediaUrl, mediaMime });
+        ctx.pendingImages.push({
+          buffer,
+          mediaUrl,
+          mediaMime,
+          ...(caption ? { caption } : {}),
+        });
       }
-      logger.info({ leadId: ctx.lead.id, fileName }, "Queued product image for combined reply");
+      logger.info({ leadId: ctx.lead.id, fileName, hasCaption: Boolean(caption) }, "Queued product image for reply");
       return JSON.stringify({
         ok: true,
         queued: true,
-        note: "Gambar akan otomatis dikirim bersama teks balasan akhirmu dalam 1 bubble.",
+        note: caption
+          ? "Gambar + caption produk ini sudah masuk antrean dan akan dikirim sebagai 1 bubble khusus produk ini."
+          : "Gambar akan otomatis dikirim bersama teks balasan akhirmu dalam 1 bubble.",
       });
     }
 
-    const waMessageId = await sendWhatsAppImage(ctx.lead.jid, buffer);
+    const waMessageId = await sendWhatsAppImage(ctx.lead.jid, buffer, caption || undefined, accountId);
     const savedMsg = messageRepo.create({
+      accountId,
       leadId: ctx.lead.id,
       waMessageId,
       senderType: "bot",
@@ -338,7 +358,7 @@ export async function executeToolCall(
       mediaUrl,
       mediaMime,
     });
-    ctx.io.emit("chat:message", { leadId: ctx.lead.id, message: savedMsg });
+    ctx.io.emit("chat:message", { accountId, leadId: ctx.lead.id, message: savedMsg });
     logger.info({ leadId: ctx.lead.id, fileName }, "Sent product image via DeepSeek tool");
     return JSON.stringify({ ok: true, sent: true, image_url: mediaUrl });
   }

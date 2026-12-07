@@ -1,10 +1,20 @@
 export type WaConnectionStatus = "disconnected" | "connecting" | "qr" | "connected";
 
 export interface WaStatusSnapshot {
+  accountId?: number;
   status: WaConnectionStatus;
   qr: string | null;
+  pairingCode?: string | null;
   phone: string | null;
   name: string | null;
+}
+
+export interface Account {
+  id: number;
+  name: string;
+  created_at: string;
+  updated_at: string;
+  waState?: WaStatusSnapshot;
 }
 
 export type LeadStatus =
@@ -14,7 +24,8 @@ export type LeadStatus =
   | "INTERESTED"
   | "CLOSING"
   | "ORDERED"
-  | "NEED_HUMAN";
+  | "NEED_HUMAN"
+  | "CRM_NEED_HUMAN";
 
 export interface WaLabel {
   id: string;
@@ -26,11 +37,18 @@ export interface WaLabel {
 
 export interface Lead {
   id: number;
+  account_id?: number;
   jid: string;
   phone: string;
   push_name: string | null;
   custom_name?: string | null;
   avatar_url?: string | null;
+  address?: string | null;
+  city?: string | null;
+  email?: string | null;
+  notes?: string | null;
+  shareloc_url?: string | null;
+  order_count?: number;
   ad_source: string | null;
   ad_title: string | null;
   status: LeadStatus;
@@ -48,8 +66,10 @@ export interface Lead {
 
 export interface DashboardStats {
   totalLeads: number;
+  prospectsCount?: number;
   leadsToday: number;
   needHumanCount: number;
+  crmNeedHumanCount?: number;
   pausedCount: number;
   fbLeadsTotal: number;
   totalOrders: number;
@@ -60,6 +80,24 @@ export interface DashboardStats {
     lead_count: number;
     ordered_count: number;
   }>;
+  funnel?: {
+    newLead: number;
+    asking: number;
+    interested: number;
+    closing: number;
+    ordered: number;
+    needHuman: number;
+  };
+  pillars?: {
+    followUpEnabled: boolean;
+    followUpQueue: number;
+    followUpSent30d: number;
+    followUpConverted30d: number;
+    crmEnabled: boolean;
+    crmActive: number;
+    crmSent30d: number;
+    crmConverted30d: number;
+  };
 }
 
 export type SenderType = "customer" | "bot" | "admin";
@@ -77,6 +115,7 @@ export type MessageType =
 
 export interface Message {
   id: number;
+  account_id?: number;
   lead_id: number;
   wa_message_id: string | null;
   sender_type: SenderType;
@@ -93,6 +132,7 @@ export type OrderStatus = "PENDING" | "CONFIRMED" | "CANCELLED";
 
 export interface Order {
   id: number;
+  account_id?: number;
   lead_id: number;
   customer_name: string;
   phone: string;
@@ -105,10 +145,15 @@ export interface Order {
 
 export interface CrmContact {
   id: number;
+  account_id?: number;
   phone: string;
   name: string;
   source: "order" | "import" | "manual";
   lead_id: number | null;
+  avatar_url?: string | null;
+  last_message_at?: string | null;
+  last_sender?: SenderType | null;
+  last_message_preview?: string | null;
   last_order_at: string;
   crm_step: number;
   last_crm_at: string | null;
@@ -116,4 +161,74 @@ export interface CrmContact {
   created_at: string;
 }
 
-export type NavTab = "overview" | "inbox" | "leads" | "crm" | "knowledge" | "settings";
+export type MetricsDateRange = "today" | "7d" | "30d" | "all";
+
+export interface AutomationLayerMetric {
+  layer: number;
+  sentCount: number;
+  repliedCount: number;
+  convertedCount: number;
+}
+
+export interface CrmMetrics {
+  totalContacts: number;
+  activeContacts: number;
+  pausedContacts: number;
+  completedContacts: number;
+  sentCount: number;
+  repliedCount: number;
+  convertedCount: number;
+  replyRate: number;
+  conversionRate: number;
+  byLayer: AutomationLayerMetric[];
+  recentLogs: Array<{
+    id: number;
+    phone: string;
+    layer: number;
+    sent_at: string;
+    replied_at: string | null;
+    converted_order_id: number | null;
+    customer_name: string;
+  }>;
+}
+
+export interface FollowUpMetrics {
+  eligibleQueueCount: number;
+  sentCount: number;
+  repliedCount: number;
+  convertedCount: number;
+  replyRate: number;
+  conversionRate: number;
+  customersFollowedUp?: number;
+  customersReplied?: number;
+  customerResponseRate?: number;
+  avgReplyMinutes?: number | null;
+  byMode?: {
+    manual: { sentCount: number; repliedCount: number; responseRate: number };
+    ai: { sentCount: number; repliedCount: number; responseRate: number };
+  };
+  byLayer: AutomationLayerMetric[];
+  queue: Array<{
+    id: number;
+    phone: string;
+    avatar_url?: string | null;
+    customer_name: string;
+    status: LeadStatus;
+    is_paused: number;
+    followup_step: number;
+    last_followup_at: string | null;
+    last_message_at: string;
+    last_sender: SenderType | null;
+    last_message_preview?: string | null;
+    labels?: WaLabel[];
+  }>;
+}
+
+export type NavTab =
+  | "overview"
+  | "inbox"
+  | "leads"
+  | "followup"
+  | "crm"
+  | "knowledge"
+  | "settings";

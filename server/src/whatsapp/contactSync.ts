@@ -19,7 +19,8 @@ function hasMeaningfulName(name: string | null | undefined, phone: string): bool
 }
 
 export function formatWhatsAppContactName(lead: Lead, overrideName?: string): string {
-  const template = settingsRepo.get("auto_save_contact_format")?.trim() || "SD - {nama}";
+  const accountId = lead.account_id ?? 1;
+  const template = settingsRepo.get("auto_save_contact_format", accountId)?.trim() || "SD - {nama}";
   const rawName =
     overrideName?.trim() ||
     lead.custom_name?.trim() ||
@@ -42,21 +43,22 @@ export async function syncLeadToWhatsAppContact(
   if (!lead) {
     throw new Error("Prospek tidak ditemukan");
   }
-  if (getWaState().status !== "connected") {
+  const accountId = lead.account_id ?? 1;
+  if (getWaState(accountId).status !== "connected") {
     throw new Error("WhatsApp belum terhubung. Scan QR terlebih dahulu.");
   }
 
-  const saveAddressbook = settingsRepo.get("auto_save_contact_addressbook") !== "false";
+  const saveAddressbook = settingsRepo.get("auto_save_contact_addressbook", accountId) !== "false";
   const formattedName = formatWhatsAppContactName(lead, options?.overrideName);
   const cleanDigits = lead.phone.replace(/\D/g, "");
   const targetJid = cleanDigits ? `${cleanDigits}@s.whatsapp.net` : lead.jid;
   const lidJid = lead.jid.endsWith("@lid") ? lead.jid : undefined;
 
-  await saveWhatsAppContact(targetJid, formattedName, saveAddressbook, lidJid);
+  await saveWhatsAppContact(targetJid, formattedName, saveAddressbook, lidJid, accountId);
   const updated = leadRepo.markContactSaved(lead.id) ?? lead;
 
   if (options?.io) {
-    options.io.emit("lead:updated", { lead: updated });
+    options.io.emit("lead:updated", { accountId, lead: updated });
   }
 
   logger.info(
@@ -72,18 +74,19 @@ export async function maybeAutoSaveLeadContact(
   options?: { overrideName?: string; io?: SocketIOServer }
 ): Promise<void> {
   try {
-    if (settingsRepo.get("auto_save_contact_enabled") !== "true") return;
+    const lead = leadRepo.findById(leadId);
+    if (!lead) return;
+    const accountId = lead.account_id ?? 1;
 
-    const configuredTrigger = (settingsRepo.get("auto_save_contact_trigger") ?? "on_order") as ContactSaveTrigger;
+    if (settingsRepo.get("auto_save_contact_enabled", accountId) !== "true") return;
+
+    const configuredTrigger = (settingsRepo.get("auto_save_contact_trigger", accountId) ?? "on_order") as ContactSaveTrigger;
     const activeTrigger: ContactSaveTrigger = VALID_TRIGGERS.has(configuredTrigger)
       ? configuredTrigger
       : "on_order";
 
     if (activeTrigger !== trigger) return;
-    if (getWaState().status !== "connected") return;
-
-    const lead = leadRepo.findById(leadId);
-    if (!lead) return;
+    if (getWaState(accountId).status !== "connected") return;
 
     const candidateName = options?.overrideName ?? lead.custom_name ?? lead.push_name;
     if (trigger === "on_name_known" && !hasMeaningfulName(candidateName, lead.phone)) {

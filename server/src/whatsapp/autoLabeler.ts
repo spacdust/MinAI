@@ -1,6 +1,13 @@
+import type { Server as SocketIOServer } from "socket.io";
 import { labelRepo, leadRepo, settingsRepo } from "../database/repositories.js";
 import { logger } from "../utils/logger.js";
 import { syncAssignChatLabel } from "./client.js";
+
+let ioRef: SocketIOServer | null = null;
+
+export function setAutoLabelerIo(io: SocketIOServer): void {
+  ioRef = io;
+}
 
 export type AutoLabelTrigger =
   | "on_new_chat"
@@ -8,7 +15,8 @@ export type AutoLabelTrigger =
   | "on_status"
   | "on_order"
   | "on_followup_layer"
-  | "on_crm_layer";
+  | "on_crm_layer"
+  | "on_label_assigned";
 
 export interface AutoLabelRule {
   id: string;
@@ -36,7 +44,7 @@ function parseAutoLabelRules(raw: string | undefined): AutoLabelRule[] {
           removeLabelName: obj.removeLabelName ? String(obj.removeLabelName).trim() : "",
         };
       })
-      .filter((r) => r.enabled && r.labelName.length > 0);
+      .filter((r) => r.enabled && (r.labelName.length > 0 || (r.removeLabelName ?? "").length > 0));
   } catch {
     return [];
   }
@@ -44,10 +52,32 @@ function parseAutoLabelRules(raw: string | undefined): AutoLabelRule[] {
 
 function matchesRule(
   rule: AutoLabelRule,
-  context?: { text?: string; status?: string; layerNumber?: number }
+  context?: {
+    text?: string;
+    status?: string;
+    layerNumber?: number;
+    orderCount?: number;
+    labelName?: string;
+  }
 ): boolean {
-  if (rule.trigger === "on_new_chat" || rule.trigger === "on_order") {
+  if (rule.trigger === "on_new_chat") {
     return true;
+  }
+  if (rule.trigger === "on_label_assigned") {
+    const expected = rule.triggerValue.trim().toLowerCase();
+    const actual = (context?.labelName ?? "").trim().toLowerCase();
+    return Boolean(expected && actual && expected === actual);
+  }
+  if (rule.trigger === "on_order") {
+    const raw = rule.triggerValue.trim();
+    if (!raw) return true;
+    const count = context?.orderCount ?? 0;
+    if (raw.endsWith("+")) {
+      const min = Number(raw.slice(0, -1).trim());
+      return Number.isFinite(min) && count >= min;
+    }
+    const target = Number(raw);
+    return Number.isFinite(target) && count === target;
   }
   if (rule.trigger === "on_keyword") {
     const text = (context?.text ?? "").toLowerCase();
@@ -69,41 +99,68 @@ function matchesRule(
   return false;
 }
 
+const activeLabelRuleLeads = new Set<number>();
+
 export async function applyAutoLabelRules(
   leadId: number,
   trigger: AutoLabelTrigger,
-  context?: { text?: string; status?: string; layerNumber?: number }
+  context?: {
+    text?: string;
+    status?: string;
+    layerNumber?: number;
+    orderCount?: number;
+    labelName?: string;
+  }
 ): Promise<void> {
+  if (activeLabelRuleLeads.has(leadId)) return;
+  activeLabelRuleLeads.add(leadId);
   try {
-    const rules = parseAutoLabelRules(settingsRepo.get("auto_labeling_rules")).filter(
+    const lead = leadRepo.findById(leadId);
+    if (!lead) return;
+    const accountId = lead.account_id ?? 1;
+
+    const rules = parseAutoLabelRules(settingsRepo.get("auto_labeling_rules", accountId)).filter(
       (r) => r.trigger === trigger
     );
     if (rules.length === 0) return;
 
-    const lead = leadRepo.findById(leadId);
-    if (!lead) return;
-
+    let changed = false;
     for (const rule of rules) {
       if (!matchesRule(rule, context)) continue;
 
-      const targetLabel = labelRepo.findByName(rule.labelName);
-      if (targetLabel) {
-        await syncAssignChatLabel(lead.jid, lead.id, targetLabel.id, true);
+      if (rule.labelName) {
+        const targetLabel = labelRepo.findByName(rule.labelName, accountId);
+        if (targetLabel) {
+          await syncAssignChatLabel(lead.jid, lead.id, targetLabel.id, true, true, accountId);
+          changed = true;
+        }
       }
 
       if (rule.removeLabelName) {
-        const removeLabel = labelRepo.findByName(rule.removeLabelName);
+        const removeLabel = labelRepo.findByName(rule.removeLabelName, accountId);
         if (removeLabel) {
-          await syncAssignChatLabel(lead.jid, lead.id, removeLabel.id, false);
+          await syncAssignChatLabel(lead.jid, lead.id, removeLabel.id, false, true, accountId);
+          changed = true;
         }
       }
 
       logger.info(
-        { leadId: lead.id, trigger, labelName: rule.labelName, removeLabelName: rule.removeLabelName },
+        { accountId, leadId: lead.id, trigger, labelName: rule.labelName, removeLabelName: rule.removeLabelName },
         "Applied auto-label rule"
       );
     }
+
+    if (changed && ioRef) {
+      const freshLead = leadRepo.findById(lead.id);
+      if (freshLead) {
+        const labels = labelRepo.getForLead(lead.id);
+        ioRef.emit("lead:updated", { accountId, lead: { ...freshLead, labels } });
+      }
+      ioRef.emit("crm:updated", { accountId, leadId: lead.id });
+    }
   } catch (err) {
     logger.warn({ err, leadId, trigger }, "Failed to apply auto-label rules");
+  } finally {
+    activeLabelRuleLeads.delete(leadId);
   }
 }

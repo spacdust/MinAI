@@ -1,16 +1,32 @@
-import { useCallback, useEffect, useState } from "react";
+import { useCallback, useEffect, useMemo, useRef, useState } from "react";
+import { createPortal } from "react-dom";
 import {
+  ArrowUpDown,
+  BarChart3,
   CalendarClock,
+  Check,
+  ChevronDown,
+  ChevronLeft,
+  ChevronRight,
+  Clock,
+  Filter,
+  ImagePlus,
+  Loader2,
+  MessageSquare,
+  Pause,
+  Play,
   Plus,
   RefreshCw,
   Save,
   Search,
   Send,
+  ShoppingBag,
   Trash2,
-  Upload,
-  UserPlus,
   Users,
+  X,
 } from "lucide-react";
+import { ChatQuickDrawer } from "@/components/ChatQuickDrawer";
+import { LeadAvatar } from "@/components/LeadAvatar";
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
 import { Card, CardContent, CardHeader, CardTitle } from "@/components/ui/card";
@@ -18,16 +34,18 @@ import { Input } from "@/components/ui/input";
 import { SegmentedControl } from "@/components/ui/segmented-control";
 import { Switch } from "@/components/ui/switch";
 import { Textarea } from "@/components/ui/textarea";
+import { Time24Input } from "@/components/ui/time-24-input";
 import { useToast } from "@/components/ui/toast";
 import { getSocket } from "@/lib/socket";
-import { api } from "@/services/api";
-import type { CrmContact, WaLabel } from "@/types";
+import { api, getActiveAccountId } from "@/services/api";
+import type { CrmContact, CrmMetrics, MetricsDateRange, WaLabel } from "@/types";
 
 interface CrmLayer {
   id: string;
   delayDays: number;
   mode: "manual" | "ai";
   message: string;
+  imageUrl?: string;
 }
 
 const DEFAULT_CRM_LAYERS: CrmLayer[] = [
@@ -60,87 +78,391 @@ const DEFAULT_CRM_LAYERS: CrmLayer[] = [
   },
 ];
 
-function parseImportedFileText(filename: string, text: string): Array<{ phone: string; name?: string }> {
-  const lower = filename.toLowerCase();
-  const items: Array<{ phone: string; name?: string }> = [];
-
-  if (lower.endsWith(".vcf")) {
-    const cards = text.split(/END:VCARD/i);
-    for (const card of cards) {
-      const fnMatch = card.match(/^FN(?:;[^:]*)?:(.+)$/im);
-      const telMatch = card.match(/^TEL(?:;[^:]*)?:(.+)$/im);
-      const phone = telMatch?.[1]?.trim() ?? "";
-      const name = fnMatch?.[1]?.trim() ?? "";
-      if (phone) items.push({ phone, name });
-    }
-    return items;
-  }
-
-  // CSV or plain lines (supports "name,phone" or "phone,name" or "phone")
-  const lines = text.split(/\r?\n/).map((l) => l.trim()).filter(Boolean);
-  for (let i = 0; i < lines.length; i++) {
-    const line = lines[i];
-    if (i === 0 && /phone|nomor|nama|hp/i.test(line)) continue; // skip header
-    const parts = line.split(/[;,\t]/).map((p) => p.replace(/^["']|["']$/g, "").trim());
-    if (parts.length === 1) {
-      if (/\d{8,}/.test(parts[0])) items.push({ phone: parts[0] });
-    } else if (parts.length >= 2) {
-      const firstIsPhone = /^\+?\d[\d\s\-()]{7,}$/.test(parts[0]);
-      if (firstIsPhone) {
-        items.push({ phone: parts[0], name: parts[1] });
-      } else {
-        items.push({ name: parts[0], phone: parts[1] });
-      }
-    }
-  }
-  return items;
-}
-
 function formatDateShort(iso: string): string {
   const d = new Date(iso.includes("T") ? iso : `${iso.replace(" ", "T")}Z`);
   if (Number.isNaN(d.getTime())) return iso;
   return d.toLocaleDateString("id-ID", { day: "2-digit", month: "short", year: "numeric" });
 }
 
-export function CrmPage() {
+function formatCrmCountdown(
+  contact: CrmContact,
+  layers: CrmLayer[],
+  nowMs: number,
+  autoCrmEnabled: boolean,
+  hoursEnabled: boolean,
+  startTime: string,
+  skipSunday = false
+): { text: string; ready: boolean } {
+  if (!contact.crm_enabled) return { text: "Dijeda", ready: false };
+  const step = contact.crm_step ?? 0;
+  if (step >= layers.length) return { text: "Semua layer selesai", ready: false };
+  const rule = layers[step];
+  if (!rule) return { text: "-", ready: false };
+
+  const baseMs = Date.parse(
+    contact.last_order_at.includes("T")
+      ? contact.last_order_at
+      : `${contact.last_order_at.replace(" ", "T")}Z`
+  );
+  if (Number.isNaN(baseMs)) return { text: "-", ready: false };
+
+  // Compute calendar date in WIB (Asia/Jakarta, UTC+7) + configured start hour
+  const parts = new Intl.DateTimeFormat("en-CA", {
+    timeZone: "Asia/Jakarta",
+    year: "numeric",
+    month: "2-digit",
+    day: "2-digit",
+  }).formatToParts(new Date(baseMs));
+  const y = Number(parts.find((p) => p.type === "year")?.value ?? 1970);
+  const m = Number(parts.find((p) => p.type === "month")?.value ?? 1);
+  const d = Number(parts.find((p) => p.type === "day")?.value ?? 1);
+
+  let startHour = 0;
+  let startMin = 0;
+  if (hoursEnabled) {
+    const match = /^(\d{1,2}):(\d{2})$/.exec((startTime || "08:00").trim());
+    startHour = match ? Number(match[1]) : 8;
+    startMin = match ? Number(match[2]) : 0;
+  }
+
+  // Convert target WIB date+time to UTC ms (WIB = UTC+7)
+  let dueMs =
+    Date.UTC(y, m - 1, d, startHour - 7, startMin, 0) + rule.delayDays * 86_400_000;
+
+  if (skipSunday) {
+    const isSunday = (ms: number) =>
+      new Intl.DateTimeFormat("en-US", { timeZone: "Asia/Jakarta", weekday: "short" }).format(
+        new Date(ms)
+      ) === "Sun";
+    if (isSunday(dueMs)) {
+      dueMs += 86_400_000;
+    } else if (dueMs <= nowMs && isSunday(nowMs)) {
+      return { text: "Ditunda ke Senin (Skip Minggu)", ready: false };
+    }
+  }
+  const diffMs = dueMs - nowMs;
+
+  if (diffMs <= 0) {
+    return {
+      text: autoCrmEnabled ? "Siap kirim (menunggu jam WIB/antrean)" : "Siap kirim (CRM nonaktif)",
+      ready: true,
+    };
+  }
+
+  const totalMins = Math.ceil(diffMs / 60_000);
+  const days = Math.floor(totalMins / (24 * 60));
+  const hours = Math.floor((totalMins % (24 * 60)) / 60);
+  const mins = totalMins % 60;
+
+  if (days > 0) {
+    return { text: `${days}h ${hours}j lagi`, ready: false };
+  }
+  if (hours > 0) {
+    return { text: `${hours}j ${mins}m lagi`, ready: false };
+  }
+  return { text: `${mins}m lagi`, ready: false };
+}
+
+function CrmStepDropdown({
+  currentStep,
+  layers,
+  onSelect,
+}: {
+  currentStep: number;
+  layers: CrmLayer[];
+  onSelect: (nextStep: number) => Promise<void>;
+}) {
+  const [open, setOpen] = useState(false);
+  const [saving, setSaving] = useState(false);
+  const [coords, setCoords] = useState<{ top: number; left: number; openUp: boolean }>({
+    top: 0,
+    left: 0,
+    openUp: false,
+  });
+  const btnRef = useRef<HTMLButtonElement | null>(null);
+  const menuRef = useRef<HTMLDivElement | null>(null);
+
+  const isCompletedAll = currentStep >= layers.length && layers.length > 0;
+  const isInProgress = currentStep > 0 && !isCompletedAll;
+
+  const getStepLabel = (step: number) => {
+    if (step <= 0) return "Menunggu Layer #1";
+    if (step >= layers.length) return `Layer #${step} Selesai (Tamat)`;
+    return `Layer #${step} Selesai (Lanjut #${step + 1})`;
+  };
+
+  useEffect(() => {
+    if (!open) return;
+    const handlePointerDown = (e: MouseEvent) => {
+      const target = e.target as Node;
+      if (btnRef.current?.contains(target) || menuRef.current?.contains(target)) return;
+      setOpen(false);
+    };
+    const handleKey = (e: KeyboardEvent) => {
+      if (e.key === "Escape") setOpen(false);
+    };
+    const handleScroll = () => setOpen(false);
+    document.addEventListener("mousedown", handlePointerDown);
+    document.addEventListener("keydown", handleKey);
+    window.addEventListener("scroll", handleScroll, true);
+    return () => {
+      document.removeEventListener("mousedown", handlePointerDown);
+      document.removeEventListener("keydown", handleKey);
+      window.removeEventListener("scroll", handleScroll, true);
+    };
+  }, [open]);
+
+  const toggleOpen = () => {
+    if (saving) return;
+    if (!open && btnRef.current) {
+      const rect = btnRef.current.getBoundingClientRect();
+      const estimatedHeight = (layers.length + 1) * 34 + 12;
+      const openUp = window.innerHeight - rect.bottom < estimatedHeight && rect.top > estimatedHeight;
+      setCoords({
+        top: openUp ? rect.top - 6 : rect.bottom + 6,
+        left: rect.left,
+        openUp,
+      });
+    }
+    setOpen((v) => !v);
+  };
+
+  return (
+    <>
+      <button
+        ref={btnRef}
+        type="button"
+        disabled={saving}
+        onClick={toggleOpen}
+        className={`inline-flex h-7 cursor-pointer items-center gap-1.5 rounded-full border px-3 text-[11px] font-semibold transition-colors focus:outline-none focus:ring-2 focus:ring-ring disabled:opacity-60 ${
+          isCompletedAll
+            ? "border-emerald-200 bg-emerald-50 text-emerald-700 hover:bg-emerald-100/80 dark:border-emerald-800 dark:bg-emerald-950/40 dark:text-emerald-300"
+            : isInProgress
+              ? "border-primary/25 bg-primary/10 text-primary hover:bg-primary/15"
+              : "border-sky-200 bg-sky-50 text-sky-700 hover:bg-sky-100/80 dark:border-sky-800 dark:bg-sky-950/40 dark:text-sky-300"
+        }`}
+      >
+        <span>{getStepLabel(currentStep)}</span>
+        {saving ? (
+          <Loader2 className="h-3 w-3 animate-spin opacity-70" />
+        ) : (
+          <ChevronDown
+            className={`h-3.5 w-3.5 opacity-60 transition-transform ${open ? "rotate-180" : ""}`}
+          />
+        )}
+      </button>
+
+      {open &&
+        createPortal(
+          <div
+            ref={menuRef}
+            style={{
+              position: "fixed",
+              top: coords.top,
+              left: coords.left,
+              transform: coords.openUp ? "translateY(-100%)" : undefined,
+            }}
+            className="z-50 min-w-[220px] rounded-xl border border-border bg-card p-1 text-card-foreground shadow-lg"
+          >
+            {[0, ...layers.map((_, idx) => idx + 1)].map((stepVal) => {
+              const selected = stepVal === currentStep;
+              return (
+                <button
+                  key={stepVal}
+                  type="button"
+                  onClick={async () => {
+                    setOpen(false);
+                    if (selected) return;
+                    setSaving(true);
+                    try {
+                      await onSelect(stepVal);
+                    } finally {
+                      setSaving(false);
+                    }
+                  }}
+                  className={`flex w-full items-center justify-between gap-2 rounded-lg px-2.5 py-1.5 text-left text-xs transition-colors ${
+                    selected
+                      ? "bg-primary/10 font-semibold text-primary"
+                      : "text-foreground hover:bg-muted"
+                  }`}
+                >
+                  <span>{getStepLabel(stepVal)}</span>
+                  {selected && <Check className="h-3.5 w-3.5 shrink-0 text-primary" />}
+                </button>
+              );
+            })}
+          </div>,
+          document.body
+        )}
+    </>
+  );
+}
+
+export function CrmPage({ onOpenInInbox }: { onOpenInInbox?: (leadId: number) => void }) {
   const { toast } = useToast();
-  const [subTab, setSubTab] = useState<"contacts" | "schedule">("contacts");
+  const [subTab, setSubTab] = useState<"dashboard" | "contacts" | "schedule">("dashboard");
+  const [drawerLeadId, setDrawerLeadId] = useState<number | null>(null);
+  const [metricsRange, setMetricsRange] = useState<MetricsDateRange>("30d");
+  const [metrics, setMetrics] = useState<CrmMetrics | null>(null);
 
   // Contacts state
   const [contacts, setContacts] = useState<CrmContact[]>([]);
   const [search, setSearch] = useState("");
-  const [filter, setFilter] = useState<"all" | "active" | "paused">("all");
-  const [newName, setNewName] = useState("");
-  const [newPhone, setNewPhone] = useState("");
-  const [adding, setAdding] = useState(false);
+  const [filter, setFilter] = useState<"active" | "completed" | "paused" | "all">("all");
+  const [sortBy, setSortBy] = useState<
+    "latest" | "oldest" | "next_due" | "name_asc" | "step_desc"
+  >("latest");
+  const [stepFilter, setStepFilter] = useState<string>("all");
+  const [sourceFilter, setSourceFilter] = useState<"all" | "order" | "import" | "manual">("all");
+  const [dateFilter, setDateFilter] = useState<"all" | "today" | "7d" | "30d">("all");
+  const [crmPage, setCrmPage] = useState(1);
+  const [crmPageSize, setCrmPageSize] = useState<number>(() => {
+    const saved = Number(localStorage.getItem("minai_crm_page_size") ?? "25");
+    return [15, 25, 50, 100, 5000].includes(saved) ? saved : 25;
+  });
   const [syncing, setSyncing] = useState(false);
-  const [sendingId, setSendingId] = useState<number | null>(null);
+  const [selectedIds, setSelectedIds] = useState<number[]>([]);
+  const [bulkStep, setBulkStep] = useState("1");
+  const [applyingBulkStep, setApplyingBulkStep] = useState(false);
+  const [nowMs, setNowMs] = useState(() => Date.now());
+
+  useEffect(() => {
+    if (subTab !== "contacts") return;
+    setNowMs(Date.now());
+    const id = setInterval(() => setNowMs(Date.now()), 30_000);
+    return () => clearInterval(id);
+  }, [subTab]);
 
   // Schedule state
   const [autoCrmEnabled, setAutoCrmEnabled] = useState(false);
+  const [togglingAutoCrm, setTogglingAutoCrm] = useState(false);
   const [crmCooldownSec, setCrmCooldownSec] = useState("12");
   const [autoCrmHoursEnabled, setAutoCrmHoursEnabled] = useState(true);
+  const [autoCrmSkipSunday, setAutoCrmSkipSunday] = useState(false);
+  const [autoCrmEscalateOnReply, setAutoCrmEscalateOnReply] = useState(true);
   const [crmStartTime, setCrmStartTime] = useState("08:00");
   const [crmEndTime, setCrmEndTime] = useState("21:00");
   const [waLabels, setWaLabels] = useState<WaLabel[]>([]);
-  const [autoOrderLabel, setAutoOrderLabel] = useState("");
   const [crmRequireLabel, setCrmRequireLabel] = useState("");
   const [crmApplyLabel, setCrmApplyLabel] = useState("");
   const [crmLayers, setCrmLayers] = useState<CrmLayer[]>(DEFAULT_CRM_LAYERS);
   const [savingRules, setSavingRules] = useState(false);
+  const [uploadingLayerId, setUploadingLayerId] = useState<string | null>(null);
 
   const fetchContacts = useCallback(async () => {
     try {
-      const res = await api.getCrmContacts({ search: search || undefined, filter });
+      const res = await api.getCrmContacts({ filter: "all" });
       setContacts(res.contacts);
     } catch {
       // ignore
     }
-  }, [search, filter]);
+  }, []);
+
+  const crmTabCounts = useMemo(() => {
+    const maxLayers = Math.max(1, crmLayers.length);
+    let active = 0;
+    let completed = 0;
+    let paused = 0;
+    for (const c of contacts) {
+      const step = c.crm_step ?? 0;
+      if (!c.crm_enabled) {
+        paused += 1;
+      } else if (step >= maxLayers) {
+        completed += 1;
+      } else {
+        active += 1;
+      }
+    }
+    return { active, completed, paused, all: contacts.length };
+  }, [contacts, crmLayers.length]);
+
+  const filteredContacts = useMemo(() => {
+    const maxLayers = Math.max(1, crmLayers.length);
+    const q = search.trim().toLowerCase();
+    const wibToday = new Date(nowMs + 7 * 3600_000).toISOString().slice(0, 10);
+
+    const list = contacts.filter((c) => {
+      const step = c.crm_step ?? 0;
+      if (filter === "active" && (!c.crm_enabled || step >= maxLayers)) return false;
+      if (filter === "completed" && step < maxLayers) return false;
+      if (filter === "paused" && c.crm_enabled) return false;
+
+      if (stepFilter !== "all" && step !== Number(stepFilter)) return false;
+      if (sourceFilter !== "all" && c.source !== sourceFilter) return false;
+
+      if (dateFilter !== "all" && c.last_order_at) {
+        const refMs = new Date(c.last_order_at).getTime();
+        if (Number.isFinite(refMs)) {
+          if (dateFilter === "today") {
+            const wibDate = new Date(refMs + 7 * 3600_000).toISOString().slice(0, 10);
+            if (wibDate !== wibToday) return false;
+          } else if (dateFilter === "7d") {
+            if (nowMs - refMs > 7 * 86_400_000) return false;
+          } else if (dateFilter === "30d") {
+            if (nowMs - refMs > 30 * 86_400_000) return false;
+          }
+        }
+      }
+
+      if (q) {
+        const hay = `${c.name ?? ""} ${c.phone} ${c.last_message_preview ?? ""}`.toLowerCase();
+        if (!hay.includes(q)) return false;
+      }
+      return true;
+    });
+
+    return [...list].sort((a, b) => {
+      if (sortBy === "oldest") {
+        return (a.last_order_at || "").localeCompare(b.last_order_at || "");
+      }
+      if (sortBy === "name_asc") {
+        return (a.name || a.phone).localeCompare(b.name || b.phone);
+      }
+      if (sortBy === "step_desc") {
+        return (b.crm_step ?? 0) - (a.crm_step ?? 0);
+      }
+      if (sortBy === "next_due") {
+        const getDue = (c: CrmContact) => {
+          const step = c.crm_step ?? 0;
+          if (!c.crm_enabled || step >= crmLayers.length) return Number.MAX_SAFE_INTEGER;
+          const refIso = c.last_order_at;
+          const refMs = refIso ? new Date(refIso.includes("T") ? refIso : `${refIso.replace(" ", "T")}Z`).getTime() : NaN;
+          if (!Number.isFinite(refMs)) return Number.MAX_SAFE_INTEGER;
+          return refMs + (crmLayers[step]?.delayDays ?? 1) * 86_400_000;
+        };
+        return getDue(a) - getDue(b);
+      }
+      return (b.last_order_at || "").localeCompare(a.last_order_at || "");
+    });
+  }, [contacts, search, filter, stepFilter, sourceFilter, dateFilter, sortBy, crmLayers, nowMs]);
+
+  useEffect(() => {
+    setCrmPage(1);
+  }, [search, filter, stepFilter, sourceFilter, dateFilter, sortBy]);
+
+  const crmTotalPages = Math.max(1, Math.ceil(filteredContacts.length / crmPageSize));
+  const safeCrmPage = Math.min(crmPage, crmTotalPages);
+  const paginatedContacts = useMemo(() => {
+    const start = (safeCrmPage - 1) * crmPageSize;
+    return filteredContacts.slice(start, start + crmPageSize);
+  }, [filteredContacts, safeCrmPage, crmPageSize]);
+
+  const fetchMetrics = useCallback(async () => {
+    try {
+      const res = await api.getCrmMetrics(metricsRange);
+      setMetrics(res);
+    } catch {
+      // ignore
+    }
+  }, [metricsRange]);
 
   useEffect(() => {
     void fetchContacts();
   }, [fetchContacts]);
+
+  useEffect(() => {
+    void fetchMetrics();
+  }, [fetchMetrics]);
 
   useEffect(() => {
     const applySettings = (settings: Record<string, string>) => {
@@ -149,13 +471,14 @@ export function CrmPage() {
         setCrmCooldownSec(settings.auto_crm_cooldown_seconds);
       }
       setAutoCrmHoursEnabled(settings.auto_crm_hours_enabled !== "false");
+      setAutoCrmSkipSunday(settings.auto_crm_skip_sunday === "true");
+      setAutoCrmEscalateOnReply(settings.auto_crm_escalate_on_reply !== "false");
       if (settings.auto_crm_start_time) {
         setCrmStartTime(settings.auto_crm_start_time);
       }
       if (settings.auto_crm_end_time) {
         setCrmEndTime(settings.auto_crm_end_time);
       }
-      setAutoOrderLabel(settings.auto_label_on_order_name ?? "");
       setCrmRequireLabel(settings.auto_crm_require_label ?? "");
       setCrmApplyLabel(settings.auto_crm_apply_label_name ?? "");
       if (settings.auto_crm_rules) {
@@ -168,6 +491,7 @@ export function CrmPage() {
                 delayDays: Math.min(30, Math.max(1, Number(item.delayDays ?? 1) || 1)),
                 mode: item.mode === "ai" ? "ai" : "manual",
                 message: String(item.message ?? ""),
+                imageUrl: typeof item.imageUrl === "string" ? item.imageUrl : undefined,
               }))
             );
           }
@@ -186,18 +510,40 @@ export function CrmPage() {
 
     const socket = getSocket();
     let timer: ReturnType<typeof setTimeout> | null = null;
-    const scheduleContactsRefresh = () => {
+    const scheduleContactsRefresh = (payload?: { accountId?: number }) => {
+      if (payload?.accountId !== undefined && payload.accountId !== getActiveAccountId()) return;
       if (timer) clearTimeout(timer);
       timer = setTimeout(() => {
         void fetchContacts();
+        void fetchMetrics();
       }, 200);
     };
 
-    const onLabelsUpdated = ({ labels }: { labels: WaLabel[] }) => {
+    const onLabelsUpdated = ({
+      accountId,
+      labels,
+    }: {
+      accountId?: number;
+      labels: WaLabel[];
+    }) => {
+      if (accountId !== undefined && accountId !== getActiveAccountId()) return;
       setWaLabels(labels);
     };
-    const onSettingsUpdated = ({ settings }: { settings: Record<string, string> }) => {
+    const onSettingsUpdated = ({
+      accountId,
+      settings,
+    }: {
+      accountId?: number;
+      settings: Record<string, string>;
+    }) => {
+      if (accountId !== undefined && accountId !== getActiveAccountId()) return;
       applySettings(settings);
+    };
+    const onDataCleared = (payload?: { accountId?: number }) => {
+      if (payload?.accountId !== undefined && payload.accountId !== getActiveAccountId()) return;
+      setContacts([]);
+      setSelectedIds([]);
+      scheduleContactsRefresh();
     };
     const onConnect = () => {
       scheduleContactsRefresh();
@@ -205,69 +551,28 @@ export function CrmPage() {
     };
 
     socket.on("crm:updated", scheduleContactsRefresh);
+    socket.on("lead:updated", scheduleContactsRefresh);
     socket.on("order:created", scheduleContactsRefresh);
+    socket.on("order:updated", scheduleContactsRefresh);
+    socket.on("chat:message", scheduleContactsRefresh);
     socket.on("labels:updated", onLabelsUpdated);
     socket.on("settings:updated", onSettingsUpdated);
+    socket.on("data:cleared", onDataCleared);
     socket.on("connect", onConnect);
 
     return () => {
       if (timer) clearTimeout(timer);
       socket.off("crm:updated", scheduleContactsRefresh);
+      socket.off("lead:updated", scheduleContactsRefresh);
       socket.off("order:created", scheduleContactsRefresh);
+      socket.off("order:updated", scheduleContactsRefresh);
+      socket.off("chat:message", scheduleContactsRefresh);
       socket.off("labels:updated", onLabelsUpdated);
       socket.off("settings:updated", onSettingsUpdated);
+      socket.off("data:cleared", onDataCleared);
       socket.off("connect", onConnect);
     };
-  }, [fetchContacts]);
-
-  const handleAddContact = async (e: React.FormEvent) => {
-    e.preventDefault();
-    if (!newPhone.trim()) return;
-    setAdding(true);
-    try {
-      await api.createCrmContact(newName.trim(), newPhone.trim());
-      setNewName("");
-      setNewPhone("");
-      await fetchContacts();
-      toast({ type: "success", title: "Kontak CRM ditambahkan" });
-    } catch (err) {
-      toast({
-        type: "error",
-        title: "Gagal menambah kontak",
-        description: err instanceof Error ? err.message : undefined,
-      });
-    } finally {
-      setAdding(false);
-    }
-  };
-
-  const handleImportFile = async (file: File) => {
-    try {
-      const text = await file.text();
-      const parsed = parseImportedFileText(file.name, text);
-      if (parsed.length === 0) {
-        toast({
-          type: "error",
-          title: "Tidak ada kontak terbaca",
-          description: "Pastikan format file .vcf atau .csv berisi nomor telepon yang valid.",
-        });
-        return;
-      }
-      const res = await api.importCrmContacts(parsed);
-      await fetchContacts();
-      toast({
-        type: "success",
-        title: "Import kontak selesai",
-        description: `${res.added} kontak baru ditambahkan, ${res.updated} diperbarui.`,
-      });
-    } catch (err) {
-      toast({
-        type: "error",
-        title: "Gagal import kontak",
-        description: err instanceof Error ? err.message : undefined,
-      });
-    }
-  };
+  }, [fetchContacts, fetchMetrics]);
 
   const handleSyncOrders = async () => {
     setSyncing(true);
@@ -303,8 +608,9 @@ export function CrmPage() {
           delayDays: Math.min(30, Math.max(1, Number(l.delayDays) || 1)),
           mode: l.mode,
           message: l.message.trim(),
+          ...(l.imageUrl?.trim() ? { imageUrl: l.imageUrl.trim() } : {}),
         }))
-        .filter((l) => l.mode === "ai" || l.message.length > 0)
+        .filter((l) => l.mode === "ai" || l.message.length > 0 || Boolean(l.imageUrl))
         .sort((a, b) => a.delayDays - b.delayDays);
 
       await api.updateSettings({
@@ -313,9 +619,10 @@ export function CrmPage() {
           Math.min(120, Math.max(5, Number(crmCooldownSec) || 12))
         ),
         auto_crm_hours_enabled: String(autoCrmHoursEnabled),
+        auto_crm_skip_sunday: String(autoCrmSkipSunday),
+        auto_crm_escalate_on_reply: String(autoCrmEscalateOnReply),
         auto_crm_start_time: crmStartTime || "08:00",
         auto_crm_end_time: crmEndTime || "21:00",
-        auto_label_on_order_name: autoOrderLabel,
         auto_crm_require_label: crmRequireLabel,
         auto_crm_apply_label_name: crmApplyLabel,
         auto_crm_rules: JSON.stringify(cleanLayers),
@@ -337,6 +644,28 @@ export function CrmPage() {
     }
   };
 
+  const handleToggleAutoCrm = async (next: boolean) => {
+    const prev = autoCrmEnabled;
+    setAutoCrmEnabled(next);
+    setTogglingAutoCrm(true);
+    try {
+      await api.updateSettings({ auto_crm_enabled: String(next) });
+      toast({
+        type: "success",
+        title: next ? "CRM Otomatis diaktifkan" : "CRM Otomatis dinonaktifkan",
+      });
+    } catch (err) {
+      setAutoCrmEnabled(prev);
+      toast({
+        type: "error",
+        title: "Gagal mengubah status CRM",
+        description: err instanceof Error ? err.message : undefined,
+      });
+    } finally {
+      setTogglingAutoCrm(false);
+    }
+  };
+
   return (
     <div className="space-y-4">
       <div className="flex flex-wrap items-center justify-between gap-3">
@@ -344,217 +673,779 @@ export function CrmPage() {
           value={subTab}
           onChange={setSubTab}
           options={[
+            { value: "dashboard", label: "Dashboard CRM" },
             { value: "contacts", label: "Daftar Pelanggan CRM" },
             { value: "schedule", label: "Jadwal & Pesan (1–30 Hari)" },
           ]}
         />
 
-        <div className="flex items-center gap-2">
+        <div className="flex items-center gap-2.5 rounded-full border border-border bg-card px-3 py-1.5 shadow-xs">
           <Badge variant={autoCrmEnabled ? "default" : "secondary"}>
             {autoCrmEnabled ? "CRM Otomatis: AKTIF" : "CRM Otomatis: NONAKTIF"}
           </Badge>
+          <Switch
+            checked={autoCrmEnabled}
+            disabled={togglingAutoCrm}
+            onCheckedChange={(v) => void handleToggleAutoCrm(v)}
+          />
         </div>
       </div>
 
-      {subTab === "contacts" ? (
+      {subTab === "dashboard" ? (
         <div className="space-y-4">
-          <Card>
-            <CardContent className="flex flex-wrap items-center justify-between gap-3 py-3">
+          <div className="flex flex-wrap items-center justify-between gap-2">
+            <div>
+              <h3 className="text-sm font-semibold">Metrik &amp; Performa CRM</h3>
+              <p className="text-xs text-muted-foreground">
+                Pantau jumlah pesan CRM terkirim, balasan pelanggan, dan konversi repeat order per layer.
+              </p>
+            </div>
+            <SegmentedControl
+              value={metricsRange}
+              onChange={setMetricsRange}
+              options={[
+                { value: "today", label: "Hari Ini" },
+                { value: "7d", label: "7 Hari" },
+                { value: "30d", label: "30 Hari" },
+                { value: "all", label: "Semua" },
+              ]}
+            />
+          </div>
+
+          <div className="grid gap-3 sm:grid-cols-2 lg:grid-cols-4">
+            <Card>
+              <CardContent className="pt-4">
+                <div className="flex items-center justify-between text-xs text-muted-foreground">
+                  <span>Pelanggan CRM Aktif</span>
+                  <Users className="h-4 w-4 text-primary" />
+                </div>
+                <p className="mt-1.5 text-2xl font-bold">{metrics?.activeContacts ?? 0}</p>
+                <p className="mt-0.5 text-[11px] text-muted-foreground">
+                  Total {metrics?.totalContacts ?? 0} • Selesai {metrics?.completedContacts ?? 0} • Dijeda{" "}
+                  {metrics?.pausedContacts ?? 0}
+                </p>
+              </CardContent>
+            </Card>
+
+            <Card>
+              <CardContent className="pt-4">
+                <div className="flex items-center justify-between text-xs text-muted-foreground">
+                  <span>Pesan CRM Terkirim</span>
+                  <Send className="h-4 w-4 text-sky-600" />
+                </div>
+                <p className="mt-1.5 text-2xl font-bold">{metrics?.sentCount ?? 0}</p>
+                <p className="mt-0.5 text-[11px] text-muted-foreground">
+                  Dalam rentang waktu terpilih
+                </p>
+              </CardContent>
+            </Card>
+
+            <Card>
+              <CardContent className="pt-4">
+                <div className="flex items-center justify-between text-xs text-muted-foreground">
+                  <span>Dibalas Pelanggan</span>
+                  <MessageSquare className="h-4 w-4 text-amber-600" />
+                </div>
+                <p className="mt-1.5 text-2xl font-bold">
+                  {metrics?.repliedCount ?? 0}{" "}
+                  <span className="text-sm font-semibold text-muted-foreground">
+                    ({metrics?.replyRate ?? 0}%)
+                  </span>
+                </p>
+                <p className="mt-0.5 text-[11px] text-muted-foreground">
+                  Tingkat respons setelah CRM terkirim
+                </p>
+              </CardContent>
+            </Card>
+
+            <Card>
+              <CardContent className="pt-4">
+                <div className="flex items-center justify-between text-xs text-muted-foreground">
+                  <span>Repeat Order (Konversi)</span>
+                  <ShoppingBag className="h-4 w-4 text-emerald-600" />
+                </div>
+                <p className="mt-1.5 text-2xl font-bold text-emerald-600 dark:text-emerald-400">
+                  {metrics?.convertedCount ?? 0}{" "}
+                  <span className="text-sm font-semibold">
+                    ({metrics?.conversionRate ?? 0}%)
+                  </span>
+                </p>
+                <p className="mt-0.5 text-[11px] text-muted-foreground">
+                  Order ulang setelah menerima CRM
+                </p>
+              </CardContent>
+            </Card>
+          </div>
+
+          <div className="grid gap-4 lg:grid-cols-2">
+            <div className="overflow-hidden rounded-2xl border border-border bg-card shadow-xs">
+              <div className="flex items-center gap-2 border-b border-border/60 px-4 py-3">
+                <BarChart3 className="h-4 w-4 text-primary" />
+                <h3 className="text-sm font-semibold">Performa Per Layer CRM</h3>
+              </div>
+              {!metrics || metrics.byLayer.length === 0 ? (
+                <p className="py-8 text-center text-xs text-muted-foreground">
+                  Belum ada riwayat pengiriman CRM pada rentang waktu ini.
+                </p>
+              ) : (
+                <div className="overflow-x-auto">
+                  <table className="w-full border-collapse text-left">
+                    <thead>
+                      <tr className="border-b border-border bg-muted/50 text-[11px] font-semibold uppercase tracking-wider text-muted-foreground">
+                        <th className="px-4 py-2.5">Layer</th>
+                        <th className="px-4 py-2.5 text-right">Terkirim</th>
+                        <th className="px-4 py-2.5 text-right">Dibalas</th>
+                        <th className="px-4 py-2.5 text-right">Repeat Order</th>
+                        <th className="px-4 py-2.5 text-right">Konversi</th>
+                      </tr>
+                    </thead>
+                    <tbody className="divide-y divide-border/60 text-xs">
+                      {metrics.byLayer.map((row) => {
+                        const conv =
+                          row.sentCount > 0
+                            ? Math.round((row.convertedCount / row.sentCount) * 100)
+                            : 0;
+                        return (
+                          <tr key={row.layer} className="transition hover:bg-muted/30">
+                            <td className="px-4 py-2.5 font-medium">Layer #{row.layer}</td>
+                            <td className="px-4 py-2.5 text-right tabular-nums">{row.sentCount}</td>
+                            <td className="px-4 py-2.5 text-right tabular-nums">{row.repliedCount}</td>
+                            <td className="px-4 py-2.5 text-right font-semibold tabular-nums text-emerald-600 dark:text-emerald-400">
+                              {row.convertedCount}
+                            </td>
+                            <td className="px-4 py-2.5 text-right tabular-nums text-muted-foreground">
+                              {conv}%
+                            </td>
+                          </tr>
+                        );
+                      })}
+                    </tbody>
+                  </table>
+                </div>
+              )}
+            </div>
+
+            <Card>
+              <CardHeader>
+                <CardTitle className="text-sm">Riwayat Pengiriman CRM Terbaru</CardTitle>
+              </CardHeader>
+              <CardContent className="max-h-72 overflow-y-auto">
+                {!metrics || metrics.recentLogs.length === 0 ? (
+                  <p className="py-6 text-center text-xs text-muted-foreground">
+                    Belum ada pengiriman CRM tercatat.
+                  </p>
+                ) : (
+                  <div className="divide-y text-xs">
+                    {metrics.recentLogs.map((log) => (
+                      <div key={log.id} className="flex items-center justify-between gap-2 py-2">
+                        <div className="min-w-0">
+                          <p className="truncate font-medium">
+                            {log.customer_name}{" "}
+                            <span className="font-mono text-[11px] text-muted-foreground">
+                              ({log.phone})
+                            </span>
+                          </p>
+                          <p className="text-[11px] text-muted-foreground">
+                            Layer #{log.layer} •{" "}
+                            {new Date(`${log.sent_at}Z`).toLocaleString("id-ID", {
+                              day: "2-digit",
+                              month: "short",
+                              hour: "2-digit",
+                              minute: "2-digit",
+                            })}
+                          </p>
+                        </div>
+                        <Badge
+                          variant={
+                            log.converted_order_id
+                              ? "default"
+                              : log.replied_at
+                                ? "secondary"
+                                : "outline"
+                          }
+                          className={
+                            log.converted_order_id
+                              ? "bg-emerald-600 text-white"
+                              : log.replied_at
+                                ? "bg-amber-500/15 text-amber-700 dark:text-amber-300"
+                                : ""
+                          }
+                        >
+                          {log.converted_order_id
+                            ? "Repeat Order"
+                            : log.replied_at
+                              ? "Dibalas"
+                              : "Terkirim"}
+                        </Badge>
+                      </div>
+                    ))}
+                  </div>
+                )}
+              </CardContent>
+            </Card>
+          </div>
+        </div>
+      ) : subTab === "contacts" ? (
+        <div className="space-y-4">
+          {/* Toolbar */}
+          <div className="space-y-3 rounded-2xl border border-border bg-card p-4 shadow-xs">
+            <div className="flex flex-col gap-3 lg:flex-row lg:items-center lg:justify-between">
               <div className="flex flex-wrap items-center gap-2">
-                <div className="relative min-w-[220px]">
-                  <Search className="absolute left-2.5 top-2.5 h-4 w-4 text-muted-foreground" />
-                  <Input
+                <div className="relative flex-1 sm:flex-none">
+                  <Search className="pointer-events-none absolute top-2.5 left-3 h-4 w-4 text-muted-foreground" />
+                  <input
+                    type="text"
                     value={search}
                     onChange={(e) => setSearch(e.target.value)}
-                    placeholder="Cari nama atau nomor WA..."
-                    className="pl-8"
+                    placeholder="Cari nama, nomor, atau pesan..."
+                    className="w-full rounded-xl border border-input bg-muted/40 py-2 pr-3 pl-9 text-sm text-foreground placeholder:text-muted-foreground focus:border-emerald-600 focus:bg-background focus:outline-none sm:w-64"
                   />
                 </div>
-                <SegmentedControl
-                  value={filter}
-                  onChange={setFilter}
-                  options={[
-                    { value: "all", label: "Semua" },
-                    { value: "active", label: "Aktif" },
-                    { value: "paused", label: "Nonaktif" },
-                  ]}
-                />
+
+                <div className="flex flex-wrap rounded-xl border border-border bg-muted/60 p-1 text-xs font-medium">
+                  {(
+                    [
+                      { id: "active", label: "Aktif" },
+                      { id: "completed", label: "Selesai" },
+                      { id: "paused", label: "Nonaktif" },
+                      { id: "all", label: "Semua" },
+                    ] as const
+                  ).map((tab) => (
+                    <button
+                      key={tab.id}
+                      type="button"
+                      onClick={() => setFilter(tab.id)}
+                      className={`rounded-lg px-2.5 py-1 transition ${
+                        filter === tab.id
+                          ? "bg-background text-foreground shadow-xs"
+                          : "text-muted-foreground hover:text-foreground"
+                      }`}
+                    >
+                      {tab.label}{" "}
+                      <span className="ml-0.5 font-mono text-[11px] tabular-nums text-muted-foreground">
+                        {crmTabCounts[tab.id]}
+                      </span>
+                    </button>
+                  ))}
+                </div>
               </div>
 
               <div className="flex flex-wrap items-center gap-2">
+                <button
+                  type="button"
+                  disabled={syncing}
+                  onClick={() => void handleSyncOrders()}
+                  className="inline-flex h-9 items-center gap-1.5 rounded-xl border border-border bg-background px-3 text-xs font-medium text-foreground hover:bg-muted disabled:opacity-50"
+                >
+                  <RefreshCw className={`h-3.5 w-3.5 ${syncing ? "animate-spin" : ""}`} />
+                  Sinkron Pesanan &amp; Label
+                </button>
+              </div>
+            </div>
+
+            {/* Sort & Secondary Filters */}
+            <div className="flex flex-wrap items-center gap-2 border-t border-border/60 pt-3 text-xs">
+              <div className="inline-flex items-center gap-1.5 text-muted-foreground">
+                <ArrowUpDown className="h-3.5 w-3.5" />
+                <span className="font-medium">Urut:</span>
+                <select
+                  value={sortBy}
+                  onChange={(e) =>
+                    setSortBy(
+                      e.target.value as
+                        | "latest"
+                        | "oldest"
+                        | "next_due"
+                        | "name_asc"
+                        | "step_desc"
+                    )
+                  }
+                  className="rounded-lg border border-input bg-muted/40 px-2.5 py-1.5 text-xs font-medium text-foreground focus:border-emerald-600 focus:outline-none"
+                >
+                  <option value="latest">Order / Masuk Terbaru</option>
+                  <option value="oldest">Order / Masuk Terlama</option>
+                  <option value="next_due">Jadwal CRM Terdekat</option>
+                  <option value="name_asc">Nama A–Z</option>
+                  <option value="step_desc">Layer Tertinggi</option>
+                </select>
+              </div>
+
+              <div className="inline-flex items-center gap-1.5 text-muted-foreground">
+                <Filter className="h-3.5 w-3.5" />
+                <select
+                  value={stepFilter}
+                  onChange={(e) => setStepFilter(e.target.value)}
+                  className="rounded-lg border border-input bg-muted/40 px-2.5 py-1.5 text-xs font-medium text-foreground focus:border-emerald-600 focus:outline-none"
+                >
+                  <option value="all">Semua Layer</option>
+                  {Array.from({ length: Math.max(1, crmLayers.length) + 1 }, (_, i) => (
+                    <option key={i} value={String(i)}>
+                      Layer {i} {i === 0 ? "(Belum mulai)" : ""}
+                    </option>
+                  ))}
+                </select>
+              </div>
+
+              <select
+                value={sourceFilter}
+                onChange={(e) =>
+                  setSourceFilter(e.target.value as "all" | "order" | "import" | "manual")
+                }
+                className="rounded-lg border border-input bg-muted/40 px-2.5 py-1.5 text-xs font-medium text-foreground focus:border-emerald-600 focus:outline-none"
+              >
+                <option value="all">Semua Sumber</option>
+                <option value="order">Sumber: Order</option>
+                <option value="import">Sumber: Import</option>
+                <option value="manual">Sumber: Manual</option>
+              </select>
+
+              <select
+                value={dateFilter}
+                onChange={(e) =>
+                  setDateFilter(e.target.value as "all" | "today" | "7d" | "30d")
+                }
+                className="rounded-lg border border-input bg-muted/40 px-2.5 py-1.5 text-xs font-medium text-foreground focus:border-emerald-600 focus:outline-none"
+              >
+                <option value="all">Semua Waktu</option>
+                <option value="today">Hari Ini</option>
+                <option value="7d">7 Hari Terakhir</option>
+                <option value="30d">30 Hari Terakhir</option>
+              </select>
+
+              {(search ||
+                filter !== "all" ||
+                stepFilter !== "all" ||
+                sourceFilter !== "all" ||
+                dateFilter !== "all") && (
+                <button
+                  type="button"
+                  onClick={() => {
+                    setSearch("");
+                    setFilter("all");
+                    setStepFilter("all");
+                    setSourceFilter("all");
+                    setDateFilter("all");
+                  }}
+                  className="rounded-lg px-2 py-1 text-xs font-semibold text-emerald-700 hover:bg-emerald-50 dark:text-emerald-400 dark:hover:bg-emerald-950/40"
+                >
+                  Reset Filter
+                </button>
+              )}
+            </div>
+          </div>
+
+          {selectedIds.length > 0 && (
+            <div className="flex flex-wrap items-center justify-between gap-3 rounded-2xl border border-primary/25 bg-primary/5 px-4 py-2.5">
+              <span className="text-xs font-semibold text-primary">
+                {selectedIds.length} pelanggan dipilih
+              </span>
+              <div className="flex flex-wrap items-center gap-2">
+                <select
+                  value={bulkStep}
+                  onChange={(e) => setBulkStep(e.target.value)}
+                  className="h-8 rounded-lg border border-input bg-background px-2.5 text-xs"
+                >
+                  <option value="0">Menunggu Layer #1 (Belum mulai)</option>
+                  {crmLayers.map((layer, idx) => (
+                    <option key={layer.id} value={String(idx + 1)}>
+                      {idx + 1 >= crmLayers.length
+                        ? `Layer #${idx + 1} Selesai (Tamat Semua)`
+                        : `Layer #${idx + 1} Selesai (Lanjut #${idx + 2})`}
+                    </option>
+                  ))}
+                </select>
                 <Button
                   type="button"
                   size="sm"
-                  variant="outline"
-                  disabled={syncing}
-                  onClick={() => void handleSyncOrders()}
+                  disabled={applyingBulkStep}
+                  onClick={async () => {
+                    setApplyingBulkStep(true);
+                    try {
+                      const stepNum = Number(bulkStep) || 0;
+                      const res = await api.bulkUpdateCrmStep(selectedIds, stepNum);
+                      setSelectedIds([]);
+                      void fetchContacts();
+                      toast({
+                        type: "success",
+                        title: "Tahap CRM diperbarui",
+                        description: `${res.updated} kontak diatur ke ${
+                          stepNum === 0 ? "Menunggu Layer #1" : `Layer #${stepNum} Selesai`
+                        }.`,
+                      });
+                    } catch (err) {
+                      toast({
+                        type: "error",
+                        title: "Gagal mengatur tahap CRM",
+                        description: err instanceof Error ? err.message : undefined,
+                      });
+                    } finally {
+                      setApplyingBulkStep(false);
+                    }
+                  }}
+                  className="h-8 text-xs"
                 >
-                  <RefreshCw className={`h-3.5 w-3.5 ${syncing ? "animate-spin" : ""}`} />
-                  Sinkron dari Pesanan
+                  {applyingBulkStep ? "Menerapkan..." : "Terapkan Tahap"}
                 </Button>
-
-                <label className="inline-flex h-8 cursor-pointer items-center gap-1.5 rounded-md border border-input bg-background px-3 text-xs font-medium hover:bg-accent">
-                  <Upload className="h-3.5 w-3.5 text-muted-foreground" />
-                  <span>Import (.vcf / .csv)</span>
-                  <input
-                    type="file"
-                    accept=".vcf,.csv,.txt"
-                    className="hidden"
-                    onChange={(e) => {
-                      const f = e.target.files?.[0];
-                      e.target.value = "";
-                      if (f) void handleImportFile(f);
-                    }}
-                  />
-                </label>
               </div>
-            </CardContent>
-          </Card>
+            </div>
+          )}
 
-          <Card>
-            <CardContent className="py-3">
-              <form onSubmit={handleAddContact} className="flex flex-wrap items-end gap-2">
-                <div className="min-w-[180px] flex-1 space-y-1">
-                  <label className="text-xs font-medium text-muted-foreground">Nama Pelanggan</label>
-                  <Input
-                    value={newName}
-                    onChange={(e) => setNewName(e.target.value)}
-                    placeholder="Contoh: Kak Rina"
-                    className="h-8 text-xs"
-                  />
+          {/* Data Table / List */}
+          <div className="overflow-hidden rounded-2xl border border-border bg-card shadow-xs">
+            {filteredContacts.length === 0 ? (
+              <div className="flex flex-col items-center justify-center px-6 py-12 text-center">
+                <div className="flex h-12 w-12 items-center justify-center rounded-2xl bg-muted text-muted-foreground">
+                  <Users className="h-5 w-5" />
                 </div>
-                <div className="min-w-[180px] flex-1 space-y-1">
-                  <label className="text-xs font-medium text-muted-foreground">Nomor WhatsApp</label>
-                  <Input
-                    value={newPhone}
-                    onChange={(e) => setNewPhone(e.target.value)}
-                    placeholder="Contoh: 081234567890"
-                    className="h-8 text-xs"
-                  />
-                </div>
-                <Button type="submit" size="sm" disabled={adding || !newPhone.trim()}>
-                  <UserPlus className="h-3.5 w-3.5" />
-                  {adding ? "Menambah..." : "Tambah Kontak"}
-                </Button>
-              </form>
-            </CardContent>
-          </Card>
-
-          <Card>
-            <CardHeader className="flex flex-row items-center justify-between">
-              <div className="flex items-center gap-2">
-                <Users className="h-4 w-4 text-primary" />
-                <CardTitle>Daftar Pelanggan CRM ({contacts.length})</CardTitle>
+                <h3 className="mt-3 text-sm font-semibold text-foreground">
+                  Tidak ada kontak CRM yang sesuai
+                </h3>
+                <p className="mt-1 max-w-md text-xs leading-relaxed text-muted-foreground">
+                  Klik &ldquo;Sinkron Pesanan &amp; Label&rdquo; atau ubah filter di atas.
+                </p>
               </div>
-            </CardHeader>
-            <CardContent className="overflow-x-auto">
-              <table className="w-full text-left text-sm">
-                <thead className="border-b border-border text-xs text-muted-foreground">
-                  <tr>
-                    <th className="py-2 pr-4">Pelanggan</th>
-                    <th className="py-2 pr-4">No. WA</th>
-                    <th className="py-2 pr-4">Sumber</th>
-                    <th className="py-2 pr-4">Order / Masuk</th>
-                    <th className="py-2 pr-4">Tahap CRM</th>
-                    <th className="py-2 pr-4">Aktif</th>
-                    <th className="py-2 text-right">Aksi</th>
-                  </tr>
-                </thead>
-                <tbody className="divide-y divide-border">
-                  {contacts.length === 0 ? (
-                    <tr>
-                      <td colSpan={7} className="py-8 text-center text-muted-foreground">
-                        Belum ada kontak CRM. Klik &ldquo;Sinkron dari Pesanan&rdquo; atau &ldquo;Import (.vcf / .csv)&rdquo;.
-                      </td>
-                    </tr>
-                  ) : (
-                    contacts.map((c) => (
-                      <tr key={c.id}>
-                        <td className="py-2.5 pr-4 font-medium">{c.name || "-"}</td>
-                        <td className="py-2.5 pr-4 font-mono text-xs">{c.phone}</td>
-                        <td className="py-2.5 pr-4">
-                          <Badge variant="outline" className="text-[10px]">
-                            {c.source === "order"
-                              ? "Order"
-                              : c.source === "import"
-                                ? "Import"
-                                : "Manual"}
-                          </Badge>
-                        </td>
-                        <td className="py-2.5 pr-4 text-xs text-muted-foreground">
-                          {formatDateShort(c.last_order_at)}
-                        </td>
-                        <td className="py-2.5 pr-4">
-                          <span className="text-xs font-medium text-sky-600 dark:text-sky-400">
-                            {c.crm_step > 0 ? `Layer #${c.crm_step}` : "Menunggu Layer #1"}
-                          </span>
-                        </td>
-                        <td className="py-2.5 pr-4">
-                          <Switch
-                            checked={Boolean(c.crm_enabled)}
-                            onCheckedChange={async (val) => {
-                              const res = await api.updateCrmContact(c.id, { crm_enabled: val });
+            ) : (
+              <>
+                <div className="hidden overflow-x-auto lg:block">
+                  <table className="w-full border-collapse text-left">
+                    <thead>
+                      <tr className="border-b border-border bg-muted/50 text-[11px] font-semibold uppercase tracking-wider text-muted-foreground">
+                        <th className="w-10 px-4 py-3 align-middle">
+                          <input
+                            type="checkbox"
+                            checked={
+                              filteredContacts.length > 0 &&
+                              filteredContacts.every((c) => selectedIds.includes(c.id))
+                            }
+                            onChange={() => {
+                              if (
+                                filteredContacts.length > 0 &&
+                                filteredContacts.every((c) => selectedIds.includes(c.id))
+                              ) {
+                                setSelectedIds([]);
+                              } else {
+                                setSelectedIds(filteredContacts.map((c) => c.id));
+                              }
+                            }}
+                            aria-label="Pilih semua kontak CRM"
+                            className="block h-4 w-4 cursor-pointer rounded border-input accent-primary"
+                          />
+                        </th>
+                        <th className="px-4 py-3">Kontak</th>
+                        <th className="px-4 py-3">Pesan Terakhir</th>
+                        <th className="px-4 py-3">Order / Masuk</th>
+                        <th className="px-4 py-3">Tahap &amp; Jadwal CRM</th>
+                        <th className="px-4 py-3 text-right">Aksi</th>
+                      </tr>
+                    </thead>
+                    <tbody className="divide-y divide-border/60 text-sm">
+                      {paginatedContacts.map((c) => {
+                        const isChecked = selectedIds.includes(c.id);
+                        const displayName = c.name || "Tanpa Nama";
+                        const currentStep = Math.min(c.crm_step ?? 0, crmLayers.length);
+                        const cd = formatCrmCountdown(
+                          c,
+                          crmLayers,
+                          nowMs,
+                          autoCrmEnabled,
+                          autoCrmHoursEnabled,
+                          crmStartTime,
+                          autoCrmSkipSunday
+                        );
+                        return (
+                          <tr
+                            key={c.id}
+                            className={`transition hover:bg-muted/30 ${
+                              isChecked ? "bg-primary/5" : ""
+                            }`}
+                          >
+                            <td className="px-4 py-3 align-middle">
+                              <input
+                                type="checkbox"
+                                checked={isChecked}
+                                onChange={() =>
+                                  setSelectedIds((prev) =>
+                                    prev.includes(c.id)
+                                      ? prev.filter((id) => id !== c.id)
+                                      : [...prev, c.id]
+                                  )
+                                }
+                                aria-label={`Pilih ${displayName}`}
+                                className="block h-4 w-4 cursor-pointer rounded border-input accent-primary"
+                              />
+                            </td>
+                            <td className="px-4 py-3 align-middle">
+                              <div className="flex items-center gap-2.5">
+                                <LeadAvatar name={displayName} avatarUrl={c.avatar_url} size="sm" />
+                                <div className="min-w-0">
+                                  <div className="flex items-center gap-1.5">
+                                    <span className="max-w-44 truncate font-semibold text-foreground">
+                                      {displayName}
+                                    </span>
+                                    <span className="rounded-md border border-border bg-muted/60 px-1.5 py-0.5 text-[10px] font-medium text-muted-foreground">
+                                      {c.source === "order"
+                                        ? "Order"
+                                        : c.source === "import"
+                                          ? "Import"
+                                          : "Manual"}
+                                    </span>
+                                  </div>
+                                  <div className="font-mono text-[11px] text-muted-foreground">
+                                    +{c.phone}
+                                  </div>
+                                </div>
+                              </div>
+                            </td>
+                            <td className="max-w-72 px-4 py-3 align-middle">
+                              <div className="truncate text-xs text-foreground/85">
+                                {c.last_message_preview ? (
+                                  <>
+                                    <span className="font-semibold text-muted-foreground">
+                                      {c.last_sender === "customer"
+                                        ? "Pelanggan"
+                                        : c.last_sender === "bot"
+                                          ? "Bot/CRM"
+                                          : "Admin"}
+                                      :{" "}
+                                    </span>
+                                    {c.last_message_preview}
+                                  </>
+                                ) : (
+                                  <span className="text-muted-foreground">Belum ada pesan</span>
+                                )}
+                              </div>
+                              {c.last_message_at && (
+                                <div className="mt-0.5 font-mono text-[10px] text-muted-foreground">
+                                  {new Date(
+                                    c.last_message_at.includes("T")
+                                      ? c.last_message_at
+                                      : `${c.last_message_at}Z`
+                                  ).toLocaleString("id-ID", {
+                                    day: "2-digit",
+                                    month: "short",
+                                    hour: "2-digit",
+                                    minute: "2-digit",
+                                  })}
+                                </div>
+                              )}
+                            </td>
+                            <td className="px-4 py-3 align-middle text-xs text-muted-foreground">
+                              {formatDateShort(c.last_order_at)}
+                            </td>
+                            <td className="px-4 py-3 align-middle whitespace-nowrap">
+                              <div className="inline-flex flex-col items-start gap-1">
+                                <CrmStepDropdown
+                                  currentStep={currentStep}
+                                  layers={crmLayers}
+                                  onSelect={async (nextStep) => {
+                                    try {
+                                      const res = await api.updateCrmContact(c.id, {
+                                        crm_step: nextStep,
+                                      });
+                                      setContacts((prev) =>
+                                        prev.map((item) => (item.id === c.id ? res.contact : item))
+                                      );
+                                      toast({
+                                        type: "success",
+                                        title: "Tahap CRM diperbarui",
+                                      });
+                                    } catch (err) {
+                                      toast({
+                                        type: "error",
+                                        title: "Gagal mengubah tahap CRM",
+                                        description:
+                                          err instanceof Error ? err.message : undefined,
+                                      });
+                                    }
+                                  }}
+                                />
+                                <div
+                                  className={`flex items-center gap-1 pl-1 text-[11px] ${
+                                    cd.ready
+                                      ? "font-medium text-emerald-600 dark:text-emerald-400"
+                                      : "text-muted-foreground"
+                                  }`}
+                                >
+                                  <Clock className="h-3 w-3 shrink-0 opacity-75" />
+                                  <span>{cd.text}</span>
+                                </div>
+                              </div>
+                            </td>
+                            <td className="px-4 py-3 text-right align-middle whitespace-nowrap">
+                              <div className="inline-flex items-center gap-1">
+                                {c.lead_id ? (
+                                  <button
+                                    type="button"
+                                    title="Lihat riwayat chat"
+                                    onClick={() => setDrawerLeadId(c.lead_id)}
+                                    className="inline-flex h-8 items-center gap-1 rounded-lg border border-border bg-background px-2 text-xs font-medium text-foreground hover:bg-muted"
+                                  >
+                                    <MessageSquare className="h-3.5 w-3.5" />
+                                    Chat
+                                  </button>
+                                ) : null}
+                                <button
+                                  type="button"
+                                  title={c.crm_enabled ? "Jeda CRM untuk kontak ini" : "Lanjutkan CRM untuk kontak ini"}
+                                  onClick={async () => {
+                                    const res = await api.updateCrmContact(c.id, {
+                                      crm_enabled: !c.crm_enabled,
+                                    });
+                                    setContacts((prev) =>
+                                      prev.map((item) => (item.id === c.id ? res.contact : item))
+                                    );
+                                  }}
+                                  className="inline-flex h-8 items-center gap-1 rounded-lg border border-border bg-background px-2 text-xs font-medium text-foreground hover:bg-muted"
+                                >
+                                  {c.crm_enabled ? (
+                                    <>
+                                      <Pause className="h-3.5 w-3.5 text-amber-600" />
+                                      Jeda
+                                    </>
+                                  ) : (
+                                    <>
+                                      <Play className="h-3.5 w-3.5 text-emerald-600" />
+                                      Lanjut
+                                    </>
+                                  )}
+                                </button>
+                                <button
+                                  type="button"
+                                  title="Hapus kontak CRM"
+                                  onClick={async () => {
+                                    await api.deleteCrmContact(c.id);
+                                    setContacts((prev) => prev.filter((item) => item.id !== c.id));
+                                  }}
+                                  className="inline-flex h-8 items-center rounded-lg border border-border bg-background px-2 text-xs text-muted-foreground hover:bg-destructive/10 hover:text-destructive"
+                                >
+                                  <Trash2 className="h-3.5 w-3.5" />
+                                </button>
+                              </div>
+                            </td>
+                          </tr>
+                        );
+                      })}
+                    </tbody>
+                  </table>
+                </div>
+
+                {/* Mobile Card List */}
+                <div className="divide-y divide-border/60 lg:hidden">
+                  {paginatedContacts.map((c) => {
+                    const displayName = c.name || "Tanpa Nama";
+                    const cd = formatCrmCountdown(
+                      c,
+                      crmLayers,
+                      nowMs,
+                      autoCrmEnabled,
+                      autoCrmHoursEnabled,
+                      crmStartTime,
+                      autoCrmSkipSunday
+                    );
+                    return (
+                      <div key={c.id} className="space-y-2.5 p-4">
+                        <div className="flex items-start justify-between gap-2">
+                          <div className="flex min-w-0 items-center gap-2.5">
+                            <LeadAvatar name={displayName} avatarUrl={c.avatar_url} size="sm" />
+                            <div className="min-w-0">
+                              <p className="truncate text-sm font-semibold text-foreground">
+                                {displayName}
+                              </p>
+                              <p className="font-mono text-[11px] text-muted-foreground">
+                                +{c.phone}
+                              </p>
+                            </div>
+                          </div>
+                          <button
+                            type="button"
+                            onClick={async () => {
+                              const res = await api.updateCrmContact(c.id, {
+                                crm_enabled: !c.crm_enabled,
+                              });
                               setContacts((prev) =>
                                 prev.map((item) => (item.id === c.id ? res.contact : item))
                               );
                             }}
-                          />
-                        </td>
-                        <td className="py-2.5 text-right">
-                          <div className="inline-flex items-center gap-1.5">
-                            <Button
-                              type="button"
-                              size="sm"
-                              variant="outline"
-                              disabled={sendingId === c.id}
-                              onClick={async () => {
-                                setSendingId(c.id);
-                                try {
-                                  const res = await api.sendCrmContactNow(c.id);
-                                  setContacts((prev) =>
-                                    prev.map((item) => (item.id === c.id ? res.contact : item))
-                                  );
-                                  toast({
-                                    type: "success",
-                                    title: "Pesan CRM terkirim",
-                                    description: `Dikirim ke ${c.name || c.phone}.`,
-                                  });
-                                } catch (err) {
-                                  toast({
-                                    type: "error",
-                                    title: "Gagal mengirim CRM",
-                                    description: err instanceof Error ? err.message : undefined,
-                                  });
-                                } finally {
-                                  setSendingId(null);
-                                }
-                              }}
-                              className="h-7 px-2 text-xs"
-                              title="Kirim layer CRM berikutnya sekarang"
-                            >
-                              <Send className="h-3 w-3" />
-                              {sendingId === c.id ? "..." : "Kirim"}
-                            </Button>
-                            <button
-                              type="button"
-                              title="Hapus kontak CRM"
-                              onClick={async () => {
-                                await api.deleteCrmContact(c.id);
-                                setContacts((prev) => prev.filter((item) => item.id !== c.id));
-                              }}
-                              className="rounded p-1 text-muted-foreground hover:bg-destructive/10 hover:text-destructive"
-                            >
-                              <Trash2 className="h-3.5 w-3.5" />
-                            </button>
-                          </div>
-                        </td>
-                      </tr>
-                    ))
-                  )}
-                </tbody>
-              </table>
-            </CardContent>
-          </Card>
+                            className="inline-flex h-7 shrink-0 items-center gap-1 rounded-lg border border-border px-2 text-xs font-medium"
+                          >
+                            {c.crm_enabled ? (
+                              <>
+                                <Pause className="h-3 w-3 text-amber-600" /> Jeda
+                              </>
+                            ) : (
+                              <>
+                                <Play className="h-3 w-3 text-emerald-600" /> Lanjut
+                              </>
+                            )}
+                          </button>
+                        </div>
+                        <div className="flex items-center justify-between text-xs text-muted-foreground">
+                          <span>Layer #{Math.min(c.crm_step ?? 0, crmLayers.length)}</span>
+                          <span>{cd.text}</span>
+                        </div>
+                        {c.last_message_preview && (
+                          <p className="truncate text-xs text-muted-foreground">
+                            {c.last_message_preview}
+                          </p>
+                        )}
+                      </div>
+                    );
+                  })}
+                </div>
+              </>
+            )}
+          </div>
+
+          {filteredContacts.length > 0 && (
+            <div className="flex flex-wrap items-center justify-between gap-3 text-xs text-muted-foreground">
+              <div className="flex flex-wrap items-center gap-3">
+                <span>
+                  Halaman {safeCrmPage} dari {crmTotalPages} &bull; Total {filteredContacts.length} data
+                </span>
+                <label className="inline-flex items-center gap-1.5">
+                  <span>Tampilkan:</span>
+                  <select
+                    value={crmPageSize}
+                    onChange={(e) => {
+                      const next = Number(e.target.value) || 25;
+                      setCrmPageSize(next);
+                      setCrmPage(1);
+                      localStorage.setItem("minai_crm_page_size", String(next));
+                    }}
+                    className="h-7 rounded-md border border-input bg-background px-2 text-xs font-medium text-foreground focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring"
+                  >
+                    <option value={15}>15</option>
+                    <option value={25}>25</option>
+                    <option value={50}>50</option>
+                    <option value={100}>100</option>
+                    <option value={5000}>Semua</option>
+                  </select>
+                </label>
+              </div>
+              <div className="flex items-center gap-2">
+                <Button
+                  type="button"
+                  size="sm"
+                  variant="outline"
+                  disabled={safeCrmPage <= 1}
+                  onClick={() => setCrmPage((p) => Math.max(1, p - 1))}
+                >
+                  <ChevronLeft className="h-3.5 w-3.5" />
+                  Prev
+                </Button>
+                <Button
+                  type="button"
+                  size="sm"
+                  variant="outline"
+                  disabled={safeCrmPage >= crmTotalPages}
+                  onClick={() => setCrmPage((p) => Math.min(crmTotalPages, p + 1))}
+                >
+                  Next
+                  <ChevronRight className="h-3.5 w-3.5" />
+                </Button>
+              </div>
+            </div>
+          )}
         </div>
       ) : (
         <form onSubmit={handleSaveRules} className="max-w-3xl space-y-4">
@@ -569,7 +1460,6 @@ export function CrmPage() {
                   </p>
                 </div>
               </div>
-              <Switch checked={autoCrmEnabled} onCheckedChange={setAutoCrmEnabled} />
             </CardHeader>
             <CardContent className="space-y-4">
               <div className="grid gap-4 sm:grid-cols-2">
@@ -605,56 +1495,60 @@ export function CrmPage() {
                     <div className="grid grid-cols-2 gap-2 pt-1">
                       <div className="space-y-1">
                         <label className="text-[11px] font-medium">Mulai (WIB)</label>
-                        <Input
-                          type="time"
+                        <Time24Input
                           value={crmStartTime}
-                          onChange={(e) => setCrmStartTime(e.target.value)}
-                          className="h-8 text-xs"
+                          onChange={setCrmStartTime}
                         />
                       </div>
                       <div className="space-y-1">
                         <label className="text-[11px] font-medium">Selesai (WIB)</label>
-                        <Input
-                          type="time"
+                        <Time24Input
                           value={crmEndTime}
-                          onChange={(e) => setCrmEndTime(e.target.value)}
-                          className="h-8 text-xs"
+                          onChange={setCrmEndTime}
                         />
                       </div>
                     </div>
                   )}
                 </div>
+
+                <div className="flex items-center justify-between gap-2 rounded-lg border bg-muted/20 p-3">
+                  <div>
+                    <p className="text-xs font-medium">Lewati Hari Minggu (Skip Minggu)</p>
+                    <p className="text-[11px] text-muted-foreground">
+                      Jika aktif, jadwal CRM di hari Minggu otomatis digeser ke antrean hari Senin.
+                    </p>
+                  </div>
+                  <Switch
+                    checked={autoCrmSkipSunday}
+                    onCheckedChange={setAutoCrmSkipSunday}
+                  />
+                </div>
+
+                <div className="flex items-center justify-between gap-2 rounded-lg border bg-muted/20 p-3">
+                  <div>
+                    <p className="text-xs font-medium">Tandai &ldquo;CRM Butuh Admin&rdquo; Saat Dibalas</p>
+                    <p className="text-[11px] text-muted-foreground">
+                      Jika pelanggan CRM membalas saat AI dijeda, status otomatis berubah menjadi CRM Butuh Admin sampai admin membalas.
+                    </p>
+                  </div>
+                  <Switch
+                    checked={autoCrmEscalateOnReply}
+                    onCheckedChange={setAutoCrmEscalateOnReply}
+                  />
+                </div>
               </div>
 
               <div className="space-y-3 rounded-lg border border-border bg-secondary/15 p-3.5">
                 <div>
-                  <p className="text-xs font-semibold">Auto-Labeling &amp; Trigger Daftar WA</p>
+                  <p className="text-xs font-semibold">Auto-Labeling &amp; Trigger Label WA (CRM)</p>
                   <p className="text-[11px] text-muted-foreground">
-                    Hubungkan alur Order &amp; CRM dengan Daftar/Label WhatsApp Business Anda.
+                    Atur syarat label pemicu CRM dan label otomatis saat CRM terkirim (pengaturan label order ada di Pengaturan &rarr; Auto-Labeling).
                   </p>
                 </div>
-                <div className="grid gap-3 sm:grid-cols-3">
+                <div className="grid gap-3 sm:grid-cols-2">
                   <div className="space-y-1">
                     <label className="text-[11px] font-medium text-muted-foreground">
-                      1. Label Saat Order Masuk
-                    </label>
-                    <select
-                      value={autoOrderLabel}
-                      onChange={(e) => setAutoOrderLabel(e.target.value)}
-                      className="flex h-8 w-full rounded-md border border-input bg-background px-2.5 text-xs"
-                    >
-                      <option value="">Tidak otomatis</option>
-                      {waLabels.map((lb) => (
-                        <option key={lb.id} value={lb.name}>
-                          {lb.name}
-                        </option>
-                      ))}
-                    </select>
-                  </div>
-
-                  <div className="space-y-1">
-                    <label className="text-[11px] font-medium text-muted-foreground">
-                      2. Syarat Label Mulai CRM (Order)
+                      1. Syarat Label Mulai CRM (Order)
                     </label>
                     <select
                       value={crmRequireLabel}
@@ -672,7 +1566,7 @@ export function CrmPage() {
 
                   <div className="space-y-1">
                     <label className="text-[11px] font-medium text-muted-foreground">
-                      3. Label Saat CRM Layer #1 Terkirim
+                      2. Label Saat CRM Layer #1 Terkirim
                     </label>
                     <select
                       value={crmApplyLabel}
@@ -810,6 +1704,122 @@ export function CrmPage() {
                         }
                       />
                     </div>
+
+                    <div className="space-y-1.5">
+                      <label className="text-[11px] font-medium text-muted-foreground">
+                        Gambar Opsional (dikirim bersama pesan sebagai caption)
+                      </label>
+                      {layer.imageUrl ? (
+                        <div className="flex items-center gap-3 rounded-md border border-border bg-background p-2">
+                          <img
+                            src={layer.imageUrl}
+                            alt={`Gambar Layer #${idx + 1}`}
+                            className="h-14 w-14 rounded object-cover"
+                          />
+                          <div className="flex flex-wrap items-center gap-2">
+                            <label className="inline-flex h-7 cursor-pointer items-center gap-1.5 rounded-md border border-input bg-secondary/40 px-2.5 text-[11px] font-medium hover:bg-secondary">
+                              {uploadingLayerId === layer.id ? (
+                                <Loader2 className="h-3.5 w-3.5 animate-spin" />
+                              ) : (
+                                <ImagePlus className="h-3.5 w-3.5" />
+                              )}
+                              <span>Ganti Gambar</span>
+                              <input
+                                type="file"
+                                accept="image/*"
+                                className="hidden"
+                                onChange={async (e) => {
+                                  const file = e.target.files?.[0];
+                                  e.target.value = "";
+                                  if (!file) return;
+                                  setUploadingLayerId(layer.id);
+                                  try {
+                                    const res = await api.uploadKnowledgeImage(file);
+                                    setCrmLayers((prev) =>
+                                      prev.map((item) =>
+                                        item.id === layer.id
+                                          ? { ...item, imageUrl: res.imageUrl }
+                                          : item
+                                      )
+                                    );
+                                    toast({ type: "success", title: "Gambar layer diunggah" });
+                                  } catch (err) {
+                                    toast({
+                                      type: "error",
+                                      title: "Gagal mengunggah gambar",
+                                      description: err instanceof Error ? err.message : undefined,
+                                    });
+                                  } finally {
+                                    setUploadingLayerId(null);
+                                  }
+                                }}
+                              />
+                            </label>
+                            <Button
+                              type="button"
+                              size="sm"
+                              variant="ghost"
+                              className="h-7 px-2 text-[11px] text-destructive hover:text-destructive"
+                              onClick={() =>
+                                setCrmLayers((prev) =>
+                                  prev.map((item) =>
+                                    item.id === layer.id ? { ...item, imageUrl: undefined } : item
+                                  )
+                                )
+                              }
+                            >
+                              <X className="h-3.5 w-3.5" />
+                              Hapus Gambar
+                            </Button>
+                          </div>
+                        </div>
+                      ) : (
+                        <div>
+                          <label className="inline-flex h-7 cursor-pointer items-center gap-1.5 rounded-md border border-dashed border-input bg-background px-2.5 text-[11px] font-medium text-muted-foreground transition-colors hover:bg-secondary/40 hover:text-foreground">
+                            {uploadingLayerId === layer.id ? (
+                              <Loader2 className="h-3.5 w-3.5 animate-spin" />
+                            ) : (
+                              <ImagePlus className="h-3.5 w-3.5" />
+                            )}
+                            <span>
+                              {uploadingLayerId === layer.id
+                                ? "Mengunggah..."
+                                : "Tambah Gambar ke Layer ini"}
+                            </span>
+                            <input
+                              type="file"
+                              accept="image/*"
+                              className="hidden"
+                              onChange={async (e) => {
+                                const file = e.target.files?.[0];
+                                e.target.value = "";
+                                if (!file) return;
+                                setUploadingLayerId(layer.id);
+                                try {
+                                  const res = await api.uploadKnowledgeImage(file);
+                                  setCrmLayers((prev) =>
+                                    prev.map((item) =>
+                                      item.id === layer.id
+                                        ? { ...item, imageUrl: res.imageUrl }
+                                        : item
+                                    )
+                                  );
+                                  toast({ type: "success", title: "Gambar layer diunggah" });
+                                } catch (err) {
+                                  toast({
+                                    type: "error",
+                                    title: "Gagal mengunggah gambar",
+                                    description: err instanceof Error ? err.message : undefined,
+                                  });
+                                } finally {
+                                  setUploadingLayerId(null);
+                                }
+                              }}
+                            />
+                          </label>
+                        </div>
+                      )}
+                    </div>
                   </div>
                 ))}
               </div>
@@ -822,6 +1832,12 @@ export function CrmPage() {
           </Button>
         </form>
       )}
+
+      <ChatQuickDrawer
+        leadId={drawerLeadId}
+        onClose={() => setDrawerLeadId(null)}
+        onOpenInInbox={onOpenInInbox}
+      />
     </div>
   );
 }

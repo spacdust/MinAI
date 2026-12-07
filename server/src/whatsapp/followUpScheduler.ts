@@ -1,9 +1,12 @@
+import fs from "node:fs";
+import path from "node:path";
 import type { Server as SocketIOServer } from "socket.io";
-import { leadRepo, messageRepo, settingsRepo } from "../database/repositories.js";
+import { env } from "../config/env.js";
+import { accountRepo, automationLogRepo, labelRepo, leadRepo, messageRepo, settingsRepo, type Lead } from "../database/repositories.js";
 import { generateFollowUpMessage } from "../llm/deepseek.js";
 import { logger } from "../utils/logger.js";
 import { applyAutoLabelRules } from "./autoLabeler.js";
-import { getWaState, sendWhatsAppText } from "./client.js";
+import { getWaState, sendWhatsAppImage, sendWhatsAppText } from "./client.js";
 import { enqueueFollowUp } from "./sendQueue.js";
 
 export interface FollowUpLayerRule {
@@ -11,6 +14,7 @@ export interface FollowUpLayerRule {
   delayMinutes: number;
   mode: "manual" | "ai";
   message: string;
+  imageUrl?: string;
 }
 
 function parseSqliteUtcMs(isoLike: string | null | undefined): number | null {
@@ -20,7 +24,7 @@ function parseSqliteUtcMs(isoLike: string | null | undefined): number | null {
   return Number.isNaN(ms) ? null : ms;
 }
 
-function parseFollowUpRules(raw: string | undefined): FollowUpLayerRule[] {
+export function parseFollowUpRules(raw: string | undefined): FollowUpLayerRule[] {
   if (!raw) return [];
   try {
     const parsed = JSON.parse(raw) as unknown;
@@ -31,115 +35,236 @@ function parseFollowUpRules(raw: string | undefined): FollowUpLayerRule[] {
         const delay = Math.min(1440, Math.max(1, Number(obj.delayMinutes ?? 30) || 30));
         const mode: "manual" | "ai" = obj.mode === "ai" ? "ai" : "manual";
         const message = String(obj.message ?? "").trim();
+        const imageUrl = typeof obj.imageUrl === "string" ? obj.imageUrl.trim() : "";
         return {
           id: String(obj.id ?? `layer-${idx + 1}`),
           delayMinutes: delay,
           mode,
           message,
+          ...(imageUrl ? { imageUrl } : {}),
         };
       })
-      .filter((r) => r.mode === "ai" || r.message.length > 0);
+      .filter((r) => r.mode === "ai" || r.message.length > 0 || Boolean(r.imageUrl));
   } catch {
     return [];
   }
 }
 
+function parseFollowUpTimeMinutes(hhmm: string | undefined, fallbackMinutes: number): number {
+  if (!hhmm) return fallbackMinutes;
+  const match = /^(\d{1,2}):(\d{2})$/.exec(hhmm.trim());
+  if (!match) return fallbackMinutes;
+  const h = Number(match[1]);
+  const m = Number(match[2]);
+  if (h < 0 || h > 23 || m < 0 || m > 59) return fallbackMinutes;
+  return h * 60 + m;
+}
+
+function getCurrentWibMinutes(): number {
+  const parts = new Intl.DateTimeFormat("en-GB", {
+    timeZone: "Asia/Jakarta",
+    hour: "2-digit",
+    minute: "2-digit",
+    hour12: false,
+  }).formatToParts(new Date());
+  const hour = Number(parts.find((p) => p.type === "hour")?.value ?? 0) % 24;
+  const minute = Number(parts.find((p) => p.type === "minute")?.value ?? 0);
+  return hour * 60 + minute;
+}
+
+function isWithinFollowUpWibWindow(accountId = 1): boolean {
+  if (settingsRepo.get("auto_followup_hours_enabled", accountId) === "false") {
+    return true;
+  }
+  const startMin = parseFollowUpTimeMinutes(
+    settingsRepo.get("auto_followup_start_time", accountId),
+    8 * 60
+  );
+  const endMin = parseFollowUpTimeMinutes(
+    settingsRepo.get("auto_followup_end_time", accountId),
+    21 * 60
+  );
+  const nowMin = getCurrentWibMinutes();
+  if (startMin === endMin) return true;
+  if (startMin < endMin) return nowMin >= startMin && nowMin < endMin;
+  return nowMin >= startMin || nowMin < endMin;
+}
+
+export async function sendFollowUpToLead(
+  freshLead: Lead,
+  step: number,
+  rule: FollowUpLayerRule,
+  io: SocketIOServer
+): Promise<Lead> {
+  const accountId = freshLead.account_id ?? 1;
+  const customerName =
+    freshLead.custom_name?.trim() || freshLead.push_name?.trim() || "Kak";
+  let text = "";
+  let tokensUsed = 0;
+
+  if (rule.mode === "ai") {
+    try {
+      const generated = await generateFollowUpMessage(freshLead, step, rule.message);
+      text = generated.text;
+      tokensUsed = generated.tokensUsed;
+    } catch (aiErr) {
+      logger.warn(
+        { aiErr, accountId, leadId: freshLead.id, layer: step + 1 },
+        "AI follow-up failed, using fallback"
+      );
+      text = `Halo Kak ${customerName} 😊 Ada yang masih ingin ditanyakan atau mau lanjut pesan?`;
+    }
+  } else {
+    text = rule.message.replace(/\{nama\}/gi, customerName).trim();
+  }
+
+  const imgUrl = rule.imageUrl?.trim();
+  if (!text && !imgUrl) return freshLead;
+
+  let waMessageId: string | null = null;
+  let savedType: "text" | "image" = "text";
+  let savedMediaUrl: string | null = null;
+  let savedMediaMime: string | null = null;
+
+  if (imgUrl) {
+    const fileName = path.basename(imgUrl);
+    const fullPath = path.join(env.rootDir, "data", "media", fileName);
+    if (fs.existsSync(fullPath)) {
+      const buffer = fs.readFileSync(fullPath);
+      const ext = path.extname(fileName).toLowerCase();
+      const mimeMap: Record<string, string> = {
+        ".jpg": "image/jpeg",
+        ".jpeg": "image/jpeg",
+        ".png": "image/png",
+        ".webp": "image/webp",
+        ".gif": "image/gif",
+      };
+      waMessageId = await sendWhatsAppImage(freshLead.jid, buffer, text || undefined, accountId);
+      savedType = "image";
+      savedMediaUrl = imgUrl;
+      savedMediaMime = mimeMap[ext] ?? "image/jpeg";
+    }
+  }
+
+  if (!waMessageId) {
+    if (!text) return freshLead;
+    waMessageId = await sendWhatsAppText(freshLead.jid, text, false, accountId);
+  }
+
+  const savedMsg = messageRepo.create({
+    accountId,
+    leadId: freshLead.id,
+    waMessageId,
+    senderType: "bot",
+    messageType: savedType,
+    content: text || "📷 Foto",
+    mediaUrl: savedMediaUrl,
+    mediaMime: savedMediaMime,
+    tokensUsed,
+  });
+  const updatedLead = leadRepo.markFollowUpSent(freshLead.id, step + 1) ?? freshLead;
+  automationLogRepo.recordSent({
+    accountId,
+    channel: "followup",
+    leadId: freshLead.id,
+    phone: freshLead.phone,
+    layer: step + 1,
+    mode: rule.mode,
+    messageId: savedMsg.id,
+  });
+  void applyAutoLabelRules(freshLead.id, "on_followup_layer", { layerNumber: step + 1 });
+
+  io.emit("chat:message", { accountId, leadId: freshLead.id, message: savedMsg });
+  io.emit("lead:updated", { accountId, lead: updatedLead });
+
+  logger.info(
+    {
+      accountId,
+      leadId: freshLead.id,
+      phone: freshLead.phone,
+      layer: step + 1,
+      delayMinutes: rule.delayMinutes,
+    },
+    "Scheduled follow-up sent"
+  );
+  return updatedLead;
+}
+
 let isTickRunning = false;
 let schedulerTimer: NodeJS.Timeout | null = null;
+const inFlightLeadIds = new Set<number>();
 
 async function runFollowUpTick(io: SocketIOServer): Promise<void> {
   if (isTickRunning) return;
   isTickRunning = true;
 
   try {
-    if (settingsRepo.get("bot_enabled") === "false") return;
-    if (settingsRepo.get("auto_followup_enabled") !== "true") return;
-    if (getWaState().status !== "connected") return;
-
-    const rules = parseFollowUpRules(settingsRepo.get("auto_followup_rules"));
-    if (rules.length === 0) return;
-
-    const candidates = leadRepo.listFollowUpCandidates();
+    const accounts = accountRepo.list();
     const nowMs = Date.now();
 
-    for (const lead of candidates) {
-      if (leadRepo.isCurrentlyPaused(lead)) continue;
-      const step = lead.followup_step ?? 0;
-      if (step < 0 || step >= rules.length) continue;
+    for (const account of accounts) {
+      const accountId = account.id;
+      if (settingsRepo.get("bot_enabled", accountId) === "false") continue;
+      if (settingsRepo.get("auto_followup_enabled", accountId) !== "true") continue;
+      if (getWaState(accountId).status !== "connected") continue;
+      if (!isWithinFollowUpWibWindow(accountId)) continue;
 
-      const rule = rules[step];
-      const refIso = step === 0 ? lead.last_message_at : (lead.last_followup_at ?? lead.last_message_at);
-      const refMs = parseSqliteUtcMs(refIso);
-      if (refMs === null) continue;
+      const skipLabeled = settingsRepo.get("followup_skip_labeled_leads", accountId) === "true";
+      const rules = parseFollowUpRules(settingsRepo.get("auto_followup_rules", accountId));
+      if (rules.length === 0) continue;
 
-      const elapsedMs = nowMs - refMs;
-      if (elapsedMs < rule.delayMinutes * 60_000) continue;
+      const candidates = leadRepo.listFollowUpCandidates(accountId);
 
-      await enqueueFollowUp(async () => {
-        if (settingsRepo.get("bot_enabled") === "false") return;
-        if (settingsRepo.get("auto_followup_enabled") !== "true") return;
-        if (getWaState().status !== "connected") return;
+      for (const lead of candidates) {
+        if (inFlightLeadIds.has(lead.id)) continue;
+        if (leadRepo.isCurrentlyPaused(lead)) continue;
+        if (skipLabeled && labelRepo.getForLead(lead.id).length > 0) continue;
+        const step = lead.followup_step ?? 0;
+        if (step < 0 || step >= rules.length) continue;
 
-        const freshLead = leadRepo.findById(lead.id);
-        if (!freshLead || leadRepo.isCurrentlyPaused(freshLead)) return;
-        if (freshLead.status === "ORDERED" || freshLead.status === "NEED_HUMAN") return;
-        if ((freshLead.followup_step ?? 0) !== step) return;
+        const rule = rules[step];
+        const lastMsgMs = parseSqliteUtcMs(lead.last_message_at);
+        const lastFuMs = parseSqliteUtcMs(lead.last_followup_at);
+        const refMs =
+          step === 0
+            ? lastMsgMs
+            : lastMsgMs !== null && lastFuMs !== null
+              ? Math.max(lastMsgMs, lastFuMs)
+              : (lastFuMs ?? lastMsgMs);
+        if (refMs === null) continue;
 
-        const customerName =
-          freshLead.custom_name?.trim() || freshLead.push_name?.trim() || "Kak";
-        let text = "";
-        let tokensUsed = 0;
+        const elapsedMs = nowMs - refMs;
+        if (elapsedMs < rule.delayMinutes * 60_000) continue;
 
-        if (rule.mode === "ai") {
+        inFlightLeadIds.add(lead.id);
+        void enqueueFollowUp(async () => {
+          if (settingsRepo.get("bot_enabled", accountId) === "false") return;
+          if (settingsRepo.get("auto_followup_enabled", accountId) !== "true") return;
+          if (getWaState(accountId).status !== "connected") return;
+          if (!isWithinFollowUpWibWindow(accountId)) return;
+
+          const freshLead = leadRepo.findById(lead.id);
+          if (!freshLead || leadRepo.isCurrentlyPaused(freshLead)) return;
+          if (skipLabeled && labelRepo.getForLead(freshLead.id).length > 0) return;
+          if (freshLead.status === "ORDERED" || freshLead.status === "NEED_HUMAN" || freshLead.status === "CRM_NEED_HUMAN") return;
+          if ((freshLead.followup_step ?? 0) !== step) return;
+
           try {
-            const generated = await generateFollowUpMessage(freshLead, step, rule.message);
-            text = generated.text;
-            tokensUsed = generated.tokensUsed;
-          } catch (aiErr) {
+            await sendFollowUpToLead(freshLead, step, rule, io);
+          } catch (err) {
             logger.warn(
-              { aiErr, leadId: freshLead.id, layer: step + 1 },
-              "AI follow-up failed, using fallback"
+              { err, accountId, leadId: freshLead.id, layer: step + 1 },
+              "Failed to send scheduled follow-up"
             );
-            text = `Halo Kak ${customerName} 😊 Ada yang masih ingin ditanyakan atau mau lanjut pesan?`;
           }
-        } else {
-          text = rule.message.replace(/\{nama\}/gi, customerName).trim();
-        }
-
-        if (!text) return;
-
-        try {
-          const waMessageId = await sendWhatsAppText(freshLead.jid, text, false);
-          const savedMsg = messageRepo.create({
-            leadId: freshLead.id,
-            waMessageId,
-            senderType: "bot",
-            messageType: "text",
-            content: text,
-            tokensUsed,
+        }, accountId)
+          .catch((err) => {
+            logger.warn({ err, accountId, leadId: lead.id }, "Follow-up queue item failed");
+          })
+          .finally(() => {
+            inFlightLeadIds.delete(lead.id);
           });
-          const updatedLead = leadRepo.markFollowUpSent(freshLead.id, step + 1) ?? freshLead;
-        void applyAutoLabelRules(freshLead.id, "on_followup_layer", { layerNumber: step + 1 });
-
-          io.emit("chat:message", { leadId: freshLead.id, message: savedMsg });
-          io.emit("lead:updated", { lead: updatedLead });
-
-          logger.info(
-            {
-              leadId: freshLead.id,
-              phone: freshLead.phone,
-              layer: step + 1,
-              delayMinutes: rule.delayMinutes,
-            },
-            "Scheduled follow-up sent"
-          );
-        } catch (err) {
-          logger.warn(
-            { err, leadId: freshLead.id, layer: step + 1 },
-            "Failed to send scheduled follow-up"
-          );
-        }
-      });
+      }
     }
   } finally {
     isTickRunning = false;

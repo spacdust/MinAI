@@ -57,7 +57,6 @@ export function KnowledgePage() {
   // Visual states
   const [productsData, setProductsData] = useState<ProductsData>({
     products: [],
-    catalogImageUrl: "",
     shippingArea: "",
     paymentMethods: "",
     operatingHours: "",
@@ -148,27 +147,6 @@ export function KnowledgePage() {
       socket.off("connect", loadAll);
     };
   }, []);
-
-  const handleUploadCatalogImage = async (file: File) => {
-    setUploadingProductId("catalog-universal");
-    try {
-      const res = await api.uploadKnowledgeImage(file);
-      setProductsData((prev) => ({ ...prev, catalogImageUrl: res.imageUrl }));
-      toast({
-        type: "success",
-        title: "Gambar katalog universal diunggah",
-        description: "Jangan lupa klik Simpan & Aktifkan untuk menyimpan perubahan.",
-      });
-    } catch (err) {
-      toast({
-        type: "error",
-        title: "Gagal unggah gambar katalog",
-        description: err instanceof Error ? err.message : undefined,
-      });
-    } finally {
-      setUploadingProductId(null);
-    }
-  };
 
   const handleUploadProductImage = async (productId: string, file: File) => {
     setUploadingProductId(productId);
@@ -316,69 +294,6 @@ export function KnowledgePage() {
               />
             ) : activeTab === "products.md" ? (
               <div className="space-y-6">
-                <div className="rounded-lg border border-border bg-secondary/20 p-3.5">
-                  <div>
-                    <h4 className="text-sm font-semibold">Gambar Katalog Universal</h4>
-                    <p className="text-xs text-muted-foreground">
-                      1 gambar yang mewakili semua produk. Otomatis dikirim Bot AI saat pelanggan menanyakan katalog atau foto produk.
-                    </p>
-                  </div>
-                  <div className="mt-3 flex flex-wrap items-center gap-3">
-                    {productsData.catalogImageUrl ? (
-                      <div className="relative h-20 w-20 overflow-hidden rounded-md border border-border bg-background">
-                        <button
-                          type="button"
-                          title="Klik untuk memperbesar"
-                          onClick={() => setPreviewImageUrl(productsData.catalogImageUrl ?? null)}
-                          className="block h-full w-full cursor-zoom-in"
-                        >
-                          <img
-                            src={productsData.catalogImageUrl}
-                            alt="Gambar Katalog Universal"
-                            className="h-full w-full object-cover"
-                          />
-                        </button>
-                        <button
-                          type="button"
-                          title="Hapus gambar katalog"
-                          onClick={() =>
-                            setProductsData((prev) => ({ ...prev, catalogImageUrl: "" }))
-                          }
-                          className="absolute right-0.5 top-0.5 rounded-full bg-black/65 p-0.5 text-white hover:bg-black"
-                        >
-                          <X className="h-3 w-3" />
-                        </button>
-                      </div>
-                    ) : null}
-
-                    <label className="inline-flex cursor-pointer items-center gap-1.5 rounded-md border border-input bg-background px-3 py-1.5 text-xs font-medium hover:bg-accent">
-                      {uploadingProductId === "catalog-universal" ? (
-                        <Loader2 className="h-3.5 w-3.5 animate-spin" />
-                      ) : (
-                        <ImagePlus className="h-3.5 w-3.5 text-muted-foreground" />
-                      )}
-                      <span>
-                        {uploadingProductId === "catalog-universal"
-                          ? "Mengunggah..."
-                          : productsData.catalogImageUrl
-                            ? "Ganti Gambar Katalog"
-                            : "Upload Gambar Katalog"}
-                      </span>
-                      <input
-                        type="file"
-                        accept="image/*"
-                        className="hidden"
-                        disabled={uploadingProductId === "catalog-universal"}
-                        onChange={(e) => {
-                          const f = e.target.files?.[0];
-                          e.target.value = "";
-                          if (f) void handleUploadCatalogImage(f);
-                        }}
-                      />
-                    </label>
-                  </div>
-                </div>
-
                 <div className="flex items-center justify-between">
                   <h4 className="text-sm font-semibold">Daftar Produk</h4>
                   <Button
@@ -397,6 +312,7 @@ export function KnowledgePage() {
                             promoPrice: "",
                             stockStatus: "Tersedia",
                             description: "",
+                            variants: [],
                           },
                         ],
                       }))
@@ -471,36 +387,40 @@ export function KnowledgePage() {
                             <option value="Habis">Habis</option>
                           </select>
                         </div>
-                        <div className="space-y-1">
-                          <label className="text-xs font-medium">Harga Normal</label>
-                          <Input
-                            value={p.normalPrice}
-                            onChange={(e) =>
-                              setProductsData((prev) => ({
-                                ...prev,
-                                products: prev.products.map((item) =>
-                                  item.id === p.id ? { ...item, normalPrice: e.target.value } : item
-                                ),
-                              }))
-                            }
-                            placeholder="Rp 95.000 / box"
-                          />
-                        </div>
-                        <div className="space-y-1">
-                          <label className="text-xs font-medium">Harga Promo Iklan FB (opsional)</label>
-                          <Input
-                            value={p.promoPrice}
-                            onChange={(e) =>
-                              setProductsData((prev) => ({
-                                ...prev,
-                                products: prev.products.map((item) =>
-                                  item.id === p.id ? { ...item, promoPrice: e.target.value } : item
-                                ),
-                              }))
-                            }
-                            placeholder="Rp 85.000 / box"
-                          />
-                        </div>
+                        {(p.variants ?? []).length === 0 ? (
+                          <>
+                            <div className="space-y-1">
+                              <label className="text-xs font-medium">Harga Normal</label>
+                              <Input
+                                value={p.normalPrice}
+                                onChange={(e) =>
+                                  setProductsData((prev) => ({
+                                    ...prev,
+                                    products: prev.products.map((item) =>
+                                      item.id === p.id ? { ...item, normalPrice: e.target.value } : item
+                                    ),
+                                  }))
+                                }
+                                placeholder="Rp 95.000 / box"
+                              />
+                            </div>
+                            <div className="space-y-1">
+                              <label className="text-xs font-medium">Harga Promo Iklan FB (opsional)</label>
+                              <Input
+                                value={p.promoPrice}
+                                onChange={(e) =>
+                                  setProductsData((prev) => ({
+                                    ...prev,
+                                    products: prev.products.map((item) =>
+                                      item.id === p.id ? { ...item, promoPrice: e.target.value } : item
+                                    ),
+                                  }))
+                                }
+                                placeholder="Rp 85.000 / box"
+                              />
+                            </div>
+                          </>
+                        ) : null}
                       </div>
 
                       <div className="space-y-1">
@@ -518,6 +438,165 @@ export function KnowledgePage() {
                           className="min-h-[64px]"
                           placeholder="Daging tebal, legit manis, beli 3 lebih hemat..."
                         />
+                      </div>
+
+                      <div className="space-y-2 rounded-md border border-border bg-secondary/15 p-3">
+                        <div className="flex items-center justify-between gap-2">
+                          <div>
+                            <label className="text-xs font-semibold">Varian Produk (opsional)</label>
+                            <p className="text-[11px] text-muted-foreground">
+                              Tambahkan varian ukuran, rasa, atau paket dengan harga &amp; stok masing-masing.
+                            </p>
+                          </div>
+                          <Button
+                            type="button"
+                            size="sm"
+                            variant="outline"
+                            className="h-7 px-2.5 text-xs"
+                            onClick={() =>
+                              setProductsData((prev) => ({
+                                ...prev,
+                                products: prev.products.map((item) =>
+                                  item.id === p.id
+                                    ? {
+                                        ...item,
+                                        variants: [
+                                          ...(item.variants ?? []),
+                                          {
+                                            id: Math.random().toString(36).slice(2, 9),
+                                            name: "",
+                                            normalPrice: "",
+                                            promoPrice: "",
+                                            stockStatus: "Tersedia",
+                                          },
+                                        ],
+                                      }
+                                    : item
+                                ),
+                              }))
+                            }
+                          >
+                            <Plus className="h-3.5 w-3.5" /> Tambah Varian
+                          </Button>
+                        </div>
+
+                        {(p.variants ?? []).length > 0 ? (
+                          <div className="space-y-2 pt-1">
+                            {(p.variants ?? []).map((v) => (
+                              <div
+                                key={v.id}
+                                className="grid grid-cols-1 gap-2 rounded-md border border-border bg-background p-2 sm:grid-cols-[1.3fr_1fr_1fr_auto_auto]"
+                              >
+                                <Input
+                                  value={v.name}
+                                  onChange={(e) =>
+                                    setProductsData((prev) => ({
+                                      ...prev,
+                                      products: prev.products.map((item) =>
+                                        item.id === p.id
+                                          ? {
+                                              ...item,
+                                              variants: (item.variants ?? []).map((vr) =>
+                                                vr.id === v.id ? { ...vr, name: e.target.value } : vr
+                                              ),
+                                            }
+                                          : item
+                                      ),
+                                    }))
+                                  }
+                                  placeholder="Nama varian (mis. 500gr / Pedas)"
+                                  className="h-8 text-xs"
+                                />
+                                <Input
+                                  value={v.normalPrice}
+                                  onChange={(e) =>
+                                    setProductsData((prev) => ({
+                                      ...prev,
+                                      products: prev.products.map((item) =>
+                                        item.id === p.id
+                                          ? {
+                                              ...item,
+                                              variants: (item.variants ?? []).map((vr) =>
+                                                vr.id === v.id ? { ...vr, normalPrice: e.target.value } : vr
+                                              ),
+                                            }
+                                          : item
+                                      ),
+                                    }))
+                                  }
+                                  placeholder="Harga normal (Rp ...)"
+                                  className="h-8 text-xs"
+                                />
+                                <Input
+                                  value={v.promoPrice}
+                                  onChange={(e) =>
+                                    setProductsData((prev) => ({
+                                      ...prev,
+                                      products: prev.products.map((item) =>
+                                        item.id === p.id
+                                          ? {
+                                              ...item,
+                                              variants: (item.variants ?? []).map((vr) =>
+                                                vr.id === v.id ? { ...vr, promoPrice: e.target.value } : vr
+                                              ),
+                                            }
+                                          : item
+                                      ),
+                                    }))
+                                  }
+                                  placeholder="Promo (opsional)"
+                                  className="h-8 text-xs"
+                                />
+                                <select
+                                  value={v.stockStatus}
+                                  onChange={(e) =>
+                                    setProductsData((prev) => ({
+                                      ...prev,
+                                      products: prev.products.map((item) =>
+                                        item.id === p.id
+                                          ? {
+                                              ...item,
+                                              variants: (item.variants ?? []).map((vr) =>
+                                                vr.id === v.id
+                                                  ? { ...vr, stockStatus: e.target.value as "Tersedia" | "Habis" }
+                                                  : vr
+                                              ),
+                                            }
+                                          : item
+                                      ),
+                                    }))
+                                  }
+                                  className="h-8 rounded-md border border-input bg-background px-2 text-xs"
+                                >
+                                  <option value="Tersedia">Tersedia</option>
+                                  <option value="Habis">Habis</option>
+                                </select>
+                                <Button
+                                  type="button"
+                                  size="icon"
+                                  variant="ghost"
+                                  title="Hapus varian"
+                                  className="h-8 w-8 text-destructive hover:bg-destructive/10 hover:text-destructive"
+                                  onClick={() =>
+                                    setProductsData((prev) => ({
+                                      ...prev,
+                                      products: prev.products.map((item) =>
+                                        item.id === p.id
+                                          ? {
+                                              ...item,
+                                              variants: (item.variants ?? []).filter((vr) => vr.id !== v.id),
+                                            }
+                                          : item
+                                      ),
+                                    }))
+                                  }
+                                >
+                                  <Trash2 className="h-3.5 w-3.5" />
+                                </Button>
+                              </div>
+                            ))}
+                          </div>
+                        ) : null}
                       </div>
 
                       <div className="space-y-1.5">

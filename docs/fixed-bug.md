@@ -25,6 +25,113 @@ Setiap bug yang sudah diperbaiki wajib dicatat menggunakan format berikut:
 
 ## Daftar Bug Teratasi
 
+### [BUG-023] Truncation Batas 200/500 Data pada Antrean Follow-Up & CRM + Dangling `crm_contacts.lead_id` Saat Hapus Lead
+- **Tanggal Ditemukan / Diperbaiki**: 2026-12-07
+- **Komponen**: `server/database/repositories.ts` (`leadRepo.deleteById`, `crmRepo.list`, `automationLogRepo.getFollowUpMetrics`)
+- **Tingkat Keparahan**: High
+- **Gejala (Symptom)**:
+  1. Pada skala 100+ leads/hari, `getFollowUpMetrics()` memotong `queue` & `eligibleQueueCount` di `LIMIT 200`, dan `crmRepo.list()` memotong daftar CRM di `LIMIT 500`.
+  2. Saat lead dihapus via `DELETE /api/leads/:id`, `crm_contacts.lead_id` tetap menyimpan ID lead lama sehingga tombol **Chat** di CRM mengarah ke lead yang sudah dihapus.
+- **Perbaikan (Fix)**: Menaikkan batas `LIMIT` menjadi `2000` pada `getFollowUpMetrics()` dan `crmRepo.list()`, serta menambahkan `UPDATE crm_contacts SET lead_id = NULL WHERE lead_id = ?` di `leadRepo.deleteById()`.
+- **Status**: Resolved / Verified
+
+### [BUG-022] Perbaikan 8 Bug Hasil Matrix Testing (Chat AI, Follow-Up, CRM, Multi-Akun)
+- **Tanggal Ditemukan / Diperbaiki**: 2026-12-07
+- **Komponen**: `server/whatsapp` (`crmScheduler.ts`, `followUpScheduler.ts`), `server/database/repositories.ts`, `client/pages` (`FollowUpPage.tsx`, `CrmPage.tsx`)
+- **Tingkat Keparahan**: High
+- **Gejala (Symptom)**:
+  1. Pelanggan berstatus `CRM_NEED_HUMAN` masih bisa dikirimi pesan CRM sebelum admin membalas.
+  2. Perubahan `settings` / `labels` / `data:cleared` di Akun #2 dapat menimpa state UI Akun #1 pada halaman Follow-Up & CRM.
+  3. `auto_crm_skip_sunday` belum dicek ulang inside callback `enqueueCrm`.
+  4. Sortir `Jadwal CRM Terdekat` memakai `last_crm_at` untuk `step > 0` (seharusnya `last_order_at`).
+  5. `getNextScheduleInfo()` di Follow-Up belum menampilkan status `Dilewati (Berlabel)` saat `followup_skip_labeled_leads` aktif.
+  6. Saat `followup_reset_on_customer_reply = false`, jeda layer `>= 1` masih memakai `last_followup_at` lama setelah AI membalas chat.
+  7. `listFollowUpCandidates()` belum mengecualikan `CRM_NEED_HUMAN` dan `HISTORY_CHAT`.
+  8. `FollowUpPage.tsx` belum mendengarkan event `labels:updated`.
+- **Perbaikan (Fix)**: Menambahkan guard `CRM_NEED_HUMAN` & re-check `isSundayWib` di `crmScheduler.ts`, filter `CRM_NEED_HUMAN`/`HISTORY_CHAT` di `listFollowUpCandidates()`, pemakaian `Math.max(lastMsgMs, lastFuMs)` pada `followUpScheduler.ts` & `FollowUpPage.tsx`, filter `accountId` pada seluruh listener Socket.IO di `FollowUpPage.tsx` & `CrmPage.tsx`, listener `labels:updated` & indikator `Dilewati (Berlabel)` di `FollowUpPage.tsx`, serta perbaikan sortir `next_due` berbasis `last_order_at` di `CrmPage.tsx`.
+- **Status**: Resolved / Verified
+
+### [BUG-021] Garis Border & Divider Terlihat Hitam Pekat di Beberapa Halaman (Tailwind CSS v4)
+- **Tanggal Ditemukan / Diperbaiki**: 2026-12-07
+- **Komponen**: `client/src/index.css` (global styling semua halaman)
+- **Tingkat Keparahan**: Medium
+- **Gejala (Symptom)**: Elemen dengan class `border`, `border-b`, `border-t`, atau `divide-y` tanpa suffix warna eksplisit tampil sebagai garis hitam pekat (kurang clean).
+- **Akar Masalah (Root Cause)**: Di Tailwind CSS v4, warna default `border` adalah `currentColor` (teks gelap), berbeda dengan Tailwind v3 yang memakai warna border netral secara otomatis jika tidak didefinisikan di `@layer base`.
+- **Perbaikan (Fix)**: Menambahkan aturan `@layer base` di `client/src/index.css` untuk menyetel `border-color: var(--color-border, currentColor)` pada `*, ::after, ::before, ::backdrop, ::file-selector-button`, sehingga seluruh border/divider di semua halaman otomatis memakai warna `--border` yang lembut (light & dark mode).
+- **Status**: Resolved / Verified
+
+### [BUG-020] Format Nomor HP di Ekspor CSV Menjadi Notasi Ilmiah (`6.28E+12`) di Excel
+- **Tanggal Ditemukan / Diperbaiki**: 2026-12-07
+- **Komponen**: `server/database/repositories.ts`
+- **Tingkat Keparahan**: Medium
+- **Gejala (Symptom)**: Saat file CSV hasil ekspor Data Pelanggan / Pesanan dibuka di Microsoft Excel, kolom `No. HP` berubah menjadi format ilmiah seperti `6.28191E+12`.
+- **Akar Masalah (Root Cause)**: `leadRepo.exportCsv()` dan `orderRepo.exportCsv()` menuliskan nomor HP sebagai angka polos, sehingga Excel otomatis mengonversinya menjadi tipe numerik ilmiah.
+- **Perbaikan (Fix)**: Menambahkan helper `formatCsvPhone()` (`="${phone}"`) pada `leadRepo.exportCsv()` dan `orderRepo.exportCsv()` agar Excel membacanya sebagai teks utuh tanpa mengubah digit nomor.
+- **Status**: Resolved / Verified
+
+### [BUG-019] Kontak CRM Tetap Bertahan Setelah Label Syarat (`Order selesai`) Dilepas
+- **Tanggal Ditemukan / Diperbaiki**: 2026-12-07
+- **Komponen**: `server/database/repositories.ts`, `server/whatsapp/client.ts`
+- **Tingkat Keparahan**: Medium
+- **Gejala (Symptom)**: Setelah label `Order selesai` dilepas dari chat pelanggan (baik dari Dashboard maupun HP), kontak tersebut masih tetap ada di Daftar Pelanggan CRM bahkan setelah klik tombol **Sinkron dari Pesanan & Label**.
+- **Akar Masalah (Root Cause)**: `syncAssignChatLabel()` dan listener `labels.association` hanya memanggil `enrollOnTriggerLabel()` saat label dipasang tetapi tidak menghapus kontak `source = 'order'` saat label dilepas, dan `crmRepo.syncFromExistingOrders()` memasukkan semua kontak dari `orders` tanpa memfilter syarat label `auto_crm_require_label` serta tidak membersihkan kontak `source = 'order'` yang labelnya sudah dilepas.
+- **Perbaikan (Fix)**: Menambahkan `crmRepo.unenrollOnTriggerLabel()` saat label pemicu dilepas di `client.ts` (emit `crm:updated`), serta memperbarui `crmRepo.syncFromExistingOrders()` agar hanya menyinkronkan/mempertahankan kontak `source = 'order'` yang memiliki label syarat saat `auto_crm_require_label` aktif.
+- **Status**: Resolved / Verified
+
+### [BUG-018] Nama Kontak di Daftar CRM Tidak Ikut Diperbarui Saat Nama Kontak Diubah / Disinkron
+- **Tanggal Ditemukan / Diperbaiki**: 2026-12-07
+- **Komponen**: `server/database/repositories.ts`
+- **Tingkat Keparahan**: Medium
+- **Gejala (Symptom)**: Setelah nama pelanggan diubah di Kotak Masuk / List Kontak dan tombol **Sinkron dari Pesanan & Label** diklik, nama di Daftar Pelanggan CRM masih menampilkan nama lama.
+- **Akar Masalah (Root Cause)**: `leadRepo.updateCustomName()` dan `leadRepo.updateProfile()` hanya memperbarui tabel `leads` tanpa menyinkronkan ke `crm_contacts`, dan `crmRepo.syncFromExistingOrders()` hanya menyisipkan kontak baru (`if (!existing)`) tanpa memperbarui `name` pada baris `crm_contacts` yang sudah ada.
+- **Perbaikan (Fix)**: Menambahkan helper `syncCrmNameFromLead()` yang dipanggil saat `updateCustomName()` / `updateProfile()`, serta memperbarui `crmRepo.syncFromExistingOrders()` agar memprioritaskan `leads.custom_name` / `push_name` terbaru dan ikut memperbarui `name` pada seluruh kontak CRM yang sudah ada.
+- **Status**: Resolved / Verified
+
+### [BUG-017] Gambar Masuk dari Customer Tercatat Dua Kali di Aplikasi
+- **Tanggal Ditemukan / Diperbaiki**: 2026-12-07
+- **Komponen**: `server/whatsapp/messageHandler.ts`
+- **Tingkat Keparahan**: Medium
+- **Gejala (Symptom)**: Ketika customer mengirim 1 gambar di WhatsApp, di kotak masuk aplikasi muncul 2 bubble gambar yang sama dengan jam yang sama.
+- **Akar Masalah (Root Cause)**: `handleIncomingMessages()` belum melakukan deduplikasi `waMessageId` (`msg.key.id`) sebelum mengunduh media (`saveIncomingMedia` yang berjalan async) dan menyimpan ke tabel `messages`, sehingga ketika Baileys memicu `messages.upsert` dua kali (misal retry/re-decrypt media dengan `msg.key.id` sama), pesan yang sama diproses dan disimpan dua kali.
+- **Perbaikan (Fix)**: Menambahkan guard in-memory `processingWaMessageIds` (dalam `try/finally`) serta pengecekan `messageRepo.findByWaMessageId(waMessageId)` di `handleIncomingMessages()` sebelum proses unduh media dan `messageRepo.create()`.
+- **Status**: Resolved / Verified
+
+### [BUG-016] Bot AI Meniru Awalan `[Admin Manusia]:` pada Balasan Chat
+- **Tanggal Ditemukan / Diperbaiki**: 2026-12-04
+- **Komponen**: `server/llm/promptBuilder.ts`, `server/llm/deepseek.ts`
+- **Tingkat Keparahan**: Medium
+- **Gejala (Symptom)**: Balasan bot AI terkadang diawali teks `[Admin Manusia]: ...`.
+- **Akar Masalah (Root Cause)**: `buildDeepSeekMessages()` membungkus riwayat balasan `admin` dengan prefix `[Admin Manusia]: `, sehingga LLM meniru format tersebut saat menghasilkan balasan berikutnya.
+- **Perbaikan (Fix)**: Menghapus prefix `[Admin Manusia]: ` di `buildDeepSeekMessages()`, menambahkan instruksi larangan tag internal pada `buildDynamicLeadContext()`, dan menambahkan sanitasi regex di `formatForWhatsApp()`.
+- **Status**: Resolved / Verified
+
+### [BUG-015] Scheduler CRM Tidak Mengirim ke Pelanggan yang Mode AI CS-nya Dijeda (`is_paused = 1`)
+- **Tanggal Ditemukan / Diperbaiki**: 2026-12-04
+- **Komponen**: `server/whatsapp/crmScheduler.ts`
+- **Tingkat Keparahan**: High
+- **Gejala (Symptom)**: Kontak CRM berstatus *Siap kirim* (seperti `Patar`) tidak kunjung dikirim pesan CRM otomatis oleh scheduler meski sudah masuk jam aktif WIB.
+- **Akar Masalah (Root Cause)**: `sendCrmLayerToContact()` mengecek `leadRepo.isCurrentlyPaused(linkedLead)` dan langsung `return`, padahal pelanggan dari riwayat lama (`HISTORY_CHAT`) maupun pelanggan yang sudah order (`auto_handover_on_order`) berstatus `is_paused = 1` untuk AI CS-nya.
+- **Perbaikan (Fix)**: Menghapus pengecekan `isCurrentlyPaused(linkedLead)` di `crmScheduler.ts` (kontrol jeda CRM tetap lewat `crm_enabled` per kontak & status `NEED_HUMAN`), serta menjalankan `runCrmTick` 5 detik setelah startup.
+- **Status**: Resolved / Verified
+
+### [BUG-014] Nomor Sama Muncul Ganda (`@lid` vs `@s.whatsapp.net`) & Status `Tersimpan` dari App State Lama
+- **Tanggal Ditemukan / Diperbaiki**: 2026-12-04
+- **Komponen**: `server/database/repositories.ts`, `server/whatsapp/client.ts`
+- **Tingkat Keparahan**: Medium
+- **Gejala (Symptom)**: Satu nomor telepon (`6281910500376`) muncul 2 kali di **Kotak Masuk**/**List Kontak** saat pesan baru masuk lewat `@lid`, dan beberapa kontak tetap berstatus `✓ Tersimpan` padahal buku kontak HP kosong.
+- **Akar Masalah (Root Cause)**: `leadRepo.upsertFromIncoming()` hanya mencocokkan `jid` tanpa fallback `phone`, sehingga pesan live via `@lid` membuat baris baru untuk nomor yang sudah ada. Selain itu `contacts.upsert` di Baileys menyertakan mutasi `contactAction` lama di App State WhatsApp tanpa membedakan `saveOnPrimaryAddressbook`.
+- **Perbaikan (Fix)**: Menambahkan fallback pencocokan `phone` di `leadRepo.upsertFromIncoming()`, menonaktifkan penandaan otomatis `contactSaved: true` pada `contacts.upsert` (hanya ditandai tersimpan saat disimpan via MinAI), serta menggabungkan entri duplikat di `bot.db`.
+- **Status**: Resolved / Verified
+
+### [BUG-013] Kontak `@lid` Duplikat & Status `Tersimpan` Palsu Saat Sinkronisasi Riwayat
+- **Tanggal Ditemukan / Diperbaiki**: 2026-12-04
+- **Komponen**: `server/whatsapp/client.ts`, `server/database/repositories.ts`
+- **Tingkat Keparahan**: Medium
+- **Gejala (Symptom)**: Kontak yang belum disimpan di HP (mis. `Patar`) muncul dengan status `✓ Tersimpan` dan memiliki entri duplikat ber-ID `@lid` 15 digit di **List Kontak**.
+- **Akar Masalah (Root Cause)**: Di Baileys `history.js`, array `contacts` pada `messaging-history.set` mengisi `c.name` dari `chat.displayName || chat.name` (bukan buku telepon perangkat), dan `resolveContactInput` menandainya sebagai `contactSaved: true`. Selain itu `@lid` pada `chats`/`messages` belum di-resolve ke `@s.whatsapp.net` kanonik via `localLidMap` sebelum disimpan.
+- **Perbaikan (Fix)**: Menambahkan `resolveCanonicalJidAndPhone()` dengan pemetaan `localLidMap` dari `contacts`/`chats`/`messages` di `messaging-history.set`, serta membatasi `contactSaved: true` hanya pada event App State `contacts.upsert` (`contactAction`).
+- **Status**: Resolved / Verified
+
 ### [BUG-012] Popup Sinkronisasi Stuck di 100% & Riwayat Lama Terhitung di Prospek Hari Ini
 - **Tanggal Ditemukan / Diperbaiki**: 2026-12-03
 - **Komponen**: `server/whatsapp/client.ts`, `server/database/repositories.ts`

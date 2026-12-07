@@ -10,7 +10,7 @@ import { initDatabase } from "./database/db.js";
 import { loadKnowledge } from "./knowledge/loader.js";
 import { processCustomerMessage } from "./llm/deepseek.js";
 import { logger } from "./utils/logger.js";
-import { getWaState, startWhatsApp } from "./whatsapp/client.js";
+import { getAllWaStates, startAllWhatsApp } from "./whatsapp/client.js";
 import { startCrmScheduler } from "./whatsapp/crmScheduler.js";
 import { startFollowUpScheduler } from "./whatsapp/followUpScheduler.js";
 import { registerMessageProcessor } from "./whatsapp/messageHandler.js";
@@ -19,7 +19,7 @@ import { enqueueAutoReply } from "./whatsapp/sendQueue.js";
 initDatabase();
 loadKnowledge();
 registerMessageProcessor((payload, socketIo) =>
-  enqueueAutoReply(() => processCustomerMessage(payload, socketIo))
+  enqueueAutoReply(() => processCustomerMessage(payload, socketIo), payload.accountId)
 );
 
 const app = express();
@@ -38,14 +38,17 @@ app.use("/api", createApiRouter(io));
 
 io.on("connection", (socket) => {
   logger.info({ socketId: socket.id }, "Dashboard client connected");
-  const waState = getWaState();
-  socket.emit("wa:status", {
-    status: waState.status,
-    phone: waState.phone,
-    name: waState.name,
-  });
-  if (waState.status === "qr" && waState.qr) {
-    socket.emit("wa:qr", { qr: waState.qr });
+  for (const waState of getAllWaStates()) {
+    socket.emit("wa:status", {
+      accountId: waState.accountId,
+      status: waState.status,
+      phone: waState.phone,
+      name: waState.name,
+      pairingCode: waState.pairingCode,
+    });
+    if (waState.status === "qr" && waState.qr) {
+      socket.emit("wa:qr", { accountId: waState.accountId, qr: waState.qr });
+    }
   }
 
   socket.on("disconnect", () => {
@@ -62,9 +65,25 @@ if (env.nodeEnv === "production" && fs.existsSync(clientDistPath)) {
   });
 }
 
+server.on("error", (err: NodeJS.ErrnoException) => {
+  if (err.code === "EADDRINUSE") {
+    logger.fatal({ port: env.port }, "Port sudah dipakai proses lain — server berhenti");
+    process.exit(1);
+  }
+  logger.error({ err }, "HTTP server error");
+});
+
+process.on("unhandledRejection", (reason) => {
+  logger.error({ err: reason }, "Unhandled promise rejection caught (server tetap berjalan)");
+});
+
+process.on("uncaughtException", (err) => {
+  logger.error({ err }, "Uncaught exception caught (server tetap berjalan)");
+});
+
 server.listen(env.port, () => {
   logger.info(`Server running on http://localhost:${env.port}`);
-  void startWhatsApp(io);
+  void startAllWhatsApp(io);
   startFollowUpScheduler(io);
   startCrmScheduler(io);
 });

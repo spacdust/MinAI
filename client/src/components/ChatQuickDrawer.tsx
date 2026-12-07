@@ -1,0 +1,202 @@
+import { useEffect, useRef, useState } from "react";
+import { createPortal } from "react-dom";
+import { ExternalLink, MessageSquare, Send, X } from "lucide-react";
+import { Button } from "@/components/ui/button";
+import { Input } from "@/components/ui/input";
+import { useToast } from "@/components/ui/toast";
+import { getSocket } from "@/lib/socket";
+import { cn } from "@/lib/utils";
+import { api } from "@/services/api";
+import type { Lead, Message } from "@/types";
+import { SENDER_LABELS } from "@/utils/labels";
+
+interface ChatQuickDrawerProps {
+  leadId: number | null;
+  onClose: () => void;
+  onOpenInInbox?: (leadId: number) => void;
+}
+
+export function ChatQuickDrawer({ leadId, onClose, onOpenInInbox }: ChatQuickDrawerProps) {
+  const { toast } = useToast();
+  const [lead, setLead] = useState<Lead | null>(null);
+  const [messages, setMessages] = useState<Message[]>([]);
+  const [loading, setLoading] = useState(false);
+  const [replyText, setReplyText] = useState("");
+  const [sending, setSending] = useState(false);
+  const bottomRef = useRef<HTMLDivElement | null>(null);
+
+  useEffect(() => {
+    if (!leadId) {
+      setLead(null);
+      setMessages([]);
+      return;
+    }
+
+    setLoading(true);
+    void api
+      .getLeadMessages(leadId)
+      .then((res) => {
+        setLead(res.lead);
+        setMessages(res.messages);
+      })
+      .catch((err) =>
+        toast({
+          type: "error",
+          title: "Gagal memuat riwayat chat",
+          description: err instanceof Error ? err.message : undefined,
+        })
+      )
+      .finally(() => setLoading(false));
+
+    const socket = getSocket();
+    const onChatMessage = (payload: { leadId: number; message: Message }) => {
+      if (payload.leadId !== leadId) return;
+      setMessages((prev) =>
+        prev.some((m) => m.id === payload.message.id) ? prev : [...prev, payload.message]
+      );
+    };
+    const onLeadUpdated = (payload: { lead: Lead }) => {
+      if (payload.lead.id === leadId) {
+        setLead((prev) => (prev ? { ...prev, ...payload.lead } : payload.lead));
+      }
+    };
+
+    socket.on("chat:message", onChatMessage);
+    socket.on("lead:updated", onLeadUpdated);
+    return () => {
+      socket.off("chat:message", onChatMessage);
+      socket.off("lead:updated", onLeadUpdated);
+    };
+  }, [leadId, toast]);
+
+  useEffect(() => {
+    bottomRef.current?.scrollIntoView({ behavior: "smooth" });
+  }, [messages.length]);
+
+  if (!leadId) return null;
+
+  const displayName = lead?.custom_name || lead?.push_name || lead?.phone || "Pelanggan";
+
+  const handleSend = async (e: React.FormEvent) => {
+    e.preventDefault();
+    if (!replyText.trim() || sending) return;
+    setSending(true);
+    try {
+      const res = await api.sendAdminReply(leadId, replyText.trim());
+      setReplyText("");
+      setMessages((prev) =>
+        prev.some((m) => m.id === res.message.id) ? prev : [...prev, res.message]
+      );
+    } catch (err) {
+      toast({
+        type: "error",
+        title: "Gagal mengirim balasan",
+        description: err instanceof Error ? err.message : undefined,
+      });
+    } finally {
+      setSending(false);
+    }
+  };
+
+  return createPortal(
+    <div className="fixed inset-0 z-50 flex justify-end bg-black/40 backdrop-blur-[1px]">
+      <div className="fixed inset-0" onClick={onClose} />
+      <div className="relative z-10 flex h-full w-full max-w-md flex-col border-l border-border bg-card shadow-2xl">
+        <div className="flex items-center justify-between gap-2 border-b border-border px-4 py-3">
+          <div className="min-w-0">
+            <h3 className="truncate text-sm font-semibold">{displayName}</h3>
+            <p className="font-mono text-xs text-muted-foreground">{lead?.phone ?? ""}</p>
+          </div>
+          <div className="flex shrink-0 items-center gap-1.5">
+            {onOpenInInbox && (
+              <Button
+                type="button"
+                size="sm"
+                variant="outline"
+                className="h-7 px-2.5 text-xs"
+                onClick={() => {
+                  onOpenInInbox(leadId);
+                  onClose();
+                }}
+              >
+                <ExternalLink className="h-3.5 w-3.5" /> Kotak Masuk
+              </Button>
+            )}
+            <button
+              type="button"
+              onClick={onClose}
+              className="rounded-md p-1 text-muted-foreground hover:bg-accent hover:text-foreground"
+              aria-label="Tutup"
+            >
+              <X className="h-4 w-4" />
+            </button>
+          </div>
+        </div>
+
+        <div className="flex-1 space-y-2.5 overflow-y-auto p-4">
+          {loading ? (
+            <p className="py-10 text-center text-xs text-muted-foreground">Memuat percakapan...</p>
+          ) : messages.length === 0 ? (
+            <div className="flex flex-col items-center justify-center gap-2 py-12 text-center">
+              <MessageSquare className="h-7 w-7 text-muted-foreground/40" />
+              <p className="text-xs text-muted-foreground">Belum ada riwayat pesan.</p>
+            </div>
+          ) : (
+            messages.map((m) => {
+              const isCustomer = m.sender_type === "customer";
+              return (
+                <div
+                  key={m.id}
+                  className={cn("flex", isCustomer ? "justify-start" : "justify-end")}
+                >
+                  <div
+                    className={cn(
+                      "max-w-[85%] rounded-lg px-3 py-2 text-xs shadow-xs",
+                      isCustomer
+                        ? "border border-border bg-background text-foreground"
+                        : m.sender_type === "bot"
+                          ? "bg-primary text-primary-foreground"
+                          : "bg-zinc-900 text-white dark:bg-zinc-700"
+                    )}
+                  >
+                    <div className="mb-0.5 flex items-center justify-between gap-2 text-[10px] opacity-75">
+                      <span>{SENDER_LABELS[m.sender_type] ?? m.sender_type}</span>
+                      <span>
+                        {new Date(`${m.created_at}Z`).toLocaleTimeString("id-ID", {
+                          hour: "2-digit",
+                          minute: "2-digit",
+                        })}
+                      </span>
+                    </div>
+                    {m.media_url && m.message_type === "image" && (
+                      <img
+                        src={m.media_url}
+                        alt="Media"
+                        className="mb-1.5 max-h-48 rounded border border-white/10 object-cover"
+                      />
+                    )}
+                    <p className="whitespace-pre-wrap break-words leading-relaxed">{m.content}</p>
+                  </div>
+                </div>
+              );
+            })
+          )}
+          <div ref={bottomRef} />
+        </div>
+
+        <form onSubmit={handleSend} className="flex items-center gap-2 border-t border-border p-3">
+          <Input
+            value={replyText}
+            onChange={(e) => setReplyText(e.target.value)}
+            placeholder="Balas cepat sebagai admin..."
+            className="h-9 text-xs"
+          />
+          <Button type="submit" size="sm" disabled={!replyText.trim() || sending}>
+            <Send className="h-3.5 w-3.5" />
+          </Button>
+        </form>
+      </div>
+    </div>,
+    document.body
+  );
+}

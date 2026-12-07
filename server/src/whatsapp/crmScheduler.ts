@@ -1,9 +1,12 @@
+import fs from "node:fs";
+import path from "node:path";
 import type { Server as SocketIOServer } from "socket.io";
-import { crmRepo, labelRepo, leadRepo, messageRepo, settingsRepo } from "../database/repositories.js";
+import { env } from "../config/env.js";
+import { accountRepo, automationLogRepo, crmRepo, labelRepo, leadRepo, messageRepo, settingsRepo } from "../database/repositories.js";
 import { generateCrmMessage } from "../llm/deepseek.js";
 import { logger } from "../utils/logger.js";
 import { applyAutoLabelRules } from "./autoLabeler.js";
-import { getWaState, sendWhatsAppText, syncAssignChatLabel } from "./client.js";
+import { getWaState, sendWhatsAppImage, sendWhatsAppText, syncAssignChatLabel } from "./client.js";
 import { enqueueCrm } from "./sendQueue.js";
 
 export interface CrmLayerRule {
@@ -11,6 +14,7 @@ export interface CrmLayerRule {
   delayDays: number;
   mode: "manual" | "ai";
   message: string;
+  imageUrl?: string;
 }
 
 function parseSqliteUtcMs(isoLike: string | null | undefined): number | null {
@@ -31,14 +35,16 @@ export function parseCrmRules(raw: string | undefined): CrmLayerRule[] {
         const delayDays = Math.min(30, Math.max(1, Number(obj.delayDays ?? 1) || 1));
         const mode: "manual" | "ai" = obj.mode === "ai" ? "ai" : "manual";
         const message = String(obj.message ?? "").trim();
+        const imageUrl = typeof obj.imageUrl === "string" ? obj.imageUrl.trim() : "";
         return {
           id: String(obj.id ?? `crm-${idx + 1}`),
           delayDays,
           mode,
           message,
+          ...(imageUrl ? { imageUrl } : {}),
         };
       })
-      .filter((r) => r.mode === "ai" || r.message.length > 0)
+      .filter((r) => r.mode === "ai" || r.message.length > 0 || Boolean(r.imageUrl))
       .sort((a, b) => a.delayDays - b.delayDays);
   } catch {
     return [];
@@ -53,19 +59,20 @@ export async function sendCrmLayerToContact(
 ): Promise<void> {
   const fresh = crmRepo.findById(contactId);
   if (!fresh || !fresh.crm_enabled) return;
+  const accountId = fresh.account_id ?? 1;
 
   const cleanPhone = fresh.phone.replace(/\D/g, "");
   if (!cleanPhone) return;
 
   const linkedLead =
     (fresh.lead_id ? leadRepo.findById(fresh.lead_id) : undefined) ??
-    leadRepo.findByPhone(cleanPhone);
+    leadRepo.findByPhone(cleanPhone, accountId);
 
-  if (linkedLead && (leadRepo.isCurrentlyPaused(linkedLead) || linkedLead.status === "NEED_HUMAN")) {
+  if (linkedLead && (linkedLead.status === "NEED_HUMAN" || linkedLead.status === "CRM_NEED_HUMAN")) {
     return;
   }
 
-  const requireLabel = settingsRepo.get("auto_crm_require_label")?.trim();
+  const requireLabel = settingsRepo.get("auto_crm_require_label", accountId)?.trim();
   if (requireLabel && fresh.source === "order") {
     if (!linkedLead) return;
     const leadLabels = labelRepo.getForLead(linkedLead.id);
@@ -99,26 +106,69 @@ export async function sendCrmLayerToContact(
     text = rule.message.replace(/\{nama\}/gi, displayName).trim();
   }
 
-  if (!text) return;
+  const imgUrl = rule.imageUrl?.trim();
+  if (!text && !imgUrl) return;
 
   const targetJid = linkedLead?.jid ?? `${cleanPhone}@s.whatsapp.net`;
-  const waMessageId = await sendWhatsAppText(targetJid, text, false);
+  let waMessageId: string | null = null;
+  let savedType: "text" | "image" = "text";
+  let savedMediaUrl: string | null = null;
+  let savedMediaMime: string | null = null;
 
+  if (imgUrl) {
+    const fileName = path.basename(imgUrl);
+    const fullPath = path.join(env.rootDir, "data", "media", fileName);
+    if (fs.existsSync(fullPath)) {
+      const buffer = fs.readFileSync(fullPath);
+      const ext = path.extname(fileName).toLowerCase();
+      const mimeMap: Record<string, string> = {
+        ".jpg": "image/jpeg",
+        ".jpeg": "image/jpeg",
+        ".png": "image/png",
+        ".webp": "image/webp",
+        ".gif": "image/gif",
+      };
+      waMessageId = await sendWhatsAppImage(targetJid, buffer, text || undefined, accountId);
+      savedType = "image";
+      savedMediaUrl = imgUrl;
+      savedMediaMime = mimeMap[ext] ?? "image/jpeg";
+    }
+  }
+
+  if (!waMessageId) {
+    if (!text) return;
+    waMessageId = await sendWhatsAppText(targetJid, text, false, accountId);
+  }
+
+  let savedMsgId: number | null = null;
   if (linkedLead) {
     const savedMsg = messageRepo.create({
+      accountId,
       leadId: linkedLead.id,
       waMessageId,
       senderType: "bot",
-      messageType: "text",
-      content: text,
+      messageType: savedType,
+      content: text || "📷 Foto",
+      mediaUrl: savedMediaUrl,
+      mediaMime: savedMediaMime,
       tokensUsed,
     });
-    io.emit("chat:message", { leadId: linkedLead.id, message: savedMsg });
+    savedMsgId = savedMsg.id;
+    io.emit("chat:message", { accountId, leadId: linkedLead.id, message: savedMsg });
   }
 
   const updated = crmRepo.markCrmSent(fresh.id, layerIndex + 1);
+  automationLogRepo.recordSent({
+    accountId,
+    channel: "crm",
+    leadId: linkedLead?.id ?? null,
+    crmContactId: fresh.id,
+    phone: cleanPhone,
+    layer: layerIndex + 1,
+    messageId: savedMsgId,
+  });
   if (updated) {
-    io.emit("crm:updated", { contact: updated });
+    io.emit("crm:updated", { accountId, contact: updated });
   }
 
   if (linkedLead) {
@@ -126,25 +176,26 @@ export async function sendCrmLayerToContact(
   }
 
   if (layerIndex === 0 && linkedLead) {
-    const applyLabelName = settingsRepo.get("auto_crm_apply_label_name")?.trim();
+    const applyLabelName = settingsRepo.get("auto_crm_apply_label_name", accountId)?.trim();
     if (applyLabelName) {
-      const targetLabel = labelRepo.findByName(applyLabelName);
+      const targetLabel = labelRepo.findByName(applyLabelName, accountId);
       if (targetLabel) {
-        await syncAssignChatLabel(linkedLead.jid, linkedLead.id, targetLabel.id, true).catch(
-          (err) => logger.warn({ err, contactId: fresh.id }, "Failed to apply CRM label")
+        await syncAssignChatLabel(linkedLead.jid, linkedLead.id, targetLabel.id, true, false, accountId).catch(
+          (err) => logger.warn({ err, accountId, contactId: fresh.id }, "Failed to apply CRM label")
         );
       }
     }
   }
 
   logger.info(
-    { contactId: fresh.id, phone: cleanPhone, layer: layerIndex + 1, delayDays: rule.delayDays },
+    { accountId, contactId: fresh.id, phone: cleanPhone, layer: layerIndex + 1, delayDays: rule.delayDays },
     "CRM repeat-order message sent"
   );
 }
 
 let isCrmTickRunning = false;
 let crmTimer: NodeJS.Timeout | null = null;
+const inFlightCrmIds = new Set<number>();
 
 function parseTimeMinutes(hhmm: string | undefined, fallbackMinutes: number): number {
   if (!hhmm) return fallbackMinutes;
@@ -168,12 +219,33 @@ function getCurrentWibMinutes(): number {
   return hour * 60 + minute;
 }
 
-function isWithinCrmWibWindow(): boolean {
-  if (settingsRepo.get("auto_crm_hours_enabled") === "false") {
+function getWibDayEpoch(ms: number): number {
+  const parts = new Intl.DateTimeFormat("en-CA", {
+    timeZone: "Asia/Jakarta",
+    year: "numeric",
+    month: "2-digit",
+    day: "2-digit",
+  }).formatToParts(new Date(ms));
+  const year = Number(parts.find((p) => p.type === "year")?.value ?? 1970);
+  const month = Number(parts.find((p) => p.type === "month")?.value ?? 1);
+  const day = Number(parts.find((p) => p.type === "day")?.value ?? 1);
+  return Math.floor(Date.UTC(year, month - 1, day) / 86_400_000);
+}
+
+function isSundayWib(ms: number): boolean {
+  const weekday = new Intl.DateTimeFormat("en-US", {
+    timeZone: "Asia/Jakarta",
+    weekday: "short",
+  }).format(new Date(ms));
+  return weekday === "Sun";
+}
+
+function isWithinCrmWibWindow(accountId = 1): boolean {
+  if (settingsRepo.get("auto_crm_hours_enabled", accountId) === "false") {
     return true;
   }
-  const startMin = parseTimeMinutes(settingsRepo.get("auto_crm_start_time"), 8 * 60);
-  const endMin = parseTimeMinutes(settingsRepo.get("auto_crm_end_time"), 21 * 60);
+  const startMin = parseTimeMinutes(settingsRepo.get("auto_crm_start_time", accountId), 8 * 60);
+  const endMin = parseTimeMinutes(settingsRepo.get("auto_crm_end_time", accountId), 21 * 60);
   const nowMin = getCurrentWibMinutes();
 
   if (startMin === endMin) return true;
@@ -189,38 +261,58 @@ async function runCrmTick(io: SocketIOServer): Promise<void> {
   isCrmTickRunning = true;
 
   try {
-    if (settingsRepo.get("auto_crm_enabled") !== "true") return;
-    if (getWaState().status !== "connected") return;
-    if (!isWithinCrmWibWindow()) return;
-
-    const rules = parseCrmRules(settingsRepo.get("auto_crm_rules"));
-    if (rules.length === 0) return;
-
-    const contacts = crmRepo.listActiveForScheduler();
+    const accounts = accountRepo.list();
     const nowMs = Date.now();
+    const todayWibDay = getWibDayEpoch(nowMs);
 
-    for (const contact of contacts) {
-      const step = contact.crm_step ?? 0;
-      if (step < 0 || step >= rules.length) continue;
+    for (const account of accounts) {
+      const accountId = account.id;
+      if (settingsRepo.get("auto_crm_enabled", accountId) !== "true") continue;
+      if (getWaState(accountId).status !== "connected") continue;
+      if (settingsRepo.get("auto_crm_skip_sunday", accountId) === "true" && isSundayWib(nowMs)) {
+        continue;
+      }
+      if (!isWithinCrmWibWindow(accountId)) continue;
 
-      const rule = rules[step];
-      const baseMs = parseSqliteUtcMs(contact.last_order_at);
-      if (baseMs === null) continue;
+      const rules = parseCrmRules(settingsRepo.get("auto_crm_rules", accountId));
+      if (rules.length === 0) continue;
 
-      const dueMs = baseMs + rule.delayDays * 86_400_000;
-      if (nowMs < dueMs) continue;
+      const contacts = crmRepo.listActiveForScheduler(accountId);
 
-      // Skip contacts older than 35 days since last_order_at to avoid blasting ancient imports
-      if (nowMs - baseMs > 35 * 86_400_000) continue;
+      for (const contact of contacts) {
+        if (inFlightCrmIds.has(contact.id)) continue;
+        const step = contact.crm_step ?? 0;
+        if (step < 0 || step >= rules.length) continue;
 
-      await enqueueCrm(async () => {
-        if (settingsRepo.get("auto_crm_enabled") !== "true") return;
-        if (getWaState().status !== "connected") return;
-        if (!isWithinCrmWibWindow()) return;
-        const latest = crmRepo.findById(contact.id);
-        if (!latest || !latest.crm_enabled || (latest.crm_step ?? 0) !== step) return;
-        await sendCrmLayerToContact(latest.id, step, rule, io);
-      });
+        const rule = rules[step];
+        const baseMs = parseSqliteUtcMs(contact.last_order_at);
+        if (baseMs === null) continue;
+
+        const daysElapsedWib = todayWibDay - getWibDayEpoch(baseMs);
+        if (daysElapsedWib < rule.delayDays) continue;
+
+        // Skip contacts older than 35 days since last_order_at to avoid blasting ancient imports
+        if (daysElapsedWib > 35) continue;
+
+        inFlightCrmIds.add(contact.id);
+        void enqueueCrm(async () => {
+          if (settingsRepo.get("auto_crm_enabled", accountId) !== "true") return;
+          if (getWaState(accountId).status !== "connected") return;
+          if (settingsRepo.get("auto_crm_skip_sunday", accountId) === "true" && isSundayWib(Date.now())) {
+            return;
+          }
+          if (!isWithinCrmWibWindow(accountId)) return;
+          const latest = crmRepo.findById(contact.id);
+          if (!latest || !latest.crm_enabled || (latest.crm_step ?? 0) !== step) return;
+          await sendCrmLayerToContact(latest.id, step, rule, io);
+        }, accountId)
+          .catch((err) => {
+            logger.warn({ err, accountId, contactId: contact.id }, "CRM queue item failed");
+          })
+          .finally(() => {
+            inFlightCrmIds.delete(contact.id);
+          });
+      }
     }
   } finally {
     isCrmTickRunning = false;
@@ -234,5 +326,8 @@ export function startCrmScheduler(io: SocketIOServer): void {
   crmTimer = setInterval(() => {
     void runCrmTick(io);
   }, 60_000);
+  setTimeout(() => {
+    void runCrmTick(io);
+  }, 5_000);
   logger.info("Scheduled CRM Repeat Order checker started (60s interval)");
 }

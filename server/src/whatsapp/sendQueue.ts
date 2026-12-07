@@ -10,41 +10,66 @@ interface QueueItem {
   reject: (err: unknown) => void;
 }
 
-const highQueue: QueueItem[] = [];
-const normalQueue: QueueItem[] = [];
-const crmQueue: QueueItem[] = [];
+const accountQueues = new Map<
+  number,
+  {
+    highQueue: QueueItem[];
+    normalQueue: QueueItem[];
+    crmQueue: QueueItem[];
+    isDraining: boolean;
+    lastCompletedAtMs: number;
+    lastFollowUpCompletedAtMs: number;
+    lastCrmCompletedAtMs: number;
+  }
+>();
 
-let isDraining = false;
-let lastCompletedAtMs = 0;
-let lastFollowUpCompletedAtMs = 0;
-let lastCrmCompletedAtMs = 0;
+function getAccountQueue(accountId: number) {
+  let q = accountQueues.get(accountId);
+  if (!q) {
+    q = {
+      highQueue: [],
+      normalQueue: [],
+      crmQueue: [],
+      isDraining: false,
+      lastCompletedAtMs: 0,
+      lastFollowUpCompletedAtMs: 0,
+      lastCrmCompletedAtMs: 0,
+    };
+    accountQueues.set(accountId, q);
+  }
+  return q;
+}
 
 function sleep(ms: number): Promise<void> {
   return new Promise((resolve) => setTimeout(resolve, ms));
 }
 
-function getCooldownMs(priority: QueuePriority): number {
-  if (settingsRepo.get("send_cooldown_enabled") === "false") {
+function getCooldownMs(accountId: number, priority: QueuePriority): number {
+  if (settingsRepo.get("send_cooldown_enabled", accountId) === "false") {
     return 0;
   }
 
+  const q = getAccountQueue(accountId);
   const now = Date.now();
-  const baseSec = Math.min(60, Math.max(0, Number(settingsRepo.get("send_cooldown_seconds") ?? 3) || 0));
-  const baseWait = Math.max(0, lastCompletedAtMs + baseSec * 1000 - now);
+  const baseSec = Math.min(
+    60,
+    Math.max(0, Number(settingsRepo.get("send_cooldown_seconds", accountId) ?? 3) || 0)
+  );
+  const baseWait = Math.max(0, q.lastCompletedAtMs + baseSec * 1000 - now);
 
   let extraWait = 0;
   if (priority === "normal") {
     const fuSec = Math.min(
       120,
-      Math.max(0, Number(settingsRepo.get("followup_cooldown_seconds") ?? 8) || 0)
+      Math.max(0, Number(settingsRepo.get("followup_cooldown_seconds", accountId) ?? 8) || 0)
     );
-    extraWait = Math.max(0, lastFollowUpCompletedAtMs + fuSec * 1000 - now);
+    extraWait = Math.max(0, q.lastFollowUpCompletedAtMs + fuSec * 1000 - now);
   } else if (priority === "crm") {
     const crmSec = Math.min(
       120,
-      Math.max(5, Number(settingsRepo.get("auto_crm_cooldown_seconds") ?? 12) || 12)
+      Math.max(5, Number(settingsRepo.get("auto_crm_cooldown_seconds", accountId) ?? 12) || 12)
     );
-    extraWait = Math.max(0, lastCrmCompletedAtMs + crmSec * 1000 - now);
+    extraWait = Math.max(0, q.lastCrmCompletedAtMs + crmSec * 1000 - now);
   }
 
   const needed = Math.max(baseWait, extraWait);
@@ -55,24 +80,26 @@ function getCooldownMs(priority: QueuePriority): number {
   return needed + jitter;
 }
 
-async function drainQueue(): Promise<void> {
-  if (isDraining) return;
-  isDraining = true;
+async function drainQueue(accountId: number): Promise<void> {
+  const q = getAccountQueue(accountId);
+  if (q.isDraining) return;
+  q.isDraining = true;
 
   try {
-    while (highQueue.length > 0 || normalQueue.length > 0 || crmQueue.length > 0) {
-      const next = highQueue.shift() ?? normalQueue.shift() ?? crmQueue.shift();
+    while (q.highQueue.length > 0 || q.normalQueue.length > 0 || q.crmQueue.length > 0) {
+      const next = q.highQueue.shift() ?? q.normalQueue.shift() ?? q.crmQueue.shift();
       if (!next) break;
 
-      const waitMs = getCooldownMs(next.priority);
+      const waitMs = getCooldownMs(accountId, next.priority);
       if (waitMs > 0) {
         logger.debug(
           {
+            accountId,
             priority: next.priority,
             waitMs,
-            highPending: highQueue.length,
-            normalPending: normalQueue.length,
-            crmPending: crmQueue.length,
+            highPending: q.highQueue.length,
+            normalPending: q.normalQueue.length,
+            crmPending: q.crmQueue.length,
           },
           "Send cooldown active — waiting before next AI/WA action"
         );
@@ -82,11 +109,11 @@ async function drainQueue(): Promise<void> {
       try {
         await next.task();
         const finishedAt = Date.now();
-        lastCompletedAtMs = finishedAt;
+        q.lastCompletedAtMs = finishedAt;
         if (next.priority === "normal") {
-          lastFollowUpCompletedAtMs = finishedAt;
+          q.lastFollowUpCompletedAtMs = finishedAt;
         } else if (next.priority === "crm") {
-          lastCrmCompletedAtMs = finishedAt;
+          q.lastCrmCompletedAtMs = finishedAt;
         }
         next.resolve();
       } catch (err) {
@@ -94,27 +121,27 @@ async function drainQueue(): Promise<void> {
       }
     }
   } finally {
-    isDraining = false;
+    q.isDraining = false;
   }
 }
 
-export function enqueueAutoReply(task: () => Promise<void>): Promise<void> {
+export function enqueueAutoReply(task: () => Promise<void>, accountId = 1): Promise<void> {
   return new Promise<void>((resolve, reject) => {
-    highQueue.push({ priority: "high", task, resolve, reject });
-    void drainQueue();
+    getAccountQueue(accountId).highQueue.push({ priority: "high", task, resolve, reject });
+    void drainQueue(accountId);
   });
 }
 
-export function enqueueFollowUp(task: () => Promise<void>): Promise<void> {
+export function enqueueFollowUp(task: () => Promise<void>, accountId = 1): Promise<void> {
   return new Promise<void>((resolve, reject) => {
-    normalQueue.push({ priority: "normal", task, resolve, reject });
-    void drainQueue();
+    getAccountQueue(accountId).normalQueue.push({ priority: "normal", task, resolve, reject });
+    void drainQueue(accountId);
   });
 }
 
-export function enqueueCrm(task: () => Promise<void>): Promise<void> {
+export function enqueueCrm(task: () => Promise<void>, accountId = 1): Promise<void> {
   return new Promise<void>((resolve, reject) => {
-    crmQueue.push({ priority: "crm", task, resolve, reject });
-    void drainQueue();
+    getAccountQueue(accountId).crmQueue.push({ priority: "crm", task, resolve, reject });
+    void drainQueue(accountId);
   });
 }

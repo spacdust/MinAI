@@ -1,19 +1,38 @@
-import { useEffect, useState } from "react";
+import { useEffect, useRef, useState } from "react";
 import { HistorySyncBanner, type HistorySyncBannerData } from "@/components/HistorySyncBanner";
 import { Sidebar } from "@/components/Sidebar";
 import { TopBar } from "@/components/TopBar";
 import { ToastProvider, useToast } from "@/components/ui/toast";
 import { getSocket } from "@/lib/socket";
 import { InboxPage } from "@/pages/InboxPage";
+import { FollowUpPage } from "@/pages/FollowUpPage";
 import { KnowledgePage } from "@/pages/KnowledgePage";
 import { LeadsOrdersPage } from "@/pages/LeadsOrdersPage";
 import { CrmPage } from "@/pages/CrmPage";
 import { OverviewPage } from "@/pages/OverviewPage";
 import { SettingsPage } from "@/pages/SettingsPage";
-import { api } from "@/services/api";
-import type { DashboardStats, Lead, Message, NavTab, Order, WaLabel, WaStatusSnapshot } from "@/types";
+import { api, getActiveAccountId, setActiveAccountId } from "@/services/api";
+import type {
+  Account,
+  CrmContact,
+  DashboardStats,
+  Lead,
+  Message,
+  NavTab,
+  Order,
+  WaLabel,
+  WaStatusSnapshot,
+} from "@/types";
 
-const VALID_TABS: NavTab[] = ["overview", "inbox", "leads", "crm", "knowledge", "settings"];
+const VALID_TABS: NavTab[] = [
+  "overview",
+  "inbox",
+  "leads",
+  "followup",
+  "crm",
+  "knowledge",
+  "settings",
+];
 
 function getInitialTab(): NavTab {
   if (typeof window === "undefined") return "overview";
@@ -27,13 +46,17 @@ function getInitialTab(): NavTab {
 function DashboardShell() {
   const { toast } = useToast();
   const [activeTab, setActiveTab] = useState<NavTab>(getInitialTab);
+  const [accounts, setAccounts] = useState<Account[]>([]);
+  const [activeAccountId, setActiveAccountIdState] = useState<number>(getActiveAccountId);
   const [waState, setWaState] = useState<WaStatusSnapshot>({
     status: "disconnected",
     qr: null,
+    pairingCode: null,
     phone: null,
     name: null,
   });
   const [leads, setLeads] = useState<Lead[]>([]);
+  const [crmContacts, setCrmContacts] = useState<CrmContact[]>([]);
   const [waLabels, setWaLabels] = useState<WaLabel[]>([]);
   const [orders, setOrders] = useState<Order[]>([]);
   const [stats, setStats] = useState<DashboardStats | null>(null);
@@ -44,11 +67,27 @@ function DashboardShell() {
     leadId: number;
     message: Message;
   } | null>(null);
+  const [focusedInboxLeadId, setFocusedInboxLeadId] = useState<number | null>(null);
 
   const [darkMode, setDarkMode] = useState<boolean>(() => {
     if (typeof window === "undefined") return false;
     return localStorage.getItem("theme") === "dark";
   });
+
+  const accountCacheRef = useRef<
+    Map<
+      number,
+      {
+        waState: WaStatusSnapshot;
+        leads: Lead[];
+        crmContacts: CrmContact[];
+        waLabels: WaLabel[];
+        orders: Order[];
+        stats: DashboardStats | null;
+        botEnabled: boolean;
+      }
+    >
+  >(new Map());
 
   const [visitedTabs, setVisitedTabs] = useState<Set<NavTab>>(() => new Set([activeTab]));
 
@@ -81,16 +120,47 @@ function DashboardShell() {
     localStorage.setItem("theme", darkMode ? "dark" : "light");
   }, [darkMode]);
 
+  const activeLoadSeqRef = useRef(0);
+
   useEffect(() => {
+    let disposed = false;
+
     const refreshStats = () => {
-      void api.getStats().then(setStats).catch(() => {});
+      const seq = activeLoadSeqRef.current;
+      void api
+        .getStats()
+        .then((s) => {
+          if (!disposed && seq === activeLoadSeqRef.current) setStats(s);
+        })
+        .catch(() => {});
     };
 
     const syncAll = () => {
-      void api.getWaStatus().then(setWaState).catch(() => {});
+      const seq = ++activeLoadSeqRef.current;
+      const isStale = () => disposed || seq !== activeLoadSeqRef.current;
+
+      void api
+        .getAccounts()
+        .then((r) => {
+          if (isStale()) return;
+          setAccounts(r.accounts);
+          if (r.accounts.length > 0 && !r.accounts.some((a) => a.id === activeAccountId)) {
+            const fallbackId = r.accounts[0].id;
+            setActiveAccountId(fallbackId);
+            setActiveAccountIdState(fallbackId);
+          }
+        })
+        .catch(() => {});
+      void api
+        .getWaStatus()
+        .then((s) => {
+          if (!isStale()) setWaState(s);
+        })
+        .catch(() => {});
       void api
         .getHistorySyncState()
         .then((hs) => {
+          if (isStale()) return;
           if (hs.active && hs.progress < 100) {
             setHistorySync(hs);
           } else {
@@ -98,13 +168,35 @@ function DashboardShell() {
           }
         })
         .catch(() => {});
-      void api.getLeads({ limit: 150 }).then((r) => setLeads(r.leads)).catch(() => {});
-      void api.getLabels().then((r) => setWaLabels(r.labels)).catch(() => {});
-      void api.getOrders({ limit: 100 }).then((r) => setOrders(r.orders)).catch(() => {});
+      void api
+        .getLeads({ limit: 150 })
+        .then((r) => {
+          if (!isStale()) setLeads(r.leads);
+        })
+        .catch(() => {});
+      void api
+        .getCrmContacts({ filter: "all" })
+        .then((r) => {
+          if (!isStale()) setCrmContacts(r.contacts);
+        })
+        .catch(() => {});
+      void api
+        .getLabels()
+        .then((r) => {
+          if (!isStale()) setWaLabels(r.labels);
+        })
+        .catch(() => {});
+      void api
+        .getOrders({ limit: 100 })
+        .then((r) => {
+          if (!isStale()) setOrders(r.orders);
+        })
+        .catch(() => {});
       refreshStats();
       void api
         .getSettings()
         .then((r) => {
+          if (isStale()) return;
           setBotEnabled(r.settings.bot_enabled !== "false");
           setLlmReady(Boolean(r.settings.llm_api_key?.trim() || r.meta?.hasEnvDefaultKey));
         })
@@ -113,30 +205,66 @@ function DashboardShell() {
 
     syncAll();
 
+    const onVisibility = () => {
+      if (document.visibilityState === "visible") {
+        syncAll();
+      }
+    };
+    document.addEventListener("visibilitychange", onVisibility);
+
     const socket = getSocket();
 
     const onConnect = () => {
       syncAll();
     };
 
+    const onAccountsUpdated = (payload: { accounts: Account[] }) => {
+      setAccounts(payload.accounts);
+    };
+
     const onWaStatus = (payload: {
+      accountId?: number;
       status: WaStatusSnapshot["status"];
       phone?: string | null;
       name?: string | null;
+      pairingCode?: string | null;
     }) => {
+      const targetId = payload.accountId ?? activeAccountId;
+      setAccounts((prev) =>
+        prev.map((acc) =>
+          acc.id === targetId
+            ? {
+                ...acc,
+                waState: {
+                  accountId: targetId,
+                  status: payload.status,
+                  qr: payload.status === "qr" ? (acc.waState?.qr ?? null) : null,
+                  pairingCode: payload.pairingCode ?? null,
+                  phone: payload.phone ?? null,
+                  name: payload.name ?? null,
+                },
+              }
+            : acc
+        )
+      );
+      if (targetId !== activeAccountId) return;
       setWaState((prev) => ({
+        accountId: targetId,
         status: payload.status,
         qr: payload.status === "qr" ? prev.qr : null,
+        pairingCode: payload.pairingCode !== undefined ? payload.pairingCode : prev.pairingCode,
         phone: payload.phone ?? null,
         name: payload.name ?? null,
       }));
     };
 
-    const onWaQr = (payload: { qr: string }) => {
+    const onWaQr = (payload: { accountId?: number; qr: string }) => {
+      if ((payload.accountId ?? activeAccountId) !== activeAccountId) return;
       setWaState((prev) => ({ ...prev, status: "qr", qr: payload.qr }));
     };
 
-    const onLeadUpdated = ({ lead }: { lead: Lead }) => {
+    const onLeadUpdated = ({ accountId, lead }: { accountId?: number; lead: Lead }) => {
+      if ((accountId ?? lead.account_id ?? activeAccountId) !== activeAccountId) return;
       setLeads((prev) => {
         const existing = prev.find((l) => l.id === lead.id);
         const merged: Lead = {
@@ -146,37 +274,58 @@ function DashboardShell() {
             lead.last_message_preview ?? existing?.last_message_preview ?? null,
           labels: lead.labels ?? existing?.labels ?? [],
         };
-        return [merged, ...prev.filter((l) => l.id !== lead.id)];
+        return [merged, ...prev.filter((l) => l.id !== lead.id)].sort((a, b) =>
+          (b.last_message_at || b.created_at || "").localeCompare(
+            a.last_message_at || a.created_at || ""
+          )
+        );
       });
       refreshStats();
     };
 
-    const onLabelsUpdated = ({ labels }: { labels: WaLabel[] }) => {
+    const onLabelsUpdated = ({ accountId, labels }: { accountId?: number; labels: WaLabel[] }) => {
+      if ((accountId ?? activeAccountId) !== activeAccountId) return;
       setWaLabels(labels);
-    };
-
-    const onLeadDeleted = ({ leadId }: { leadId: number }) => {
-      setLeads((prev) => prev.filter((l) => l.id !== leadId));
-      refreshStats();
-    };
-
-    const onChatMessage = (payload: { leadId: number; message: Message }) => {
-      setIncomingMessage(payload);
+      const labelMap = new Map(labels.map((lb) => [lb.id, lb]));
       setLeads((prev) =>
         prev.map((l) =>
-          l.id === payload.leadId
+          l.labels && l.labels.length > 0
             ? {
                 ...l,
-                last_sender: payload.message.sender_type,
-                last_message_preview: payload.message.content,
+                labels: l.labels
+                  .map((lb) => labelMap.get(lb.id))
+                  .filter((lb): lb is WaLabel => Boolean(lb)),
               }
             : l
         )
       );
+    };
+
+    const onLeadDeleted = ({ accountId, leadId }: { accountId?: number; leadId: number }) => {
+      if ((accountId ?? activeAccountId) !== activeAccountId) return;
+      setLeads((prev) => prev.filter((l) => l.id !== leadId));
       refreshStats();
     };
 
-    const onOrderCreated = ({ order }: { order: Order }) => {
+    const onChatMessage = (payload: { accountId?: number; leadId: number; message: Message }) => {
+      if ((payload.accountId ?? activeAccountId) !== activeAccountId) return;
+      setIncomingMessage(payload);
+      setLeads((prev) => {
+        const target = prev.find((l) => l.id === payload.leadId);
+        if (!target) return prev;
+        const updatedLead: Lead = {
+          ...target,
+          last_sender: payload.message.sender_type,
+          last_message_preview: payload.message.content,
+          last_message_at: payload.message.created_at || target.last_message_at,
+        };
+        return [updatedLead, ...prev.filter((l) => l.id !== payload.leadId)];
+      });
+      refreshStats();
+    };
+
+    const onOrderCreated = ({ accountId, order }: { accountId?: number; order: Order }) => {
+      if ((accountId ?? order.account_id ?? activeAccountId) !== activeAccountId) return;
       setOrders((prev) => [order, ...prev.filter((o) => o.id !== order.id)]);
       refreshStats();
       toast({
@@ -186,12 +335,20 @@ function DashboardShell() {
       });
     };
 
-    const onOrderUpdated = ({ order }: { order: Order }) => {
+    const onOrderUpdated = ({ accountId, order }: { accountId?: number; order: Order }) => {
+      if ((accountId ?? order.account_id ?? activeAccountId) !== activeAccountId) return;
       setOrders((prev) => prev.map((o) => (o.id === order.id ? order : o)));
       refreshStats();
     };
 
-    const onSettingsUpdated = ({ settings }: { settings: Record<string, string> }) => {
+    const onSettingsUpdated = ({
+      accountId,
+      settings,
+    }: {
+      accountId?: number;
+      settings: Record<string, string>;
+    }) => {
+      if ((accountId ?? activeAccountId) !== activeAccountId) return;
       setBotEnabled(settings.bot_enabled !== "false");
       if (settings.llm_api_key?.trim()) {
         setLlmReady(true);
@@ -202,6 +359,7 @@ function DashboardShell() {
     let hideBannerTimer: ReturnType<typeof setTimeout> | null = null;
     let lastNotifiedTotal = -1;
     const onHistorySynced = (payload: {
+      accountId?: number;
       active?: boolean;
       progress?: number;
       isLatest?: boolean;
@@ -214,6 +372,7 @@ function DashboardShell() {
       messagesInserted?: number;
       source?: string;
     }) => {
+      if ((payload.accountId ?? activeAccountId) !== activeAccountId) return;
       if (historySyncTimer) clearTimeout(historySyncTimer);
       historySyncTimer = setTimeout(() => {
         void api.getLeads({ limit: 150 }).then((r) => setLeads(r.leads)).catch(() => {});
@@ -255,7 +414,8 @@ function DashboardShell() {
       }
     };
 
-    const onBotEscalation = (payload: { phone: string; reason: string }) => {
+    const onBotEscalation = (payload: { accountId?: number; phone: string; reason: string }) => {
+      if ((payload.accountId ?? activeAccountId) !== activeAccountId) return;
       toast({
         type: "info",
         title: "Butuh Penanganan Admin",
@@ -263,7 +423,8 @@ function DashboardShell() {
       });
     };
 
-    const onWaCall = (payload: { phone: string; isVideo: boolean }) => {
+    const onWaCall = (payload: { accountId?: number; phone: string; isVideo: boolean }) => {
+      if ((payload.accountId ?? activeAccountId) !== activeAccountId) return;
       toast({
         type: "info",
         title: payload.isVideo ? "Panggilan Video Masuk" : "Panggilan Suara Masuk",
@@ -271,15 +432,25 @@ function DashboardShell() {
       });
     };
 
-    const onDataCleared = () => {
+    const onDataCleared = (payload?: { accountId?: number }) => {
+      if ((payload?.accountId ?? activeAccountId) !== activeAccountId) return;
       setLeads([]);
+      setCrmContacts([]);
+      setOrders([]);
       refreshStats();
     };
 
+    const onCrmUpdated = (payload?: { accountId?: number }) => {
+      if ((payload?.accountId ?? activeAccountId) !== activeAccountId) return;
+      void api.getCrmContacts({ filter: "all" }).then((r) => setCrmContacts(r.contacts)).catch(() => {});
+    };
+
     socket.on("connect", onConnect);
+    socket.on("accounts:updated", onAccountsUpdated);
     socket.on("wa:status", onWaStatus);
     socket.on("wa:qr", onWaQr);
     socket.on("lead:updated", onLeadUpdated);
+    socket.on("crm:updated", onCrmUpdated);
     socket.on("labels:updated", onLabelsUpdated);
     socket.on("lead:deleted", onLeadDeleted);
     socket.on("chat:message", onChatMessage);
@@ -292,12 +463,16 @@ function DashboardShell() {
     socket.on("wa:call", onWaCall);
 
     return () => {
+      disposed = true;
+      document.removeEventListener("visibilitychange", onVisibility);
       if (historySyncTimer) clearTimeout(historySyncTimer);
       if (hideBannerTimer) clearTimeout(hideBannerTimer);
       socket.off("connect", onConnect);
+      socket.off("accounts:updated", onAccountsUpdated);
       socket.off("wa:status", onWaStatus);
       socket.off("wa:qr", onWaQr);
       socket.off("lead:updated", onLeadUpdated);
+      socket.off("crm:updated", onCrmUpdated);
       socket.off("labels:updated", onLabelsUpdated);
       socket.off("lead:deleted", onLeadDeleted);
       socket.off("chat:message", onChatMessage);
@@ -309,7 +484,127 @@ function DashboardShell() {
       socket.off("bot:escalation", onBotEscalation);
       socket.off("wa:call", onWaCall);
     };
-  }, [toast]);
+  }, [activeAccountId, toast]);
+
+  useEffect(() => {
+    accountCacheRef.current.set(activeAccountId, {
+      waState,
+      leads,
+      crmContacts,
+      waLabels,
+      orders,
+      stats,
+      botEnabled,
+    });
+  }, [activeAccountId, waState, leads, crmContacts, waLabels, orders, stats, botEnabled]);
+
+  const handleSwitchAccount = (nextId: number) => {
+    if (nextId === activeAccountId) return;
+    setFocusedInboxLeadId(null);
+    setIncomingMessage(null);
+    setHistorySync(null);
+    const cached = accountCacheRef.current.get(nextId);
+    if (cached) {
+      setWaState(cached.waState);
+      setLeads(cached.leads);
+      setCrmContacts(cached.crmContacts);
+      setWaLabels(cached.waLabels);
+      setOrders(cached.orders);
+      setStats(cached.stats);
+      setBotEnabled(cached.botEnabled);
+    } else {
+      const targetAcc = accounts.find((a) => a.id === nextId);
+      setWaState(
+        targetAcc?.waState ?? {
+          accountId: nextId,
+          status: "disconnected",
+          qr: null,
+          pairingCode: null,
+          phone: null,
+          name: null,
+        }
+      );
+      setLeads([]);
+      setCrmContacts([]);
+      setWaLabels([]);
+      setOrders([]);
+      setStats(null);
+    }
+    setActiveAccountId(nextId);
+    setActiveAccountIdState(nextId);
+  };
+
+  useEffect(() => {
+    const onKeyDown = (e: KeyboardEvent) => {
+      if (!e.altKey || e.ctrlKey || e.metaKey || e.shiftKey) return;
+      const num = Number(e.key);
+      if (!Number.isInteger(num) || num < 1 || num > 9) return;
+      const target = accounts[num - 1];
+      if (!target) return;
+      e.preventDefault();
+      handleSwitchAccount(target.id);
+    };
+    window.addEventListener("keydown", onKeyDown);
+    return () => window.removeEventListener("keydown", onKeyDown);
+  });
+
+  const handleCreateAccount = async (
+    name: string,
+    options?: { mode?: "fresh" | "copy"; copyFromAccountId?: number }
+  ) => {
+    try {
+      const res = await api.createAccount(name, options);
+      setAccounts((prev) => [...prev, res.account]);
+      handleSwitchAccount(res.account.id);
+      setActiveTab("settings");
+      toast({
+        type: "success",
+        title: `Akun "${res.account.name}" dibuat`,
+        description:
+          options?.mode === "copy"
+            ? "Pengaturan disalin dari akun pilihan. Silakan scan QR atau masukkan Kode Pairing."
+            : "Dimulai dengan pengaturan default/fresh. Silakan scan QR atau masukkan Kode Pairing.",
+      });
+    } catch (err) {
+      toast({
+        type: "error",
+        title: "Gagal membuat akun",
+        description: err instanceof Error ? err.message : undefined,
+      });
+    }
+  };
+
+  const handleRenameAccount = async (id: number, name: string) => {
+    try {
+      const res = await api.renameAccount(id, name);
+      setAccounts((prev) => prev.map((a) => (a.id === id ? res.account : a)));
+      toast({ type: "success", title: "Nama akun diperbarui" });
+    } catch (err) {
+      toast({
+        type: "error",
+        title: "Gagal mengubah nama akun",
+        description: err instanceof Error ? err.message : undefined,
+      });
+    }
+  };
+
+  const handleDeleteAccount = async (id: number) => {
+    try {
+      await api.deleteAccount(id);
+      const remaining = accounts.filter((a) => a.id !== id);
+      setAccounts(remaining);
+      if (id === activeAccountId && remaining.length > 0) {
+        handleSwitchAccount(remaining[0].id);
+      }
+      toast({ type: "info", title: "Akun WhatsApp dihapus" });
+    } catch (err) {
+      toast({
+        type: "error",
+        title: "Gagal menghapus akun",
+        description: err instanceof Error ? err.message : undefined,
+      });
+    }
+  };
 
   const handleToggleBot = async (enabled: boolean) => {
     setBotEnabled(enabled);
@@ -344,7 +639,10 @@ function DashboardShell() {
     setOrders((prev) => prev.map((o) => (o.id === updated.id ? updated : o)));
   };
 
-  const needHumanCount = stats?.needHumanCount ?? leads.filter((l) => l.status === "NEED_HUMAN").length;
+  const needHumanCount =
+    stats?.needHumanCount ?? leads.filter((l) => l.status === "NEED_HUMAN").length;
+  const crmNeedHumanCount =
+    stats?.crmNeedHumanCount ?? leads.filter((l) => l.status === "CRM_NEED_HUMAN").length;
 
   return (
     <div className="flex h-screen overflow-hidden bg-secondary/30 text-foreground">
@@ -352,8 +650,17 @@ function DashboardShell() {
       <Sidebar
         activeTab={activeTab}
         onSelectTab={setActiveTab}
+        accounts={accounts}
+        activeAccountId={activeAccountId}
+        onSwitchAccount={handleSwitchAccount}
+        onCreateAccount={handleCreateAccount}
+        onRenameAccount={handleRenameAccount}
+        onDeleteAccount={handleDeleteAccount}
         waStatus={waState.status}
+        waPhone={waState.phone}
+        llmReady={llmReady}
         needHumanCount={needHumanCount}
+        crmNeedHumanCount={crmNeedHumanCount}
         darkMode={darkMode}
         onToggleDarkMode={setDarkMode}
       />
@@ -361,6 +668,9 @@ function DashboardShell() {
       <div className="flex flex-1 flex-col overflow-hidden">
         <TopBar
           activeTab={activeTab}
+          accounts={accounts}
+          activeAccountId={activeAccountId}
+          onSwitchAccount={handleSwitchAccount}
           waState={waState}
           botEnabled={botEnabled}
           onToggleBot={handleToggleBot}
@@ -368,17 +678,16 @@ function DashboardShell() {
         />
 
         <main className="flex-1 overflow-y-auto p-6">
+          <div key={activeAccountId} className="animate-account-switch">
           {visitedTabs.has("overview") && (
             <div className={activeTab === "overview" ? "animate-page-enter" : "hidden"}>
               <OverviewPage
-                waState={waState}
                 leads={leads}
                 orders={orders}
                 stats={stats}
-                llmReady={llmReady}
-                onOpenSettings={() => setActiveTab("settings")}
-                onOpenKnowledge={() => setActiveTab("knowledge")}
                 onOpenInbox={() => setActiveTab("inbox")}
+                onOpenFollowUp={() => setActiveTab("followup")}
+                onOpenCrm={() => setActiveTab("crm")}
               />
             </div>
           )}
@@ -386,24 +695,46 @@ function DashboardShell() {
           {visitedTabs.has("inbox") && (
             <div className={activeTab === "inbox" ? "animate-page-enter" : "hidden"}>
               <InboxPage
+                key={activeAccountId}
                 leads={leads}
+                crmContacts={crmContacts}
                 waLabels={waLabels}
                 onLeadUpdated={handleLeadUpdated}
                 onLeadDeleted={handleLeadDeleted}
                 incomingMessage={incomingMessage}
+                focusedLeadId={focusedInboxLeadId}
+                onClearFocusedLead={() => setFocusedInboxLeadId(null)}
               />
             </div>
           )}
 
           {visitedTabs.has("leads") && (
             <div className={activeTab === "leads" ? "animate-page-enter" : "hidden"}>
-              <LeadsOrdersPage onOrderUpdated={handleOrderUpdated} />
+              <LeadsOrdersPage key={activeAccountId} onOrderUpdated={handleOrderUpdated} />
+            </div>
+          )}
+
+          {visitedTabs.has("followup") && (
+            <div className={activeTab === "followup" ? "animate-page-enter" : "hidden"}>
+              <FollowUpPage
+                key={activeAccountId}
+                onOpenInInbox={(leadId) => {
+                  setFocusedInboxLeadId(leadId);
+                  setActiveTab("inbox");
+                }}
+              />
             </div>
           )}
 
           {visitedTabs.has("crm") && (
             <div className={activeTab === "crm" ? "animate-page-enter" : "hidden"}>
-              <CrmPage />
+              <CrmPage
+                key={activeAccountId}
+                onOpenInInbox={(leadId) => {
+                  setFocusedInboxLeadId(leadId);
+                  setActiveTab("inbox");
+                }}
+              />
             </div>
           )}
 
@@ -416,6 +747,7 @@ function DashboardShell() {
           {visitedTabs.has("settings") && (
             <div className={activeTab === "settings" ? "animate-page-enter" : "hidden"}>
               <SettingsPage
+                key={activeAccountId}
                 waState={waState}
                 onConnectWa={async () => {
                   try {
@@ -455,6 +787,7 @@ function DashboardShell() {
               />
             </div>
           )}
+          </div>
         </main>
       </div>
     </div>

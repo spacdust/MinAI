@@ -1,3 +1,11 @@
+export interface ProductVariant {
+  id: string;
+  name: string;
+  normalPrice: string;
+  promoPrice: string;
+  stockStatus: "Tersedia" | "Habis";
+}
+
 export interface ProductItem {
   id: string;
   name: string;
@@ -6,11 +14,11 @@ export interface ProductItem {
   stockStatus: "Tersedia" | "Habis";
   description: string;
   imageUrl?: string;
+  variants: ProductVariant[];
 }
 
 export interface ProductsData {
   products: ProductItem[];
-  catalogImageUrl?: string;
   shippingArea: string;
   paymentMethods: string;
   operatingHours: string;
@@ -61,18 +69,57 @@ export function parseProductsMarkdown(md: string): ProductsData {
     const imageMatch = block.match(/\*\*Gambar Produk\*\*:\s*(.+)/i);
     const descMatch = block.match(/\*\*Deskripsi\*\*:\s*(.+)/i);
 
-    const extraLines = block
-      .split("\n")
-      .slice(1)
-      .filter(
-        (l) =>
-          l.trim().startsWith("-") &&
-          !/\*\*Harga/i.test(l) &&
-          !/\*\*Status Stok/i.test(l) &&
-          !/\*\*Gambar Produk/i.test(l) &&
-          !/\*\*Deskripsi/i.test(l)
-      )
-      .map((l) => l.replace(/^\s*-\s*/, "").trim());
+    const variants: ProductVariant[] = [];
+    const blockLines = block.split("\n").slice(1);
+    let inVariants = false;
+    const extraLines: string[] = [];
+
+    for (const rawLine of blockLines) {
+      const trimmed = rawLine.trim();
+      if (/^-\s*\*\*Varian\*\*\s*:/i.test(trimmed)) {
+        inVariants = true;
+        continue;
+      }
+      if (inVariants && /^\s{2,}-\s+/.test(rawLine)) {
+        const lineBody = trimmed.replace(/^-\s*/, "");
+        const parts = lineBody.split("|").map((s) => s.trim());
+        const vName = parts[0] ?? "";
+        let vNormal = "";
+        let vPromo = "";
+        let vStock: "Tersedia" | "Habis" = "Tersedia";
+        for (const part of parts.slice(1)) {
+          if (/^Harga Normal\s*:/i.test(part)) {
+            vNormal = part.replace(/^Harga Normal\s*:/i, "").trim();
+          } else if (/^Promo\s*:/i.test(part)) {
+            vPromo = part.replace(/^Promo\s*:/i, "").trim();
+          } else if (/^Stok\s*:/i.test(part)) {
+            const st = part.replace(/^Stok\s*:/i, "").trim().toLowerCase();
+            vStock = st.includes("habis") ? "Habis" : "Tersedia";
+          }
+        }
+        if (vName || vNormal || vPromo) {
+          variants.push({
+            id: uid(),
+            name: vName,
+            normalPrice: vNormal,
+            promoPrice: vPromo,
+            stockStatus: vStock,
+          });
+        }
+        continue;
+      }
+      if (trimmed.startsWith("-")) {
+        inVariants = false;
+        if (
+          !/\*\*Harga/i.test(trimmed) &&
+          !/\*\*Status Stok/i.test(trimmed) &&
+          !/\*\*Gambar Produk/i.test(trimmed) &&
+          !/\*\*Deskripsi/i.test(trimmed)
+        ) {
+          extraLines.push(trimmed.replace(/^\s*-\s*/, "").trim());
+        }
+      }
+    }
 
     const description = descMatch?.[1]?.trim() || extraLines.join(" | ");
     const stockRaw = stockMatch?.[1]?.trim().toLowerCase() ?? "tersedia";
@@ -85,17 +132,16 @@ export function parseProductsMarkdown(md: string): ProductsData {
       stockStatus: stockRaw.includes("habis") ? "Habis" : "Tersedia",
       description,
       imageUrl: imageMatch?.[1]?.trim() ?? "",
+      variants,
     });
   }
 
-  const catalogImgMatch = md.match(/\*\*Gambar Katalog Universal\*\*:\s*(.+)/i);
   const areaMatch = md.match(/\*\*Area Pengiriman\*\*:\s*(.+)/i);
   const payMatch = md.match(/\*\*Metode Pembayaran\*\*:\s*(.+)/i);
   const hoursMatch = md.match(/\*\*Jam Operasional[^*]*\*\*:\s*(.+)/i);
 
   return {
     products,
-    catalogImageUrl: catalogImgMatch?.[1]?.trim() ?? "",
     shippingArea: areaMatch?.[1]?.trim() ?? "Jabodetabek (Instant / Same Day)",
     paymentMethods: payMatch?.[1]?.trim() ?? "Transfer Bank (BCA / Mandiri) atau COD",
     operatingHours: hoursMatch?.[1]?.trim() ?? "Setiap hari pukul 09.00 – 17.00 WIB",
@@ -111,19 +157,27 @@ export function serializeProductsMarkdown(data: ProductsData): string {
   ];
 
   data.products.forEach((p, idx) => {
+    const hasVariants = (p.variants ?? []).length > 0;
     lines.push(`### ${idx + 1}. ${p.name || "Produk Tanpa Nama"}`);
-    if (p.normalPrice) lines.push(`- **Harga Normal**: ${p.normalPrice}`);
-    if (p.promoPrice) lines.push(`- **Harga Promo Iklan FB**: ${p.promoPrice}`);
+    if (!hasVariants && p.normalPrice) lines.push(`- **Harga Normal**: ${p.normalPrice}`);
+    if (!hasVariants && p.promoPrice) lines.push(`- **Harga Promo Iklan FB**: ${p.promoPrice}`);
     lines.push(`- **Status Stok**: ${p.stockStatus}`);
     if (p.imageUrl?.trim()) lines.push(`- **Gambar Produk**: ${p.imageUrl.trim()}`);
     if (p.description) lines.push(`- **Deskripsi**: ${p.description}`);
+    if (p.variants && p.variants.length > 0) {
+      lines.push(`- **Varian**:`);
+      for (const v of p.variants) {
+        const segs: string[] = [v.name || "Varian"];
+        if (v.normalPrice) segs.push(`Harga Normal: ${v.normalPrice}`);
+        if (v.promoPrice) segs.push(`Promo: ${v.promoPrice}`);
+        segs.push(`Stok: ${v.stockStatus}`);
+        lines.push(`  - ${segs.join(" | ")}`);
+      }
+    }
     lines.push("");
   });
 
   lines.push("## Informasi Pengiriman & Pembayaran");
-  if (data.catalogImageUrl?.trim()) {
-    lines.push(`- **Gambar Katalog Universal**: ${data.catalogImageUrl.trim()}`);
-  }
   lines.push(`- **Area Pengiriman**: ${data.shippingArea}`);
   lines.push(`- **Metode Pembayaran**: ${data.paymentMethods}`);
   lines.push(`- **Jam Operasional Pengiriman**: ${data.operatingHours}`);

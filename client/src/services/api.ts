@@ -1,14 +1,43 @@
 import type {
+  Account,
   CrmContact,
+  CrmMetrics,
   DashboardStats,
+  FollowUpMetrics,
   Lead,
   LeadStatus,
   Message,
+  MetricsDateRange,
   Order,
   OrderStatus,
   WaLabel,
   WaStatusSnapshot,
 } from "@/types";
+
+const ACTIVE_ACCOUNT_STORAGE_KEY = "minai_active_account_id";
+
+let activeAccountId = (() => {
+  if (typeof window === "undefined") return 1;
+  const saved = Number(localStorage.getItem(ACTIVE_ACCOUNT_STORAGE_KEY) || "1");
+  return Number.isInteger(saved) && saved > 0 ? saved : 1;
+})();
+
+export function getActiveAccountId(): number {
+  return activeAccountId;
+}
+
+export function setActiveAccountId(accountId: number): void {
+  const clean = Number.isInteger(accountId) && accountId > 0 ? accountId : 1;
+  activeAccountId = clean;
+  if (typeof window !== "undefined") {
+    localStorage.setItem(ACTIVE_ACCOUNT_STORAGE_KEY, String(clean));
+  }
+}
+
+function withAccountQuery(path: string, accountId = activeAccountId): string {
+  const sep = path.includes("?") ? "&" : "?";
+  return `${path}${sep}accountId=${accountId}`;
+}
 
 async function requestJson<T>(url: string, init?: RequestInit): Promise<T> {
   const res = await fetch(url, {
@@ -23,7 +52,34 @@ async function requestJson<T>(url: string, init?: RequestInit): Promise<T> {
 }
 
 export const api = {
-  getWaStatus: () => requestJson<WaStatusSnapshot>("/api/whatsapp/status"),
+  getAccounts: () => requestJson<{ accounts: Account[] }>("/api/accounts"),
+  createAccount: (
+    name: string,
+    options?: { mode?: "fresh" | "copy"; copyFromAccountId?: number }
+  ) =>
+    requestJson<{ account: Account }>("/api/accounts", {
+      method: "POST",
+      body: JSON.stringify({ name, ...options }),
+    }),
+  renameAccount: (id: number, name: string) =>
+    requestJson<{ account: Account }>(`/api/accounts/${id}`, {
+      method: "PATCH",
+      body: JSON.stringify({ name }),
+    }),
+  copyAccountSettings: (targetAccountId: number, sourceAccountId: number) =>
+    requestJson<{ ok: boolean; copiedCount: number; settings: Record<string, string> }>(
+      `/api/accounts/${targetAccountId}/copy-from`,
+      {
+        method: "POST",
+        body: JSON.stringify({ sourceAccountId }),
+      }
+    ),
+  deleteAccount: (id: number) =>
+    requestJson<{ ok: boolean; id: number }>(`/api/accounts/${id}`, {
+      method: "DELETE",
+    }),
+
+  getWaStatus: () => requestJson<WaStatusSnapshot>(withAccountQuery("/api/whatsapp/status")),
   getHistorySyncState: () =>
     requestJson<{
       active: boolean;
@@ -34,21 +90,33 @@ export const api = {
       totalMessages: number;
       chunks: number;
       syncType: string;
-    }>("/api/whatsapp/history-sync"),
-  connectWa: () => requestJson<{ ok: boolean }>("/api/whatsapp/connect", { method: "POST" }),
+    }>(withAccountQuery("/api/whatsapp/history-sync")),
+  connectWa: () =>
+    requestJson<{ ok: boolean }>("/api/whatsapp/connect", {
+      method: "POST",
+      body: JSON.stringify({ accountId: activeAccountId }),
+    }),
+  requestPairingCode: (phone: string) =>
+    requestJson<{ ok: boolean; accountId: number; code: string }>("/api/whatsapp/pairing-code", {
+      method: "POST",
+      body: JSON.stringify({ accountId: activeAccountId, phone }),
+    }),
   logoutWa: (clearData = false) =>
     requestJson<{ ok: boolean; cleared?: { leadsDeleted: number; messagesDeleted: number } }>(
       "/api/whatsapp/logout",
       {
         method: "POST",
-        body: JSON.stringify({ clearData }),
+        body: JSON.stringify({ accountId: activeAccountId, clearData }),
       }
     ),
 
-  getStats: () => requestJson<DashboardStats>("/api/stats"),
+  getStats: () => requestJson<DashboardStats>(withAccountQuery("/api/stats")),
   getLeads: (params?: {
     search?: string;
     status?: string;
+    labelId?: string;
+    contactSaved?: "all" | "saved" | "unsaved";
+    sortBy?: "newest" | "oldest" | "name_asc" | "most_orders";
     pausedOnly?: boolean;
     fbOnly?: boolean;
     dateRange?: "today" | "7d" | "all";
@@ -56,8 +124,12 @@ export const api = {
     limit?: number;
   }) => {
     const qs = new URLSearchParams();
+    qs.set("accountId", String(activeAccountId));
     if (params?.search) qs.set("search", params.search);
     if (params?.status) qs.set("status", params.status);
+    if (params?.labelId) qs.set("labelId", params.labelId);
+    if (params?.contactSaved) qs.set("contactSaved", params.contactSaved);
+    if (params?.sortBy) qs.set("sortBy", params.sortBy);
     if (params?.pausedOnly) qs.set("pausedOnly", "true");
     if (params?.fbOnly) qs.set("fbOnly", "true");
     if (params?.dateRange) qs.set("dateRange", params.dateRange);
@@ -69,7 +141,7 @@ export const api = {
       total: number;
       page: number;
       totalPages: number;
-    }>(`/api/leads${q ? `?${q}` : ""}`);
+    }>(`/api/leads?${q}`);
   },
   updateLeadStatus: (leadId: number, status: LeadStatus) =>
     requestJson<{ lead: Lead }>(`/api/leads/${leadId}/status`, {
@@ -81,6 +153,26 @@ export const api = {
       method: "PATCH",
       body: JSON.stringify({ name }),
     }),
+  getLeadProfile: (leadId: number) =>
+    requestJson<{ lead: Lead; orders: Order[]; messageCount: number }>(
+      `/api/leads/${leadId}/profile`
+    ),
+  updateLeadProfile: (
+    leadId: number,
+    patch: {
+      custom_name?: string | null;
+      phone?: string;
+      address?: string | null;
+      city?: string | null;
+      email?: string | null;
+      notes?: string | null;
+      shareloc_url?: string | null;
+    }
+  ) =>
+    requestJson<{ lead: Lead }>(`/api/leads/${leadId}/profile`, {
+      method: "PATCH",
+      body: JSON.stringify(patch),
+    }),
   saveLeadContact: (leadId: number) =>
     requestJson<{ ok: boolean; formattedName: string; lead: Lead }>(
       `/api/leads/${leadId}/save-contact`,
@@ -91,20 +183,24 @@ export const api = {
       method: "DELETE",
     }),
 
-  getLabels: () => requestJson<{ labels: WaLabel[] }>("/api/labels"),
-  syncLabels: () => requestJson<{ ok: boolean; labels: WaLabel[] }>("/api/labels/sync", { method: "POST" }),
+  getLabels: () => requestJson<{ labels: WaLabel[] }>(withAccountQuery("/api/labels")),
+  syncLabels: () =>
+    requestJson<{ ok: boolean; labels: WaLabel[] }>("/api/labels/sync", {
+      method: "POST",
+      body: JSON.stringify({ accountId: activeAccountId }),
+    }),
   createLabel: (name: string, color: number) =>
     requestJson<{ label: WaLabel }>("/api/labels", {
       method: "POST",
-      body: JSON.stringify({ name, color }),
+      body: JSON.stringify({ accountId: activeAccountId, name, color }),
     }),
   updateLabel: (id: string, name: string, color: number) =>
     requestJson<{ label: WaLabel }>(`/api/labels/${encodeURIComponent(id)}`, {
       method: "PUT",
-      body: JSON.stringify({ name, color }),
+      body: JSON.stringify({ accountId: activeAccountId, name, color }),
     }),
   deleteLabel: (id: string) =>
-    requestJson<{ ok: boolean }>(`/api/labels/${encodeURIComponent(id)}`, {
+    requestJson<{ ok: boolean }>(withAccountQuery(`/api/labels/${encodeURIComponent(id)}`), {
       method: "DELETE",
     }),
   toggleLeadLabel: (leadId: number, labelId: string, assign: boolean) =>
@@ -144,6 +240,7 @@ export const api = {
     limit?: number;
   }) => {
     const qs = new URLSearchParams();
+    qs.set("accountId", String(activeAccountId));
     if (params?.search) qs.set("search", params.search);
     if (params?.status) qs.set("status", params.status);
     if (params?.dateRange) qs.set("dateRange", params.dateRange);
@@ -155,7 +252,7 @@ export const api = {
       total: number;
       page: number;
       totalPages: number;
-    }>(`/api/orders${q ? `?${q}` : ""}`);
+    }>(`/api/orders?${q}`);
   },
   updateOrderStatus: (orderId: number, status: OrderStatus) =>
     requestJson<{ order: Order }>(`/api/orders/${orderId}`, {
@@ -195,11 +292,11 @@ export const api = {
         defaultBaseUrl: string;
         defaultModel: string;
       };
-    }>("/api/settings"),
+    }>(withAccountQuery("/api/settings")),
   updateSettings: (settings: Record<string, string>) =>
     requestJson<{ settings: Record<string, string> }>("/api/settings", {
       method: "PUT",
-      body: JSON.stringify({ settings }),
+      body: JSON.stringify({ accountId: activeAccountId, settings }),
     }),
   scanModels: (payload: {
     apiKey?: string;
@@ -218,9 +315,34 @@ export const api = {
       mediaSizeBytes: number;
     }>("/api/backup/info"),
 
-  // CRM Pelanggan
+  // CRM Pelanggan & Metrik
+  getCrmMetrics: (dateRange: MetricsDateRange = "30d") =>
+    requestJson<CrmMetrics>(
+      withAccountQuery(`/api/crm/metrics?dateRange=${encodeURIComponent(dateRange)}`)
+    ),
+  getFollowUpMetrics: (dateRange: MetricsDateRange = "30d") =>
+    requestJson<FollowUpMetrics>(
+      withAccountQuery(`/api/followup/metrics?dateRange=${encodeURIComponent(dateRange)}`)
+    ),
+  sendFollowUpNow: (leadId: number) =>
+    requestJson<{ ok: boolean; lead: Lead }>(`/api/leads/${leadId}/followup-now`, {
+      method: "POST",
+    }),
+  resetFollowUpStep: (leadId: number) =>
+    requestJson<{ ok: boolean; lead: Lead }>(`/api/leads/${leadId}/followup-reset`, {
+      method: "POST",
+    }),
+  previewFollowUpAi: (payload: { layerIndex?: number; guideline?: string; leadId?: number }) =>
+    requestJson<{ ok: boolean; text: string; tokensUsed: number; leadName: string }>(
+      "/api/followup/preview-ai",
+      {
+        method: "POST",
+        body: JSON.stringify({ accountId: activeAccountId, ...payload }),
+      }
+    ),
   getCrmContacts: (params?: { search?: string; filter?: "all" | "active" | "paused" }) => {
     const qs = new URLSearchParams();
+    qs.set("accountId", String(activeAccountId));
     if (params?.search) qs.set("search", params.search);
     if (params?.filter) qs.set("filter", params.filter);
     return requestJson<{ contacts: CrmContact[] }>(`/api/crm/contacts?${qs.toString()}`);
@@ -228,21 +350,30 @@ export const api = {
   createCrmContact: (name: string, phone: string) =>
     requestJson<{ ok: boolean; added: number; updated: number }>("/api/crm/contacts", {
       method: "POST",
-      body: JSON.stringify({ name, phone }),
+      body: JSON.stringify({ accountId: activeAccountId, name, phone }),
     }),
   importCrmContacts: (contacts: Array<{ phone: string; name?: string }>) =>
     requestJson<{ ok: boolean; added: number; updated: number }>("/api/crm/contacts/import", {
       method: "POST",
-      body: JSON.stringify({ contacts }),
+      body: JSON.stringify({ accountId: activeAccountId, contacts }),
     }),
   syncCrmFromOrders: () =>
     requestJson<{ ok: boolean; synced: number }>("/api/crm/contacts/sync-orders", {
       method: "POST",
+      body: JSON.stringify({ accountId: activeAccountId }),
     }),
-  updateCrmContact: (id: number, patch: { name?: string; crm_enabled?: boolean }) =>
+  updateCrmContact: (
+    id: number,
+    patch: { name?: string; crm_enabled?: boolean; crm_step?: number }
+  ) =>
     requestJson<{ contact: CrmContact }>(`/api/crm/contacts/${id}`, {
       method: "PATCH",
       body: JSON.stringify(patch),
+    }),
+  bulkUpdateCrmStep: (ids: number[], crm_step: number) =>
+    requestJson<{ ok: boolean; updated: number }>("/api/crm/contacts/bulk-step", {
+      method: "POST",
+      body: JSON.stringify({ accountId: activeAccountId, ids, crm_step }),
     }),
   deleteCrmContact: (id: number) =>
     requestJson<{ ok: boolean; id: number }>(`/api/crm/contacts/${id}`, {
@@ -260,6 +391,22 @@ export const api = {
   clearContactsAndChats: () =>
     requestJson<{ ok: boolean; leadsDeleted: number; messagesDeleted: number }>(
       "/api/data/clear-contacts-chats",
-      { method: "POST" }
+      {
+        method: "POST",
+        body: JSON.stringify({ accountId: activeAccountId }),
+      }
     ),
+  restoreConfigBackup: (payload: {
+    type?: string;
+    settings?: Record<string, unknown>;
+    knowledge?: Record<string, unknown>;
+  }) =>
+    requestJson<{
+      ok: boolean;
+      restoredSettingsCount: number;
+      restoredKnowledgeFiles: string[];
+    }>("/api/backup/restore-config", {
+      method: "POST",
+      body: JSON.stringify({ accountId: activeAccountId, ...payload }),
+    }),
 };

@@ -1,6 +1,7 @@
 import { settingsRepo } from "../database/repositories.js";
 
 export interface DebouncedPayload {
+  accountId: number;
   jid: string;
   leadId: number;
   combinedText: string;
@@ -8,6 +9,8 @@ export interface DebouncedPayload {
 }
 
 interface BufferEntry {
+  accountId: number;
+  jid: string;
   leadId: number;
   texts: string[];
   timer: ReturnType<typeof setTimeout>;
@@ -21,28 +24,32 @@ export class MessageDebouncer {
     this.onFlush = onFlush;
   }
 
-  enqueue(jid: string, leadId: number, text: string): void {
-    const existing = this.buffers.get(jid);
+  enqueue(jid: string, leadId: number, text: string, accountId = 1): void {
+    const key = `${accountId}:${jid}`;
+    const existing = this.buffers.get(key);
     if (existing) {
       clearTimeout(existing.timer);
       existing.texts.push(text);
     } else {
-      this.buffers.set(jid, {
+      this.buffers.set(key, {
+        accountId,
+        jid,
         leadId,
         texts: [text],
         timer: setTimeout(() => {}, 0),
       });
     }
 
-    const entry = this.buffers.get(jid)!;
-    const rawMs = Number(settingsRepo.get("debounce_ms") ?? 2800);
+    const entry = this.buffers.get(key)!;
+    const rawMs = Number(settingsRepo.get("debounce_ms", accountId) ?? 2800);
     const delayMs = Number.isFinite(rawMs) && rawMs >= 0 ? rawMs : 2800;
 
     entry.timer = setTimeout(() => {
-      this.buffers.delete(jid);
+      this.buffers.delete(key);
       const combinedText = entry.texts.join("\n");
       void this.onFlush({
-        jid,
+        accountId: entry.accountId,
+        jid: entry.jid,
         leadId: entry.leadId,
         combinedText,
         messageCount: entry.texts.length,
@@ -50,11 +57,12 @@ export class MessageDebouncer {
     }, delayMs);
   }
 
-  clear(jid: string): void {
-    const existing = this.buffers.get(jid);
+  clear(jid: string, accountId = 1): void {
+    const key = `${accountId}:${jid}`;
+    const existing = this.buffers.get(key);
     if (existing) {
       clearTimeout(existing.timer);
-      this.buffers.delete(jid);
+      this.buffers.delete(key);
     }
   }
 }

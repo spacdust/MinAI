@@ -6,6 +6,90 @@ import { logger } from "../utils/logger.js";
 
 let dbInstance: DatabaseSync | null = null;
 
+export const GLOBAL_SETTING_KEYS = new Set([
+  "llm_use_default_key",
+  "llm_api_key",
+  "llm_base_url",
+  "llm_model",
+]);
+
+export const DEFAULT_ACCOUNT_SETTINGS: Record<string, string> = {
+  bot_enabled: "true",
+  sync_full_history: "true",
+  fb_auto_detect: "true",
+  auto_use_customer_phone: "true",
+  auto_handover_on_order: "true",
+  auto_escalate_unknown: "true",
+  auto_escalate_non_text: "true",
+  auto_save_contact_enabled: "false",
+  auto_save_contact_trigger: "on_order",
+  auto_save_contact_format: "SD - {nama}",
+  auto_save_contact_addressbook: "true",
+  auto_followup_enabled: "false",
+  auto_followup_hours_enabled: "true",
+  auto_followup_start_time: "08:00",
+  auto_followup_end_time: "21:00",
+  followup_skip_labeled_leads: "false",
+  followup_reset_on_customer_reply: "true",
+  auto_followup_rules: JSON.stringify([
+    {
+      id: "layer-1",
+      delayMinutes: 30,
+      mode: "ai",
+      message: "Halo Kak {nama} 😊 Ada yang masih ingin ditanyakan atau mau lanjut pesan?",
+    },
+    {
+      id: "layer-2",
+      delayMinutes: 180,
+      mode: "manual",
+      message: "Halo Kak {nama}, stoknya hari ini masih ready ya. Kalau mau dikirim hari ini boleh kabari aja 🙏🏻",
+    },
+  ]),
+  debounce_ms: String(env.debounceMs),
+  auto_pause_enabled: "true",
+  auto_pause_minutes: String(env.autoPauseMinutes),
+  send_cooldown_enabled: "true",
+  send_cooldown_seconds: "3",
+  followup_cooldown_seconds: "8",
+  auto_crm_enabled: "false",
+  auto_crm_escalate_on_reply: "true",
+  auto_crm_cooldown_seconds: "12",
+  auto_crm_hours_enabled: "true",
+  auto_crm_skip_sunday: "false",
+  auto_crm_start_time: "08:00",
+  auto_crm_end_time: "21:00",
+  auto_label_on_order_name: "",
+  auto_crm_require_label: "",
+  auto_crm_apply_label_name: "",
+  auto_labeling_rules: "[]",
+  auto_crm_rules: JSON.stringify([
+    {
+      id: "crm-1",
+      delayDays: 1,
+      mode: "manual",
+      message: "Halo Kak {nama} 😊 Paket duriannya sudah sampai dengan baik? Semoga suka ya Kak! 🙏🏻",
+    },
+    {
+      id: "crm-2",
+      delayDays: 5,
+      mode: "manual",
+      message: "Halo Kak {nama}, stok durian kupas hari ini lagi bagus banget loh 🍈 Kalau mau repeat order kabari aja ya Kak!",
+    },
+    {
+      id: "crm-3",
+      delayDays: 15,
+      mode: "manual",
+      message: "Halo Kak {nama} 😊 Sudah 2 mingguan nih sejak order terakhir, ada rencana mau order durian lagi untuk keluarga?",
+    },
+    {
+      id: "crm-4",
+      delayDays: 30,
+      mode: "manual",
+      message: "Halo Kak {nama}, kangen durian kupas Super Montong? Hari ini ready kirim Same Day & masih free ongkir Jabodetabek ya Kak 🚚✨",
+    },
+  ]),
+};
+
 export function getDb(): DatabaseSync {
   if (!dbInstance) {
     throw new Error("Database not initialized. Call initDatabase() first.");
@@ -27,6 +111,22 @@ export function initDatabase(): DatabaseSync {
   db.exec(`
     PRAGMA journal_mode = WAL;
     PRAGMA foreign_keys = ON;
+
+    CREATE TABLE IF NOT EXISTS accounts (
+      id INTEGER PRIMARY KEY AUTOINCREMENT,
+      name TEXT NOT NULL,
+      created_at TEXT NOT NULL DEFAULT (datetime('now')),
+      updated_at TEXT NOT NULL DEFAULT (datetime('now'))
+    );
+
+    CREATE TABLE IF NOT EXISTS account_settings (
+      account_id INTEGER NOT NULL,
+      key TEXT NOT NULL,
+      value TEXT NOT NULL,
+      updated_at TEXT NOT NULL DEFAULT (datetime('now')),
+      PRIMARY KEY (account_id, key),
+      FOREIGN KEY (account_id) REFERENCES accounts(id) ON DELETE CASCADE
+    );
 
     CREATE TABLE IF NOT EXISTS leads (
       id INTEGER PRIMARY KEY AUTOINCREMENT,
@@ -112,6 +212,33 @@ export function initDatabase(): DatabaseSync {
       crm_enabled INTEGER NOT NULL DEFAULT 1,
       created_at TEXT NOT NULL DEFAULT (datetime('now'))
     );
+
+    CREATE TABLE IF NOT EXISTS automation_logs (
+      id INTEGER PRIMARY KEY AUTOINCREMENT,
+      channel TEXT NOT NULL CHECK (channel IN ('followup', 'crm')),
+      lead_id INTEGER,
+      crm_contact_id INTEGER,
+      phone TEXT NOT NULL DEFAULT '',
+      layer INTEGER NOT NULL DEFAULT 1,
+      mode TEXT NOT NULL DEFAULT 'manual',
+      message_id INTEGER,
+      sent_at TEXT NOT NULL DEFAULT (datetime('now')),
+      replied_at TEXT,
+      converted_order_id INTEGER,
+      FOREIGN KEY (lead_id) REFERENCES leads(id) ON DELETE CASCADE
+    );
+
+    CREATE INDEX IF NOT EXISTS idx_automation_logs_channel_sent ON automation_logs(channel, sent_at);
+    CREATE INDEX IF NOT EXISTS idx_automation_logs_lead ON automation_logs(lead_id, replied_at);
+
+    CREATE TABLE IF NOT EXISTS wa_chat_labels (
+      account_id INTEGER NOT NULL DEFAULT 1,
+      chat_key TEXT NOT NULL,
+      label_id TEXT NOT NULL,
+      updated_at TEXT NOT NULL DEFAULT (datetime('now')),
+      PRIMARY KEY (account_id, chat_key, label_id)
+    );
+    CREATE INDEX IF NOT EXISTS idx_wa_chat_labels_key ON wa_chat_labels(account_id, chat_key);
   `);
 
   const leadCols = db.prepare(`PRAGMA table_info(leads)`).all() as Array<{ name: string }>;
@@ -130,6 +257,59 @@ export function initDatabase(): DatabaseSync {
   if (!leadCols.some((c) => c.name === "last_followup_at")) {
     db.exec(`ALTER TABLE leads ADD COLUMN last_followup_at TEXT`);
   }
+  if (!leadCols.some((c) => c.name === "address")) {
+    db.exec(`ALTER TABLE leads ADD COLUMN address TEXT`);
+  }
+  if (!leadCols.some((c) => c.name === "city")) {
+    db.exec(`ALTER TABLE leads ADD COLUMN city TEXT`);
+  }
+  if (!leadCols.some((c) => c.name === "email")) {
+    db.exec(`ALTER TABLE leads ADD COLUMN email TEXT`);
+  }
+  if (!leadCols.some((c) => c.name === "notes")) {
+    db.exec(`ALTER TABLE leads ADD COLUMN notes TEXT`);
+  }
+  if (!leadCols.some((c) => c.name === "shareloc_url")) {
+    db.exec(`ALTER TABLE leads ADD COLUMN shareloc_url TEXT`);
+  }
+
+  const logCols = db.prepare(`PRAGMA table_info(automation_logs)`).all() as Array<{ name: string }>;
+  if (!logCols.some((c) => c.name === "mode")) {
+    db.exec(`ALTER TABLE automation_logs ADD COLUMN mode TEXT NOT NULL DEFAULT 'manual'`);
+  }
+
+  // Backfill shareloc_url from latest location message if still empty
+  db.exec(`
+    UPDATE leads
+    SET shareloc_url = (
+      SELECT substr(m.content, instr(m.content, 'https://'))
+      FROM messages m
+      WHERE m.lead_id = leads.id
+        AND (m.message_type = 'location' OR m.content LIKE '%https://maps.google.com/%')
+        AND instr(m.content, 'https://') > 0
+      ORDER BY m.created_at DESC, m.id DESC
+      LIMIT 1
+    )
+    WHERE (shareloc_url IS NULL OR trim(shareloc_url) = '')
+      AND EXISTS (
+        SELECT 1 FROM messages m
+        WHERE m.lead_id = leads.id
+          AND (m.message_type = 'location' OR m.content LIKE '%https://maps.google.com/%')
+          AND instr(m.content, 'https://') > 0
+      );
+  `);
+
+  // Backfill address on leads from latest order if still empty
+  db.exec(`
+    UPDATE leads
+    SET address = (
+      SELECT o.address FROM orders o
+      WHERE o.lead_id = leads.id AND trim(o.address) != ''
+      ORDER BY o.id DESC LIMIT 1
+    )
+    WHERE (address IS NULL OR trim(address) = '')
+      AND EXISTS (SELECT 1 FROM orders o WHERE o.lead_id = leads.id AND trim(o.address) != '');
+  `);
 
   const msgCols = db.prepare(`PRAGMA table_info(messages)`).all() as Array<{ name: string }>;
   if (!msgCols.some((c) => c.name === "message_type")) {
@@ -146,71 +326,7 @@ export function initDatabase(): DatabaseSync {
   }
 
   const defaults: Record<string, string> = {
-    bot_enabled: "true",
-    sync_full_history: "true",
-    fb_auto_detect: "true",
-    auto_use_customer_phone: "true",
-    auto_handover_on_order: "true",
-    auto_escalate_unknown: "true",
-    auto_escalate_non_text: "true",
-    auto_save_contact_enabled: "false",
-    auto_save_contact_trigger: "on_order",
-    auto_save_contact_format: "SD - {nama}",
-    auto_save_contact_addressbook: "true",
-    auto_followup_enabled: "false",
-    auto_followup_rules: JSON.stringify([
-      {
-        id: "layer-1",
-        delayMinutes: 30,
-        message: "Halo Kak {nama} 😊 Ada yang masih ingin ditanyakan atau mau lanjut pesan?",
-      },
-      {
-        id: "layer-2",
-        delayMinutes: 180,
-        message: "Halo Kak {nama}, stoknya hari ini masih ready ya. Kalau mau dikirim hari ini boleh kabari aja 🙏🏻",
-      },
-    ]),
-    debounce_ms: String(env.debounceMs),
-    auto_pause_enabled: "true",
-    auto_pause_minutes: String(env.autoPauseMinutes),
-    send_cooldown_enabled: "true",
-    send_cooldown_seconds: "3",
-    followup_cooldown_seconds: "8",
-    auto_crm_enabled: "false",
-    auto_crm_cooldown_seconds: "12",
-    auto_crm_hours_enabled: "true",
-    auto_crm_start_time: "08:00",
-    auto_crm_end_time: "21:00",
-    auto_label_on_order_name: "",
-    auto_crm_require_label: "",
-    auto_crm_apply_label_name: "",
-    auto_labeling_rules: "[]",
-    auto_crm_rules: JSON.stringify([
-      {
-        id: "crm-1",
-        delayDays: 1,
-        mode: "manual",
-        message: "Halo Kak {nama} 😊 Paket duriannya sudah sampai dengan baik? Semoga suka ya Kak! 🙏🏻",
-      },
-      {
-        id: "crm-2",
-        delayDays: 5,
-        mode: "manual",
-        message: "Halo Kak {nama}, stok durian kupas hari ini lagi bagus banget loh 🍈 Kalau mau repeat order kabari aja ya Kak!",
-      },
-      {
-        id: "crm-3",
-        delayDays: 15,
-        mode: "manual",
-        message: "Halo Kak {nama} 😊 Sudah 2 mingguan nih sejak order terakhir, ada rencana mau order durian lagi untuk keluarga?",
-      },
-      {
-        id: "crm-4",
-        delayDays: 30,
-        mode: "manual",
-        message: "Halo Kak {nama}, kangen durian kupas Super Montong? Hari ini ready kirim Same Day & masih free ongkir Jabodetabek ya Kak 🚚✨",
-      },
-    ]),
+    ...DEFAULT_ACCOUNT_SETTINGS,
     llm_use_default_key: "true",
     llm_api_key: "",
     llm_base_url: "https://api.deepseek.com",
@@ -222,6 +338,149 @@ export function initDatabase(): DatabaseSync {
   );
   for (const [key, value] of Object.entries(defaults)) {
     insertDefault.run(key, value);
+  }
+
+  // Pastikan minimal ada 1 akun (Akun #1)
+  const accCount = (db.prepare(`SELECT COUNT(*) as cnt FROM accounts`).get() as { cnt: number }).cnt;
+  if (accCount === 0) {
+    db.prepare(`INSERT INTO accounts (id, name) VALUES (1, 'Akun Utama')`).run();
+  }
+
+  // Migrasi multi-account: tambahkan account_id ke tabel-tabel utama jika belum ada
+  const leadColsMulti = db.prepare(`PRAGMA table_info(leads)`).all() as Array<{ name: string }>;
+  if (!leadColsMulti.some((c) => c.name === "account_id")) {
+    db.exec("PRAGMA foreign_keys = OFF;");
+    db.exec("BEGIN;");
+    try {
+      db.exec(`
+        CREATE TABLE leads_new (
+          id INTEGER PRIMARY KEY AUTOINCREMENT,
+          account_id INTEGER NOT NULL DEFAULT 1,
+          jid TEXT NOT NULL,
+          phone TEXT NOT NULL,
+          push_name TEXT,
+          custom_name TEXT,
+          avatar_url TEXT,
+          address TEXT,
+          city TEXT,
+          email TEXT,
+          notes TEXT,
+          shareloc_url TEXT,
+          ad_source TEXT,
+          ad_title TEXT,
+          status TEXT NOT NULL DEFAULT 'NEW_LEAD',
+          is_paused INTEGER NOT NULL DEFAULT 0,
+          paused_until TEXT,
+          contact_saved_at TEXT,
+          followup_step INTEGER NOT NULL DEFAULT 0,
+          last_followup_at TEXT,
+          last_message_at TEXT NOT NULL DEFAULT (datetime('now')),
+          created_at TEXT NOT NULL DEFAULT (datetime('now')),
+          UNIQUE(account_id, jid)
+        );
+        INSERT INTO leads_new (
+          id, account_id, jid, phone, push_name, custom_name, avatar_url,
+          address, city, email, notes, shareloc_url, ad_source, ad_title,
+          status, is_paused, paused_until, contact_saved_at, followup_step,
+          last_followup_at, last_message_at, created_at
+        )
+        SELECT
+          id, 1, jid, phone, push_name, custom_name, avatar_url,
+          address, city, email, notes, shareloc_url, ad_source, ad_title,
+          status, is_paused, paused_until, contact_saved_at, followup_step,
+          last_followup_at, last_message_at, created_at
+        FROM leads;
+        DROP TABLE leads;
+        ALTER TABLE leads_new RENAME TO leads;
+
+        CREATE TABLE wa_labels_new (
+          account_id INTEGER NOT NULL DEFAULT 1,
+          id TEXT NOT NULL,
+          name TEXT NOT NULL,
+          color INTEGER NOT NULL DEFAULT 0,
+          deleted INTEGER NOT NULL DEFAULT 0,
+          updated_at TEXT NOT NULL DEFAULT (datetime('now')),
+          PRIMARY KEY (account_id, id)
+        );
+        INSERT INTO wa_labels_new (account_id, id, name, color, deleted, updated_at)
+        SELECT 1, id, name, color, deleted, updated_at FROM wa_labels;
+        DROP TABLE wa_labels;
+        ALTER TABLE wa_labels_new RENAME TO wa_labels;
+
+        CREATE TABLE lead_labels_new (
+          account_id INTEGER NOT NULL DEFAULT 1,
+          lead_id INTEGER NOT NULL,
+          label_id TEXT NOT NULL,
+          PRIMARY KEY (account_id, lead_id, label_id),
+          FOREIGN KEY (lead_id) REFERENCES leads(id) ON DELETE CASCADE
+        );
+        INSERT INTO lead_labels_new (account_id, lead_id, label_id)
+        SELECT 1, lead_id, label_id FROM lead_labels;
+        DROP TABLE lead_labels;
+        ALTER TABLE lead_labels_new RENAME TO lead_labels;
+
+        CREATE TABLE crm_contacts_new (
+          id INTEGER PRIMARY KEY AUTOINCREMENT,
+          account_id INTEGER NOT NULL DEFAULT 1,
+          phone TEXT NOT NULL,
+          name TEXT NOT NULL DEFAULT '',
+          source TEXT NOT NULL DEFAULT 'order',
+          lead_id INTEGER,
+          last_order_at TEXT NOT NULL DEFAULT (datetime('now')),
+          crm_step INTEGER NOT NULL DEFAULT 0,
+          last_crm_at TEXT,
+          crm_enabled INTEGER NOT NULL DEFAULT 1,
+          created_at TEXT NOT NULL DEFAULT (datetime('now')),
+          UNIQUE(account_id, phone)
+        );
+        INSERT INTO crm_contacts_new (
+          id, account_id, phone, name, source, lead_id,
+          last_order_at, crm_step, last_crm_at, crm_enabled, created_at
+        )
+        SELECT
+          id, 1, phone, name, source, lead_id,
+          last_order_at, crm_step, last_crm_at, crm_enabled, created_at
+        FROM crm_contacts;
+        DROP TABLE crm_contacts;
+        ALTER TABLE crm_contacts_new RENAME TO crm_contacts;
+
+        ALTER TABLE messages ADD COLUMN account_id INTEGER NOT NULL DEFAULT 1;
+        ALTER TABLE orders ADD COLUMN account_id INTEGER NOT NULL DEFAULT 1;
+        ALTER TABLE automation_logs ADD COLUMN account_id INTEGER NOT NULL DEFAULT 1;
+
+        CREATE INDEX IF NOT EXISTS idx_leads_account_last ON leads(account_id, last_message_at DESC);
+        CREATE INDEX IF NOT EXISTS idx_orders_account_created ON orders(account_id, id DESC);
+        CREATE INDEX IF NOT EXISTS idx_crm_account_order ON crm_contacts(account_id, last_order_at DESC);
+        CREATE INDEX IF NOT EXISTS idx_automation_logs_account_channel ON automation_logs(account_id, channel, sent_at);
+      `);
+      db.exec("COMMIT;");
+    } catch (err) {
+      db.exec("ROLLBACK;");
+      throw err;
+    } finally {
+      db.exec("PRAGMA foreign_keys = ON;");
+    }
+  }
+
+  // Salin pengaturan non-global dari bot_settings ke account_settings untuk semua akun yang belum terisi
+  const allAccounts = db.prepare(`SELECT id FROM accounts`).all() as Array<{ id: number }>;
+  const existingGlobal = db
+    .prepare(`SELECT key, value FROM bot_settings`)
+    .all() as Array<{ key: string; value: string }>;
+  const insertAccSetting = db.prepare(
+    `INSERT OR IGNORE INTO account_settings (account_id, key, value) VALUES (?, ?, ?)`
+  );
+  for (const acc of allAccounts) {
+    if (acc.id === 1) {
+      for (const row of existingGlobal) {
+        if (!GLOBAL_SETTING_KEYS.has(row.key)) {
+          insertAccSetting.run(acc.id, row.key, row.value);
+        }
+      }
+    }
+    for (const [k, v] of Object.entries(DEFAULT_ACCOUNT_SETTINGS)) {
+      insertAccSetting.run(acc.id, k, v);
+    }
   }
 
   dbInstance = db;

@@ -101,9 +101,10 @@ botwa-superdurian/
         │   ├── OverviewPage.tsx    # Ringkasan metrik harian, kesiapan bot, & status WA
         │   ├── InboxPage.tsx       # Live chat monitor + media + label WA + Pause/Resume AI
         │   ├── LeadsOrdersPage.tsx # Halaman List Kontak + filter + ekspor CSV/VCF
-        │   ├── CrmPage.tsx         # Manajemen CRM 1-30 hari + Jam Kirim WIB + import/export
+        │   ├── FollowUpPage.tsx    # Dashboard metrik, antrean prospek, & jadwal Follow-Up
+        │   ├── CrmPage.tsx         # Dashboard metrik CRM, daftar pelanggan, & jadwal CRM 1-30 hari
         │   ├── KnowledgePage.tsx   # Editor Product Knowledge, Rules, & Mapping Iklan FB
-        │   └── SettingsPage.tsx    # Pengaturan koneksi WA/QR, AI, Follow-Up, Auto-Labeling, & Backup
+        │   └── SettingsPage.tsx    # Pengaturan koneksi WA/QR, AI, Simpan Kontak, Auto-Labeling, & Backup
         └── components/             # Komponen UI reusable (Sidebar, TopBar, LabelsModal, dll.)
 ```
 
@@ -177,18 +178,33 @@ DeepSeek dibekali beberapa tool terstruktur:
 
 ## 7. Skema Database (SQLite)
 
+### Tabel `accounts` & `account_settings`
+- `accounts`: Daftar akun/nomor WhatsApp (`id`, `name`, `created_at`, `updated_at`), default `id = 1` (`"Akun Utama"`).
+- `account_settings`: Pengaturan terisolasi per akun (`account_id`, `key`, `value`, `updated_at`, PK `(account_id, key)`), sedangkan pengaturan LLM global (`llm_use_default_key`, `llm_api_key`, `llm_base_url`, `llm_model`) disimpan di `bot_settings` agar 1 API key dapat dipakai bersama oleh semua nomor.
+
 ### Tabel `leads`
 | Kolom | Tipe | Keterangan |
 | :--- | :--- | :--- |
 | `id` | INTEGER PK | ID internal |
-| `jid` | TEXT UNIQUE | WhatsApp JID (`628xxx@s.whatsapp.net`) |
+| `account_id` | INTEGER NOT NULL | Referensi akun WhatsApp (`DEFAULT 1`, `UNIQUE(account_id, jid)`) |
+| `jid` | TEXT | WhatsApp JID (`628xxx@s.whatsapp.net`) |
 | `phone` | TEXT | Nomor telepon ternormalisasi |
 | `push_name` | TEXT | Nama profil WA |
+| `custom_name` | TEXT | Nama pelanggan (manual / dari kontak / order) |
+| `avatar_url` | TEXT | URL foto profil WA |
+| `address` | TEXT | Alamat lengkap pengiriman |
+| `city` | TEXT | Kota / area |
+| `email` | TEXT | Email opsional |
+| `notes` | TEXT | Catatan admin / preferensi customer |
+| `shareloc_url` | TEXT | Link Google Maps / Sharelok terbaru |
 | `ad_source` | TEXT | Sumber / URL / ID iklan FB (jika ada) |
 | `ad_title` | TEXT | Judul iklan FB / nama kampanye |
-| `status` | TEXT | `NEW_LEAD`, `ASKING`, `INTERESTED`, `CLOSING`, `ORDERED`, `NEED_HUMAN` |
+| `status` | TEXT | `HISTORY_CHAT`, `NEW_LEAD`, `ASKING`, `INTERESTED`, `CLOSING`, `ORDERED`, `NEED_HUMAN` |
 | `is_paused` | INTEGER | `0` = AI aktif, `1` = Human Takeover |
 | `paused_until` | DATETIME | Opsional batas waktu auto-resume |
+| `contact_saved_at` | DATETIME | Waktu kontak disimpan ke WhatsApp |
+| `followup_step` | INTEGER | Tahap follow-up saat ini |
+| `last_followup_at` | DATETIME | Waktu follow-up terakhir |
 | `last_message_at` | DATETIME | Waktu interaksi terakhir |
 | `created_at` | DATETIME | Waktu lead pertama kali masuk |
 
@@ -219,9 +235,41 @@ DeepSeek dibekali beberapa tool terstruktur:
 ### Tabel `bot_settings`
 | Kolom | Tipe | Keterangan |
 | :--- | :--- | :--- |
-| `key` | TEXT PK | Nama konfigurasi (`bot_enabled`, `debounce_ms`, `auto_pause_minutes`, dll.) |
+| `key` | TEXT PK | Nama konfigurasi (`bot_enabled`, `debounce_ms`, `auto_crm_*`, `auto_labeling_rules`, `sync_full_history`, dll.) |
 | `value` | TEXT | Nilai konfigurasi (JSON/String) |
 | `updated_at` | DATETIME | Timestamp update |
+
+### Tabel `wa_labels` & `lead_labels`
+- `wa_labels`: Daftar label WhatsApp Business (`id`, `name`, `color`, `deleted`, `updated_at`).
+- `lead_labels`: Relasi many-to-many antara `leads` dan `wa_labels` (`lead_id`, `label_id`, `assigned_at`).
+
+### Tabel `crm_contacts`
+| Kolom | Tipe | Keterangan |
+| :--- | :--- | :--- |
+| `id` | INTEGER PK | ID internal |
+| `phone` | TEXT UNIQUE | Nomor WA ternormalisasi |
+| `name` | TEXT | Nama pelanggan |
+| `source` | TEXT | `order`, `import`, atau `manual` |
+| `lead_id` | INTEGER | Referensi opsional ke `leads.id` |
+| `last_order_at` | DATETIME | Tanggal acuan hitung hari kalender WIB CRM |
+| `crm_step` | INTEGER | Tahap layer CRM yang sudah terkirim (`0`, `1`, ...) |
+| `last_crm_at` | DATETIME | Waktu pengiriman CRM terakhir |
+| `crm_enabled` | INTEGER | `1` = aktif, `0` = dijeda |
+| `created_at` | DATETIME | Timestamp dibuat |
+
+### Tabel `automation_logs`
+| Kolom | Tipe | Keterangan |
+| :--- | :--- | :--- |
+| `id` | INTEGER PK | ID internal |
+| `channel` | TEXT | `followup` atau `crm` |
+| `lead_id` | INTEGER | Referensi ke `leads.id` |
+| `crm_contact_id` | INTEGER | Referensi opsional ke `crm_contacts.id` |
+| `phone` | TEXT | Nomor WA ternormalisasi |
+| `layer` | INTEGER | Nomor layer yang terkirim (`1`, `2`, `3`, ...) |
+| `message_id` | INTEGER | Referensi ke `messages.id` |
+| `sent_at` | DATETIME | Waktu pengiriman |
+| `replied_at` | DATETIME | Waktu balasan pertama pelanggan setelah pesan terkirim |
+| `converted_order_id` | INTEGER | ID order hasil konversi / repeat order |
 
 ---
 
@@ -229,19 +277,21 @@ DeepSeek dibekali beberapa tool terstruktur:
 
 ### REST Endpoints
 - `GET /api/health` — Cek status server.
-- `GET /api/whatsapp/status` — Status koneksi WA (`disconnected`, `connecting`, `qr`, `connected`), nomor terhubung, dan statistik dasar.
-- `POST /api/whatsapp/logout` — Putus sesi WA & generate QR baru.
-- `GET /api/leads` — List lead (filter status, search nama/nomor, pagination).
-- `GET /api/leads/:id/messages` — Riwayat chat per lead.
-- `POST /api/leads/:id/reply` — Admin kirim pesan manual via Dashboard (otomatis set `sender_type = 'admin'` dan pause bot jika aktif).
-- `POST /api/leads/:id/toggle-pause` — Pause / Resume AI untuk lead tertentu.
+- `GET /api/whatsapp/status`, `GET /api/whatsapp/history-sync`, `POST /api/whatsapp/connect`, `POST /api/whatsapp/logout` — Status koneksi WA, progress sync riwayat, pairing QR, dan logout (opsional `{ clearData }`).
+- `GET /api/leads`, `GET /api/leads/export`, `GET /api/leads/export-vcf` — List kontak (filter status, label WA, status simpan WA, tanggal, sortir, pagination) & ekspor CSV/VCF.
+- `GET /api/leads/:id/profile` & `PATCH /api/leads/:id/profile` — Ambil & update profil lengkap customer + riwayat order.
+- `GET /api/leads/:id/messages`, `POST /api/leads/:id/reply`, `POST /api/leads/:id/send-image`, `POST /api/leads/:id/toggle-pause`, `POST /api/leads/:id/save-contact` — Manajemen chat, media, pause AI, dan simpan kontak ke WA.
+- `GET/POST/PUT/DELETE /api/labels`, `POST /api/labels/sync`, `POST /api/leads/:id/labels` — Sinkronisasi & manajemen label WA.
+- `GET/POST/PATCH/DELETE /api/crm/contacts`, `POST /api/crm/contacts/import`, `POST /api/crm/contacts/sync-orders`, `POST /api/crm/contacts/bulk-step` — Manajemen kontak & tahap layer CRM.
 - `GET /api/orders` & `PATCH /api/orders/:id` — Lihat & update status order.
-- `GET /api/knowledge` & `PUT /api/knowledge/:filename` — Baca & simpan file di folder `knowledge/` + hot-reload cache.
-- `GET /api/settings` & `PUT /api/settings` — Baca & ubah konfigurasi runtime bot.
+- `GET /api/knowledge`, `PUT /api/knowledge/:filename`, `POST /api/knowledge/upload-image` — Baca & simpan file di folder `knowledge/` + unggah gambar katalog.
+- `GET /api/settings`, `PUT /api/settings`, `GET /api/backup/info`, `GET /api/backup/download`, `GET /api/backup/config`, `POST /api/backup/restore-config`, `POST /api/data/clear-contacts-chats` — Pengaturan, backup ZIP, backup/restore konfigurasi & knowledge JSON, dan bersihkan data kontak & chat.
 
 ### Socket.IO Events (Real-Time)
-- `wa:status` — Perubahan state koneksi Baileys.
-- `wa:qr` — Data string QR terbaru untuk dirender di React.
+- `wa:status`, `wa:qr`, `wa:call` — Status koneksi Baileys, QR code, dan notifikasi panggilan masuk.
 - `chat:message` — Pesan baru masuk/keluar (langsung update UI Inbox tanpa refresh).
-- `lead:updated` — Perubahan status funnel atau state pause lead.
-- `order:created` — Notifikasi order baru berhasil dicatat oleh DeepSeek tool.
+- `lead:updated`, `lead:deleted`, `labels:updated` — Perubahan data kontak/funnel/label secara live.
+- `order:created`, `order:updated` — Notifikasi & sinkronisasi order baru/diubah.
+- `crm:updated` — Perubahan kontak atau progres tahap CRM.
+- `knowledge:updated`, `settings:updated` — Sinkronisasi perubahan knowledge & pengaturan di semua halaman.
+- `history:synced`, `data:cleared` — Progress sinkronisasi riwayat WA (`%` & ukuran data) serta notifikasi pembersihan data.

@@ -1,12 +1,16 @@
 import { useCallback, useEffect, useRef, useState } from "react";
+import { createPortal } from "react-dom";
 import { QRCodeSVG } from "qrcode.react";
 import {
   CheckCircle2,
   Clock,
+  Copy,
   Database,
   Download,
   Eye,
   EyeOff,
+  FileJson,
+  GripVertical,
   KeyRound,
   Loader2,
   LogOut,
@@ -15,8 +19,10 @@ import {
   RefreshCw,
   Save,
   Smartphone,
+  Sparkles,
   Tag,
   Trash2,
+  Upload,
 } from "lucide-react";
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
@@ -27,16 +33,16 @@ import { Switch } from "@/components/ui/switch";
 import { Textarea } from "@/components/ui/textarea";
 import { useToast } from "@/components/ui/toast";
 import { getSocket } from "@/lib/socket";
-import { api } from "@/services/api";
+import { api, getActiveAccountId } from "@/services/api";
 import { LEAD_STATUS_LABELS, WA_STATUS_LABELS } from "@/utils/labels";
-import type { LeadStatus, WaLabel, WaStatusSnapshot } from "@/types";
+import type { Account, LeadStatus, WaLabel, WaStatusSnapshot } from "@/types";
 
 const DEFAULT_BASE_URL = "https://api.deepseek.com";
 
 type SettingsTab =
   | "connection_ai"
   | "automation"
-  | "contacts_followup"
+  | "contacts"
   | "auto_labeling"
   | "backup";
 
@@ -46,7 +52,8 @@ type AutoLabelTrigger =
   | "on_status"
   | "on_order"
   | "on_followup_layer"
-  | "on_crm_layer";
+  | "on_crm_layer"
+  | "on_label_assigned";
 
 interface AutoLabelRule {
   id: string;
@@ -73,6 +80,12 @@ export function SettingsPage({ waState, onConnectWa, onLogoutWa }: SettingsPageP
   const [confirmLogoutOpen, setConfirmLogoutOpen] = useState(false);
   const [clearDataOnLogout, setClearDataOnLogout] = useState(false);
   const [loggingOutWa, setLoggingOutWa] = useState(false);
+  const [loginMode, setLoginMode] = useState<"qr" | "pairing">("qr");
+  const [pairingPhone, setPairingPhone] = useState("");
+  const [requestingCode, setRequestingCode] = useState(false);
+  const [accountsList, setAccountsList] = useState<Account[]>([]);
+  const [copySourceId, setCopySourceId] = useState<number>(0);
+  const [copyingSettings, setCopyingSettings] = useState(false);
   const [fbAutoDetect, setFbAutoDetect] = useState(true);
   const [debounceMs, setDebounceMs] = useState("2800");
   const [autoPauseEnabled, setAutoPauseEnabled] = useState(true);
@@ -81,33 +94,19 @@ export function SettingsPage({ waState, onConnectWa, onLogoutWa }: SettingsPageP
   const [sendCooldownSeconds, setSendCooldownSeconds] = useState("3");
   const [followUpCooldownSeconds, setFollowUpCooldownSeconds] = useState("8");
 
-  // Kontak & Follow-Up
+  // Simpan Kontak WA
   const [autoSaveContactEnabled, setAutoSaveContactEnabled] = useState(false);
   const [autoSaveContactTrigger, setAutoSaveContactTrigger] = useState<
     "on_order" | "on_name_known" | "on_new_chat"
   >("on_order");
   const [autoSaveContactFormat, setAutoSaveContactFormat] = useState("SD - {nama}");
   const [autoSaveContactAddressbook, setAutoSaveContactAddressbook] = useState(true);
-  const [autoFollowUpEnabled, setAutoFollowUpEnabled] = useState(false);
   const [waLabels, setWaLabels] = useState<WaLabel[]>([]);
   const [autoLabelRules, setAutoLabelRules] = useState<AutoLabelRule[]>([]);
-  const [followUpLayers, setFollowUpLayers] = useState<
-    Array<{ id: string; delayMinutes: number; mode: "manual" | "ai"; message: string }>
-  >([
-    {
-      id: "layer-1",
-      delayMinutes: 30,
-      mode: "ai",
-      message: "Tanyakan dengan ramah apakah ada yang ingin ditanyakan sesuai pertanyaan terakhir customer.",
-    },
-    {
-      id: "layer-2",
-      delayMinutes: 180,
-      mode: "manual",
-      message:
-        "Halo Kak {nama}, stoknya hari ini masih ready ya. Kalau mau dikirim hari ini boleh kabari aja 🙏🏻",
-    },
-  ]);
+  const [draggedRuleId, setDraggedRuleId] = useState<string | null>(null);
+  const [dragOverRuleId, setDragOverRuleId] = useState<string | null>(null);
+  const [applyingPreset, setApplyingPreset] = useState(false);
+  const allowRuleDragRef = useRef<string | null>(null);
 
   // LLM Config
   const [hasEnvDefaultKey, setHasEnvDefaultKey] = useState(false);
@@ -124,6 +123,13 @@ export function SettingsPage({ waState, onConnectWa, onLogoutWa }: SettingsPageP
   const [saving, setSaving] = useState(false);
   const [includeMediaBackup, setIncludeMediaBackup] = useState(true);
   const [downloadingBackup, setDownloadingBackup] = useState(false);
+  const [downloadingConfigBackup, setDownloadingConfigBackup] = useState(false);
+  const [restoringConfig, setRestoringConfig] = useState(false);
+  const [pendingRestorePayload, setPendingRestorePayload] = useState<{
+    filename: string;
+    settings?: Record<string, unknown>;
+    knowledge?: Record<string, unknown>;
+  } | null>(null);
   const [clearingContactsChats, setClearingContactsChats] = useState(false);
   const [confirmClearData, setConfirmClearData] = useState(false);
   const [backupInfo, setBackupInfo] = useState<{
@@ -183,30 +189,6 @@ export function SettingsPage({ waState, onConnectWa, onLogoutWa }: SettingsPageP
       }
       setAutoSaveContactAddressbook(settings.auto_save_contact_addressbook !== "false");
 
-      setAutoFollowUpEnabled(settings.auto_followup_enabled === "true");
-      if (settings.auto_followup_rules) {
-        try {
-          const parsed = JSON.parse(settings.auto_followup_rules) as Array<{
-            id?: string;
-            delayMinutes?: number;
-            mode?: "manual" | "ai";
-            message?: string;
-          }>;
-          if (Array.isArray(parsed) && parsed.length > 0) {
-            setFollowUpLayers(
-              parsed.map((item, idx) => ({
-                id: String(item.id ?? `layer-${idx + 1}`),
-                delayMinutes: Math.min(1440, Math.max(1, Number(item.delayMinutes ?? 30) || 30)),
-                mode: item.mode === "ai" ? "ai" : "manual",
-                message: String(item.message ?? ""),
-              }))
-            );
-          }
-        } catch {
-          // keep default layers
-        }
-      }
-
       if (settings.debounce_ms) setDebounceMs(settings.debounce_ms);
       setAutoPauseEnabled(settings.auto_pause_enabled !== "false");
       if (settings.auto_pause_minutes) setAutoPauseMinutes(settings.auto_pause_minutes);
@@ -247,6 +229,15 @@ export function SettingsPage({ waState, onConnectWa, onLogoutWa }: SettingsPageP
     });
     void api.getLabels().then((res) => setWaLabels(res.labels)).catch(() => {});
     void api.getBackupInfo().then(setBackupInfo).catch(() => {});
+    void api
+      .getAccounts()
+      .then((res) => {
+        setAccountsList(res.accounts);
+        const currentId = getActiveAccountId();
+        const firstOther = res.accounts.find((a) => a.id !== currentId);
+        if (firstOther) setCopySourceId(firstOther.id);
+      })
+      .catch(() => {});
 
     const socket = getSocket();
     const onLabelsUpdated = ({ labels }: { labels: WaLabel[] }) => {
@@ -279,14 +270,19 @@ export function SettingsPage({ waState, onConnectWa, onLogoutWa }: SettingsPageP
       void api.getLabels().then((res) => setWaLabels(res.labels)).catch(() => {});
       void api.getBackupInfo().then(setBackupInfo).catch(() => {});
     };
+    const onDataCleared = () => {
+      void api.getBackupInfo().then(setBackupInfo).catch(() => {});
+    };
 
     socket.on("labels:updated", onLabelsUpdated);
     socket.on("settings:updated", onSettingsUpdated);
+    socket.on("data:cleared", onDataCleared);
     socket.on("connect", onConnect);
 
     return () => {
       socket.off("labels:updated", onLabelsUpdated);
       socket.off("settings:updated", onSettingsUpdated);
+      socket.off("data:cleared", onDataCleared);
       socket.off("connect", onConnect);
     };
   }, []);
@@ -321,17 +317,6 @@ export function SettingsPage({ waState, onConnectWa, onLogoutWa }: SettingsPageP
         auto_save_contact_trigger: autoSaveContactTrigger,
         auto_save_contact_format: autoSaveContactFormat.trim() || "SD - {nama}",
         auto_save_contact_addressbook: String(autoSaveContactAddressbook),
-        auto_followup_enabled: String(autoFollowUpEnabled),
-        auto_followup_rules: JSON.stringify(
-          followUpLayers
-            .map((l) => ({
-              id: l.id,
-              delayMinutes: Math.min(1440, Math.max(1, l.delayMinutes || 1)),
-              mode: l.mode,
-              message: l.message.trim(),
-            }))
-            .filter((l) => l.mode === "ai" || l.message.length > 0)
-        ),
         debounce_ms: debounceMs,
         auto_pause_enabled: String(autoPauseEnabled),
         auto_pause_minutes: autoPauseMinutes,
@@ -350,7 +335,7 @@ export function SettingsPage({ waState, onConnectWa, onLogoutWa }: SettingsPageP
               labelName: r.labelName.trim(),
               removeLabelName: r.removeLabelName.trim(),
             }))
-            .filter((r) => r.labelName.length > 0)
+            .filter((r) => r.labelName.length > 0 || r.removeLabelName.length > 0)
         ),
       });
       toast({
@@ -369,6 +354,97 @@ export function SettingsPage({ waState, onConnectWa, onLogoutWa }: SettingsPageP
     }
   };
 
+  const handleApplyRecommendedPreset = async () => {
+    const resolveLabel = (target: string) =>
+      waLabels.find((lb) => lb.name.trim().toLowerCase() === target.toLowerCase())?.name ?? target;
+
+    const orderMasuk = resolveLabel("Order masuk");
+    const orderSelesai = resolveLabel("Order Selesai");
+    const ro1 = resolveLabel("RO 1");
+    const ro2 = resolveLabel("RO 2");
+    const ro3 = resolveLabel("RO 3");
+
+    const preset: AutoLabelRule[] = [
+      {
+        id: "preset-order-masuk",
+        enabled: true,
+        trigger: "on_order",
+        triggerValue: "",
+        labelName: orderMasuk,
+        removeLabelName: "",
+      },
+      {
+        id: "preset-order-selesai",
+        enabled: true,
+        trigger: "on_label_assigned",
+        triggerValue: orderSelesai,
+        labelName: "",
+        removeLabelName: orderMasuk,
+      },
+      {
+        id: "preset-ro1-clear-order",
+        enabled: true,
+        trigger: "on_label_assigned",
+        triggerValue: ro1,
+        labelName: "",
+        removeLabelName: orderMasuk,
+      },
+      {
+        id: "preset-ro2-clear-order",
+        enabled: true,
+        trigger: "on_label_assigned",
+        triggerValue: ro2,
+        labelName: "",
+        removeLabelName: orderMasuk,
+      },
+      {
+        id: "preset-ro2-clear-ro1",
+        enabled: true,
+        trigger: "on_label_assigned",
+        triggerValue: ro2,
+        labelName: "",
+        removeLabelName: ro1,
+      },
+      {
+        id: "preset-ro3-clear-order",
+        enabled: true,
+        trigger: "on_label_assigned",
+        triggerValue: ro3,
+        labelName: "",
+        removeLabelName: orderMasuk,
+      },
+      {
+        id: "preset-ro3-clear-ro2",
+        enabled: true,
+        trigger: "on_label_assigned",
+        triggerValue: ro3,
+        labelName: "",
+        removeLabelName: ro2,
+      },
+    ];
+
+    setApplyingPreset(true);
+    try {
+      await api.updateSettings({
+        auto_labeling_rules: JSON.stringify(preset),
+      });
+      setAutoLabelRules(preset);
+      toast({
+        type: "success",
+        title: "Preset rekomendasi diterapkan & disimpan",
+        description: "7 aturan Auto-Labeling Order & Repeat Order langsung aktif.",
+      });
+    } catch (err) {
+      toast({
+        type: "error",
+        title: "Gagal menerapkan preset",
+        description: err instanceof Error ? err.message : undefined,
+      });
+    } finally {
+      setApplyingPreset(false);
+    }
+  };
+
   const modelOptions = Array.from(
     new Set([...(scannedModels.length > 0 ? scannedModels : ["deepseek-chat", "deepseek-reasoner"]), model])
   ).filter(Boolean);
@@ -382,7 +458,7 @@ export function SettingsPage({ waState, onConnectWa, onLogoutWa }: SettingsPageP
           options={[
             { value: "connection_ai", label: "Koneksi & AI" },
             { value: "automation", label: "Perilaku Bot" },
-            { value: "contacts_followup", label: "Kontak & Follow-Up" },
+            { value: "contacts", label: "Simpan Kontak WA" },
             { value: "auto_labeling", label: "Auto-Labeling" },
             { value: "backup", label: "Backup & Data" },
           ]}
@@ -395,14 +471,19 @@ export function SettingsPage({ waState, onConnectWa, onLogoutWa }: SettingsPageP
             {/* Left: Konfigurasi AI */}
             <div className="lg:col-span-7">
               <Card>
-                <CardHeader className="flex flex-row items-center gap-2">
-                  <KeyRound className="h-4 w-4 text-primary" />
-                  <div>
-                    <CardTitle>Konfigurasi AI (DeepSeek / OpenAI-Compatible)</CardTitle>
-                    <p className="text-xs text-muted-foreground">
-                      Masukkan API key Anda, daftar model akan terdeteksi otomatis.
-                    </p>
+                <CardHeader className="flex flex-row items-start justify-between gap-2">
+                  <div className="flex items-center gap-2">
+                    <KeyRound className="h-4 w-4 text-primary" />
+                    <div>
+                      <CardTitle>Konfigurasi AI (DeepSeek / OpenAI-Compatible)</CardTitle>
+                      <p className="text-xs text-muted-foreground">
+                        Pengaturan level aplikasi — 1 API key &amp; model dipakai bersama oleh semua nomor WA (dengan antrean otomatis anti-limit).
+                      </p>
+                    </div>
                   </div>
+                  <Badge variant="secondary" className="shrink-0 text-[10px]">
+                    Global &bull; Semua Nomor
+                  </Badge>
                 </CardHeader>
                 <CardContent className="space-y-4">
                   <div className="space-y-1.5">
@@ -518,7 +599,121 @@ export function SettingsPage({ waState, onConnectWa, onLogoutWa }: SettingsPageP
                   </Badge>
                 </CardHeader>
                 <CardContent className="flex flex-col items-center gap-4">
-                  {waState.status === "qr" && waState.qr && (
+                  {waState.status !== "connected" && (
+                    <div className="grid w-full grid-cols-2 gap-1.5 rounded-lg border border-border bg-secondary/30 p-1">
+                      <button
+                        type="button"
+                        onClick={() => setLoginMode("qr")}
+                        className={`flex items-center justify-center gap-1.5 rounded-md px-3 py-1.5 text-xs font-medium transition-colors ${
+                          loginMode === "qr"
+                            ? "bg-background text-foreground shadow-xs"
+                            : "text-muted-foreground hover:text-foreground"
+                        }`}
+                      >
+                        <QrCode className="h-3.5 w-3.5" />
+                        Scan QR Code
+                      </button>
+                      <button
+                        type="button"
+                        onClick={() => setLoginMode("pairing")}
+                        className={`flex items-center justify-center gap-1.5 rounded-md px-3 py-1.5 text-xs font-medium transition-colors ${
+                          loginMode === "pairing"
+                            ? "bg-background text-foreground shadow-xs"
+                            : "text-muted-foreground hover:text-foreground"
+                        }`}
+                      >
+                        <KeyRound className="h-3.5 w-3.5" />
+                        Kode Pairing
+                      </button>
+                    </div>
+                  )}
+
+                  {waState.status !== "connected" && loginMode === "pairing" && (
+                    <div className="w-full space-y-3 rounded-lg border border-border bg-secondary/20 p-3.5">
+                      <div className="space-y-1">
+                        <label className="text-xs font-medium text-foreground">
+                          Nomor WhatsApp yang akan dihubungkan
+                        </label>
+                        <div className="flex gap-2">
+                          <Input
+                            type="tel"
+                            placeholder="081234567890 atau 6281234567890"
+                            value={pairingPhone}
+                            onChange={(e) => setPairingPhone(e.target.value)}
+                            className="h-9 text-xs"
+                          />
+                          <Button
+                            type="button"
+                            size="sm"
+                            disabled={requestingCode || !pairingPhone.trim()}
+                            onClick={async () => {
+                              setRequestingCode(true);
+                              try {
+                                await api.requestPairingCode(pairingPhone.trim());
+                                toast({
+                                  type: "success",
+                                  title: "Kode Pairing dibuat",
+                                  description: "Masukkan kode 8 digit di WhatsApp HP Anda.",
+                                });
+                              } catch (err) {
+                                toast({
+                                  type: "error",
+                                  title: "Gagal meminta Kode Pairing",
+                                  description: err instanceof Error ? err.message : undefined,
+                                });
+                              } finally {
+                                setRequestingCode(false);
+                              }
+                            }}
+                          >
+                            {requestingCode ? (
+                              <Loader2 className="h-3.5 w-3.5 animate-spin" />
+                            ) : (
+                              <KeyRound className="h-3.5 w-3.5" />
+                            )}
+                            Minta Kode
+                          </Button>
+                        </div>
+                      </div>
+
+                      {waState.pairingCode && (
+                        <div className="flex flex-col items-center gap-2 rounded-lg border border-primary/30 bg-background p-3 text-center">
+                          <span className="text-[11px] font-medium text-muted-foreground">
+                            Kode Pairing Anda:
+                          </span>
+                          <div className="flex items-center gap-2">
+                            <code className="font-mono text-2xl font-bold tracking-[0.2em] text-primary">
+                              {waState.pairingCode.length === 8
+                                ? `${waState.pairingCode.slice(0, 4)}-${waState.pairingCode.slice(4)}`
+                                : waState.pairingCode}
+                            </code>
+                            <Button
+                              type="button"
+                              size="icon"
+                              variant="outline"
+                              className="h-8 w-8"
+                              onClick={() => {
+                                void navigator.clipboard?.writeText(waState.pairingCode ?? "");
+                                toast({ type: "success", title: "Kode Pairing disalin" });
+                              }}
+                              title="Salin kode"
+                            >
+                              <Copy className="h-3.5 w-3.5" />
+                            </Button>
+                          </div>
+                        </div>
+                      )}
+
+                      <div className="space-y-0.5 text-[11px] text-muted-foreground">
+                        <p className="font-medium text-foreground">Cara Tautkan dengan Kode:</p>
+                        <p>1. Buka WhatsApp di HP &rarr; Perangkat Tertaut &rarr; Tautkan Perangkat.</p>
+                        <p>2. Ketuk &ldquo;Tautkan dengan nomor telepon saja&rdquo; di bagian bawah.</p>
+                        <p>3. Masukkan kode 8 karakter di atas.</p>
+                      </div>
+                    </div>
+                  )}
+
+                  {loginMode === "qr" && waState.status === "qr" && waState.qr && (
                     <>
                       <div className="rounded-xl border border-border bg-white p-4 shadow-xs">
                         <QRCodeSVG value={waState.qr} size={230} />
@@ -610,14 +805,14 @@ export function SettingsPage({ waState, onConnectWa, onLogoutWa }: SettingsPageP
                     </div>
                   )}
 
-                  {waState.status === "connecting" && (
+                  {loginMode === "qr" && waState.status === "connecting" && (
                     <div className="flex items-center gap-2 py-4 text-sm text-muted-foreground">
                       <Loader2 className="h-5 w-5 animate-spin text-primary" />
                       Menghubungkan ke server WhatsApp...
                     </div>
                   )}
 
-                  {waState.status === "disconnected" && (
+                  {loginMode === "qr" && waState.status === "disconnected" && (
                     <div className="flex w-full flex-col items-center gap-3 rounded-md border border-border p-4 text-center">
                       <QrCode className="h-10 w-10 text-muted-foreground/60" />
                       <p className="text-sm text-muted-foreground">WhatsApp belum terhubung.</p>
@@ -653,6 +848,78 @@ export function SettingsPage({ waState, onConnectWa, onLogoutWa }: SettingsPageP
                   </div>
                 </CardContent>
               </Card>
+
+              {accountsList.filter((a) => a.id !== getActiveAccountId()).length > 0 && (
+                <Card className="mt-6">
+                  <CardHeader>
+                    <CardTitle className="flex items-center gap-2 text-sm">
+                      <Copy className="h-4 w-4 text-primary" />
+                      Salin Pengaturan dari Akun Lain
+                    </CardTitle>
+                    <p className="text-xs text-muted-foreground">
+                      Salin seluruh aturan bot, Follow-Up, CRM, &amp; Auto-Labeling dari akun lain ke akun yang sedang aktif sekarang.
+                    </p>
+                  </CardHeader>
+                  <CardContent className="flex flex-wrap items-center gap-2">
+                    <select
+                      value={copySourceId}
+                      onChange={(e) => setCopySourceId(Number(e.target.value))}
+                      className="h-9 min-w-0 flex-1 rounded-md border border-input bg-background px-2.5 text-xs"
+                    >
+                      {accountsList
+                        .filter((a) => a.id !== getActiveAccountId())
+                        .map((a) => (
+                          <option key={a.id} value={a.id}>
+                            {a.name}
+                            {a.waState?.phone ? ` (+${a.waState.phone})` : ""}
+                          </option>
+                        ))}
+                    </select>
+                    <Button
+                      type="button"
+                      size="sm"
+                      variant="outline"
+                      disabled={copyingSettings || !copySourceId}
+                      onClick={async () => {
+                        const targetId = getActiveAccountId();
+                        const src = accountsList.find((a) => a.id === copySourceId);
+                        if (
+                          !window.confirm(
+                            `Salin seluruh pengaturan dari "${src?.name ?? "akun sumber"}" ke akun aktif saat ini? Pengaturan per-akun saat ini akan ditimpa.`
+                          )
+                        ) {
+                          return;
+                        }
+                        setCopyingSettings(true);
+                        try {
+                          const res = await api.copyAccountSettings(targetId, copySourceId);
+                          toast({
+                            type: "success",
+                            title: "Pengaturan berhasil disalin",
+                            description: `${res.copiedCount} pengaturan disalin dari ${src?.name ?? "akun lain"}.`,
+                          });
+                          window.location.reload();
+                        } catch (err) {
+                          toast({
+                            type: "error",
+                            title: "Gagal menyalin pengaturan",
+                            description: err instanceof Error ? err.message : undefined,
+                          });
+                        } finally {
+                          setCopyingSettings(false);
+                        }
+                      }}
+                    >
+                      {copyingSettings ? (
+                        <Loader2 className="h-3.5 w-3.5 animate-spin" />
+                      ) : (
+                        <Copy className="h-3.5 w-3.5" />
+                      )}
+                      Salin ke Akun Ini
+                    </Button>
+                  </CardContent>
+                </Card>
+              )}
             </div>
           </div>
         )}
@@ -774,8 +1041,8 @@ export function SettingsPage({ waState, onConnectWa, onLogoutWa }: SettingsPageP
           </div>
         )}
 
-        {activeSubTab === "contacts_followup" && (
-          <div className="grid gap-6 lg:grid-cols-2">
+        {activeSubTab === "contacts" && (
+          <div className="max-w-2xl">
             <Card>
               <CardHeader>
                 <CardTitle>Auto-Simpan Kontak ke WhatsApp Device Utama</CardTitle>
@@ -880,184 +1147,6 @@ export function SettingsPage({ waState, onConnectWa, onLogoutWa }: SettingsPageP
                 </div>
               </CardContent>
             </Card>
-
-            <Card>
-              <CardHeader className="flex flex-row items-center justify-between gap-3">
-                <div className="flex items-center gap-2">
-                  <Clock className="h-4 w-4 text-primary" />
-                  <div>
-                    <CardTitle>Auto Follow-Up Terjadwal</CardTitle>
-                    <p className="text-xs text-muted-foreground">
-                      Follow-up bertahap otomatis jika pelanggan belum membalas (maks 24 jam/layer).
-                    </p>
-                  </div>
-                </div>
-                <Switch
-                  checked={autoFollowUpEnabled}
-                  onCheckedChange={setAutoFollowUpEnabled}
-                />
-              </CardHeader>
-              <CardContent className="space-y-3">
-                <div className="flex items-center justify-between">
-                  <span className="text-xs font-medium text-muted-foreground">
-                    Total {followUpLayers.length} layer follow-up
-                  </span>
-                  <Button
-                    type="button"
-                    size="sm"
-                    variant="outline"
-                    onClick={() =>
-                      setFollowUpLayers((prev) => [
-                        ...prev,
-                        {
-                          id: `layer-${Date.now().toString(36)}`,
-                          delayMinutes: 60,
-                          mode: "ai",
-                          message:
-                            "Ingatkan dengan ramah sesuai konteks percakapan terakhir customer.",
-                        },
-                      ])
-                    }
-                  >
-                    <Plus className="h-3.5 w-3.5" /> Tambah Layer
-                  </Button>
-                </div>
-
-                <div className="space-y-3">
-                  {followUpLayers.map((layer, idx) => {
-                    const hours = Math.floor(layer.delayMinutes / 60);
-                    const mins = layer.delayMinutes % 60;
-                    const updateDelay = (newHours: number, newMins: number) => {
-                      const h = Math.min(24, Math.max(0, Number.isFinite(newHours) ? newHours : 0));
-                      const m =
-                        h === 24
-                          ? 0
-                          : Math.min(59, Math.max(0, Number.isFinite(newMins) ? newMins : 0));
-                      const total = Math.min(1440, Math.max(1, h * 60 + m));
-                      setFollowUpLayers((prev) =>
-                        prev.map((item) =>
-                          item.id === layer.id ? { ...item, delayMinutes: total } : item
-                        )
-                      );
-                    };
-
-                    return (
-                      <div
-                        key={layer.id}
-                        className="space-y-2.5 rounded-lg border border-border bg-secondary/20 p-3"
-                      >
-                        <div className="flex flex-wrap items-center justify-between gap-2">
-                          <span className="text-xs font-semibold">
-                            Layer #{idx + 1}{" "}
-                            <span className="font-normal text-muted-foreground">
-                              ({idx === 0 ? "setelah balasan bot terakhir" : `setelah Layer #${idx}`})
-                            </span>
-                          </span>
-                          {followUpLayers.length > 1 && (
-                            <button
-                              type="button"
-                              onClick={() =>
-                                setFollowUpLayers((prev) =>
-                                  prev.filter((item) => item.id !== layer.id)
-                                )
-                              }
-                              className="inline-flex items-center gap-1 text-xs text-destructive hover:underline"
-                            >
-                              <Trash2 className="h-3.5 w-3.5" /> Hapus
-                            </button>
-                          )}
-                        </div>
-
-                        <div className="grid grid-cols-2 gap-2 sm:max-w-xs">
-                          <div className="space-y-1">
-                            <label className="text-[11px] font-medium text-muted-foreground">
-                              Jam (0–24)
-                            </label>
-                            <Input
-                              type="number"
-                              min={0}
-                              max={24}
-                              value={hours}
-                              onChange={(e) => updateDelay(Number(e.target.value), mins)}
-                              className="h-8 text-xs"
-                            />
-                          </div>
-                          <div className="space-y-1">
-                            <label className="text-[11px] font-medium text-muted-foreground">
-                              Menit (0–59)
-                            </label>
-                            <Input
-                              type="number"
-                              min={0}
-                              max={59}
-                              disabled={hours >= 24}
-                              value={mins}
-                              onChange={(e) => updateDelay(hours, Number(e.target.value))}
-                              className="h-8 text-xs"
-                            />
-                          </div>
-                        </div>
-
-                        <div className="space-y-1">
-                          <label className="text-[11px] font-medium text-muted-foreground">
-                            Mode Pesan Follow-Up
-                          </label>
-                          <div>
-                            <SegmentedControl
-                              value={layer.mode}
-                              onChange={(val) =>
-                                setFollowUpLayers((prev) =>
-                                  prev.map((item) =>
-                                    item.id === layer.id ? { ...item, mode: val } : item
-                                  )
-                                )
-                              }
-                              options={[
-                                { value: "ai", label: "AI (Sesuai Konteks)" },
-                                { value: "manual", label: "Manual (Template)" },
-                              ]}
-                            />
-                          </div>
-                        </div>
-
-                        <div className="space-y-1">
-                          <label className="text-[11px] font-medium text-muted-foreground">
-                            {layer.mode === "ai" ? (
-                              "Arahan / Fokus Follow-Up AI (opsional)"
-                            ) : (
-                              <>
-                                Pesan Template (gunakan <code>{"{nama}"}</code> untuk nama customer)
-                              </>
-                            )}
-                          </label>
-                          <Textarea
-                            value={layer.message}
-                            onChange={(e) =>
-                              setFollowUpLayers((prev) =>
-                                prev.map((item) =>
-                                  item.id === layer.id ? { ...item, message: e.target.value } : item
-                                )
-                              )
-                            }
-                            className="min-h-[64px] text-xs"
-                            placeholder={
-                              layer.mode === "ai"
-                                ? "Contoh: Ingatkan promo atau paket yang sempat ditanyakan customer..."
-                                : "Halo Kak {nama}, ..."
-                            }
-                          />
-                        </div>
-                      </div>
-                    );
-                  })}
-                </div>
-
-                <p className="text-[11px] text-muted-foreground">
-                  Berhenti otomatis jika pelanggan membalas, chat dijeda admin, atau status sudah{" "}
-                  <strong>Sudah Pesan</strong> / <strong>Butuh Admin</strong> (aktif 48 jam terakhir).
-                </p>
-              </CardContent>
-            </Card>
           </div>
         )}
 
@@ -1068,21 +1157,32 @@ export function SettingsPage({ waState, onConnectWa, onLogoutWa }: SettingsPageP
                 <div className="flex items-center gap-2">
                   <Tag className="h-4 w-4 text-primary" />
                   <div>
-                    <CardTitle>Aturan Auto-Labeling (Daftar WA)</CardTitle>
+                    <CardTitle>Aturan Auto-Labeling (Label WA)</CardTitle>
                     <p className="text-xs text-muted-foreground">
                       Atur kapan sistem otomatis memasang atau melepas label WhatsApp Business berdasarkan trigger tertentu.
                     </p>
                   </div>
                 </div>
-                <Button
-                  type="button"
-                  size="sm"
-                  variant="outline"
-                  onClick={() =>
-                    setAutoLabelRules((prev) => [
-                      ...prev,
-                      {
-                        id: `rule-${Date.now().toString(36)}`,
+                <div className="flex flex-wrap items-center gap-2">
+                  <Button
+                    type="button"
+                    size="sm"
+                    variant="secondary"
+                    disabled={applyingPreset}
+                    onClick={() => void handleApplyRecommendedPreset()}
+                  >
+                    <Sparkles className="h-3.5 w-3.5 text-primary" />
+                    {applyingPreset ? "Menerapkan..." : "Terapkan Preset Rekomendasi"}
+                  </Button>
+                  <Button
+                    type="button"
+                    size="sm"
+                    variant="outline"
+                    onClick={() =>
+                      setAutoLabelRules((prev) => [
+                        ...prev,
+                        {
+                          id: `rule-${Date.now().toString(36)}`,
                         enabled: true,
                         trigger: "on_keyword",
                         triggerValue: "",
@@ -1094,6 +1194,7 @@ export function SettingsPage({ waState, onConnectWa, onLogoutWa }: SettingsPageP
                 >
                   <Plus className="h-3.5 w-3.5" /> Tambah Aturan
                 </Button>
+                </div>
               </CardHeader>
               <CardContent className="space-y-3">
                 {autoLabelRules.length === 0 ? (
@@ -1104,10 +1205,76 @@ export function SettingsPage({ waState, onConnectWa, onLogoutWa }: SettingsPageP
                   autoLabelRules.map((rule, idx) => (
                     <div
                       key={rule.id}
-                      className="space-y-3 rounded-lg border border-border bg-secondary/20 p-3.5"
+                      draggable
+                      onDragStart={(e) => {
+                        if (allowRuleDragRef.current !== rule.id) {
+                          e.preventDefault();
+                          return;
+                        }
+                        setDraggedRuleId(rule.id);
+                        e.dataTransfer.effectAllowed = "move";
+                        e.dataTransfer.setData("text/plain", rule.id);
+                      }}
+                      onDragOver={(e) => {
+                        if (!draggedRuleId || draggedRuleId === rule.id) return;
+                        e.preventDefault();
+                        e.dataTransfer.dropEffect = "move";
+                        if (dragOverRuleId !== rule.id) {
+                          setDragOverRuleId(rule.id);
+                        }
+                      }}
+                      onDragLeave={() => {
+                        if (dragOverRuleId === rule.id) {
+                          setDragOverRuleId(null);
+                        }
+                      }}
+                      onDrop={(e) => {
+                        e.preventDefault();
+                        const fromId = draggedRuleId || e.dataTransfer.getData("text/plain");
+                        if (fromId && fromId !== rule.id) {
+                          setAutoLabelRules((prev) => {
+                            const fromIdx = prev.findIndex((r) => r.id === fromId);
+                            const toIdx = prev.findIndex((r) => r.id === rule.id);
+                            if (fromIdx === -1 || toIdx === -1) return prev;
+                            const next = [...prev];
+                            const [moved] = next.splice(fromIdx, 1);
+                            next.splice(toIdx, 0, moved);
+                            return next;
+                          });
+                        }
+                        setDraggedRuleId(null);
+                        setDragOverRuleId(null);
+                        allowRuleDragRef.current = null;
+                      }}
+                      onDragEnd={() => {
+                        setDraggedRuleId(null);
+                        setDragOverRuleId(null);
+                        allowRuleDragRef.current = null;
+                      }}
+                      className={`space-y-3 rounded-lg border p-3.5 transition-all ${
+                        draggedRuleId === rule.id
+                          ? "opacity-50 border-primary/50 bg-secondary/40"
+                          : dragOverRuleId === rule.id
+                            ? "border-primary bg-primary/5 ring-2 ring-primary/30"
+                            : "border-border bg-secondary/20"
+                      }`}
                     >
                       <div className="flex items-center justify-between gap-2">
-                        <span className="text-xs font-semibold">Aturan #{idx + 1}</span>
+                        <div className="flex items-center gap-1.5">
+                          <span
+                            title="Tahan & geser untuk mengurutkan"
+                            onMouseDown={() => {
+                              allowRuleDragRef.current = rule.id;
+                            }}
+                            onMouseUp={() => {
+                              allowRuleDragRef.current = null;
+                            }}
+                            className="inline-flex cursor-grab items-center rounded p-0.5 text-muted-foreground hover:bg-accent hover:text-foreground active:cursor-grabbing"
+                          >
+                            <GripVertical className="h-4 w-4" />
+                          </span>
+                          <span className="text-xs font-semibold">Aturan #{idx + 1}</span>
+                        </div>
                         <div className="flex items-center gap-3">
                           <Switch
                             checked={rule.enabled}
@@ -1164,6 +1331,7 @@ export function SettingsPage({ waState, onConnectWa, onLogoutWa }: SettingsPageP
                             <option value="on_order">Order Masuk (save_order)</option>
                             <option value="on_followup_layer">Auto Follow-Up Layer #</option>
                             <option value="on_crm_layer">CRM Layer # Terkirim</option>
+                            <option value="on_label_assigned">Saat Label WA Dipasang</option>
                           </select>
                         </div>
 
@@ -1173,10 +1341,14 @@ export function SettingsPage({ waState, onConnectWa, onLogoutWa }: SettingsPageP
                               ? "Kata Kunci (pisah koma)"
                               : rule.trigger === "on_status"
                                 ? "Pilih Status"
-                                : rule.trigger === "on_followup_layer" ||
-                                    rule.trigger === "on_crm_layer"
-                                  ? "Nomor Layer (kosong = semua)"
-                                  : "Kondisi"}
+                                : rule.trigger === "on_order"
+                                  ? "Order ke- (kosong = semua)"
+                                  : rule.trigger === "on_followup_layer" ||
+                                      rule.trigger === "on_crm_layer"
+                                    ? "Nomor Layer (kosong = semua)"
+                                    : rule.trigger === "on_label_assigned"
+                                      ? "Ketika Label Dipasang"
+                                      : "Kondisi"}
                           </label>
                           {rule.trigger === "on_status" ? (
                             <select
@@ -1196,7 +1368,26 @@ export function SettingsPage({ waState, onConnectWa, onLogoutWa }: SettingsPageP
                                 </option>
                               ))}
                             </select>
-                          ) : rule.trigger === "on_new_chat" || rule.trigger === "on_order" ? (
+                          ) : rule.trigger === "on_label_assigned" ? (
+                            <select
+                              value={rule.triggerValue}
+                              onChange={(e) =>
+                                setAutoLabelRules((prev) =>
+                                  prev.map((r) =>
+                                    r.id === rule.id ? { ...r, triggerValue: e.target.value } : r
+                                  )
+                                )
+                              }
+                              className="flex h-8 w-full rounded-md border border-input bg-background px-2 text-xs"
+                            >
+                              <option value="">-- Pilih Label Pemicu --</option>
+                              {waLabels.map((lb) => (
+                                <option key={lb.id} value={lb.name}>
+                                  {lb.name}
+                                </option>
+                              ))}
+                            </select>
+                          ) : rule.trigger === "on_new_chat" ? (
                             <Input
                               disabled
                               value="Otomatis saat kejadian"
@@ -1215,7 +1406,9 @@ export function SettingsPage({ waState, onConnectWa, onLogoutWa }: SettingsPageP
                               placeholder={
                                 rule.trigger === "on_keyword"
                                   ? "beli, pesan, cod, harga"
-                                  : "1"
+                                  : rule.trigger === "on_order"
+                                    ? "Kosong = semua (1, 2=RO1, 3=RO2)"
+                                    : "1"
                               }
                               className="h-8 text-xs"
                             />
@@ -1237,7 +1430,7 @@ export function SettingsPage({ waState, onConnectWa, onLogoutWa }: SettingsPageP
                             }
                             className="flex h-8 w-full rounded-md border border-input bg-background px-2 text-xs"
                           >
-                            <option value="">-- Pilih Label --</option>
+                            <option value="">Tidak ada (hanya lepas label)</option>
                             {waLabels.map((lb) => (
                               <option key={lb.id} value={lb.name}>
                                 {lb.name}
@@ -1281,7 +1474,108 @@ export function SettingsPage({ waState, onConnectWa, onLogoutWa }: SettingsPageP
         )}
 
         {activeSubTab === "backup" && (
-          <div className="grid max-w-4xl gap-6 lg:grid-cols-2">
+          <div className="grid max-w-5xl gap-6 lg:grid-cols-2">
+            <Card>
+              <CardHeader className="flex flex-row items-center gap-2">
+                <FileJson className="h-4 w-4 text-primary" />
+                <div>
+                  <CardTitle>Backup &amp; Restore Pengaturan &amp; Knowledge</CardTitle>
+                  <p className="text-xs text-muted-foreground">
+                    Ekspor atau pulihkan seluruh pengaturan bot (AI, CRM, Auto-Labeling, Follow-Up) &amp; Produk Knowledge dalam 1 file <code>.json</code>.
+                  </p>
+                </div>
+              </CardHeader>
+              <CardContent className="space-y-4">
+                <div className="rounded-md border border-border bg-secondary/20 p-3 text-xs text-muted-foreground">
+                  <p className="font-medium text-foreground">Isi file konfigurasi (.json):</p>
+                  <p className="mt-1">• Seluruh pengaturan AI, Perilaku Bot, Follow-Up, CRM 1–30 Hari, &amp; Auto-Labeling</p>
+                  <p>• Seluruh file Knowledge (<code>products.md</code>, <code>system-rules.md</code>, <code>faq.md</code>, <code>ads-mapping.json</code>)</p>
+                  <p className="mt-2 text-[11px]">
+                    Restore hanya mengganti pengaturan &amp; knowledge — riwayat chat, kontak, dan sesi WA tetap aman.
+                  </p>
+                </div>
+
+                <div className="grid gap-2 sm:grid-cols-2">
+                  <Button
+                    type="button"
+                    variant="outline"
+                    disabled={downloadingConfigBackup}
+                    onClick={async () => {
+                      setDownloadingConfigBackup(true);
+                      try {
+                        const res = await fetch(`/api/backup/config?accountId=${getActiveAccountId()}`);
+                        if (!res.ok) throw new Error("Gagal mengunduh backup konfigurasi");
+                        const blob = await res.blob();
+                        const url = URL.createObjectURL(blob);
+                        const a = document.createElement("a");
+                        a.href = url;
+                        a.download = `minai-config-${new Date().toISOString().slice(0, 10)}.json`;
+                        document.body.appendChild(a);
+                        a.click();
+                        a.remove();
+                        URL.revokeObjectURL(url);
+                        toast({
+                          type: "success",
+                          title: "Backup Pengaturan & Knowledge diunduh",
+                        });
+                      } catch (err) {
+                        toast({
+                          type: "error",
+                          title: "Gagal mengunduh backup",
+                          description: err instanceof Error ? err.message : undefined,
+                        });
+                      } finally {
+                        setDownloadingConfigBackup(false);
+                      }
+                    }}
+                  >
+                    {downloadingConfigBackup ? (
+                      <Loader2 className="h-4 w-4 animate-spin" />
+                    ) : (
+                      <Download className="h-4 w-4" />
+                    )}
+                    Backup (.json)
+                  </Button>
+
+                  <label className="inline-flex h-9 cursor-pointer items-center justify-center gap-2 rounded-md border border-input bg-background px-3 text-xs font-medium transition-colors hover:bg-accent">
+                    <Upload className="h-4 w-4 text-primary" />
+                    <span>Restore (.json)</span>
+                    <input
+                      type="file"
+                      accept=".json,application/json"
+                      className="hidden"
+                      onChange={async (e) => {
+                        const file = e.target.files?.[0];
+                        e.target.value = "";
+                        if (!file) return;
+                        try {
+                          const raw = await file.text();
+                          const parsed = JSON.parse(raw) as {
+                            settings?: Record<string, unknown>;
+                            knowledge?: Record<string, unknown>;
+                          };
+                          if (!parsed || (!parsed.settings && !parsed.knowledge)) {
+                            throw new Error("Format file backup JSON tidak dikenali.");
+                          }
+                          setPendingRestorePayload({
+                            filename: file.name,
+                            settings: parsed.settings,
+                            knowledge: parsed.knowledge,
+                          });
+                        } catch (err) {
+                          toast({
+                            type: "error",
+                            title: "File backup tidak valid",
+                            description: err instanceof Error ? err.message : undefined,
+                          });
+                        }
+                      }}
+                    />
+                  </label>
+                </div>
+              </CardContent>
+            </Card>
+
             <Card>
               <CardHeader className="flex flex-row items-center gap-2">
                 <Database className="h-4 w-4 text-primary" />
@@ -1389,7 +1683,7 @@ export function SettingsPage({ waState, onConnectWa, onLogoutWa }: SettingsPageP
               <CardContent className="space-y-4">
                 <div className="rounded-md border border-border bg-secondary/20 p-3 text-xs text-muted-foreground">
                   <p className="font-medium text-foreground">Yang akan dihapus:</p>
-                  <p className="mt-1">• Semua kontak/prospek &amp; label chat di aplikasi</p>
+                  <p className="mt-1">• Semua data pelanggan &amp; label chat di aplikasi</p>
                   <p>• Semua riwayat pesan di Kotak Masuk</p>
                   <p className="mt-2 font-medium text-foreground">Yang tetap aman:</p>
                   <p className="mt-1">• Pengaturan AI, Knowledge, CRM, &amp; sesi login WhatsApp</p>
@@ -1472,6 +1766,92 @@ export function SettingsPage({ waState, onConnectWa, onLogoutWa }: SettingsPageP
           </div>
         )}
       </form>
+
+      {pendingRestorePayload &&
+        createPortal(
+          <div
+            className="fixed inset-0 z-50 flex items-center justify-center bg-black/50 p-4 backdrop-blur-[2px]"
+            onClick={() => !restoringConfig && setPendingRestorePayload(null)}
+          >
+            <div
+              className="w-full max-w-md rounded-xl border border-border bg-card p-5 text-card-foreground shadow-xl"
+              onClick={(e) => e.stopPropagation()}
+            >
+              <div className="flex items-start gap-3">
+                <div className="rounded-full bg-primary/10 p-2 text-primary">
+                  <Upload className="h-5 w-5" />
+                </div>
+                <div className="space-y-1">
+                  <h4 className="text-sm font-semibold">Restore Pengaturan &amp; Knowledge?</h4>
+                  <p className="text-xs text-muted-foreground">
+                    File: <span className="font-mono text-foreground">{pendingRestorePayload.filename}</span>
+                  </p>
+                  <div className="mt-2 rounded-md border border-border bg-secondary/30 p-2.5 text-xs">
+                    <p>
+                      &bull; Pengaturan ditemukan:{" "}
+                      <strong>{Object.keys(pendingRestorePayload.settings ?? {}).length}</strong> item
+                    </p>
+                    <p>
+                      &bull; File Knowledge ditemukan:{" "}
+                      <strong>{Object.keys(pendingRestorePayload.knowledge ?? {}).length}</strong> file
+                    </p>
+                  </div>
+                  <p className="pt-1 text-[11px] text-muted-foreground">
+                    Pengaturan &amp; knowledge saat ini akan ditimpa. Riwayat chat, kontak, dan sesi WA tidak berubah.
+                  </p>
+                </div>
+              </div>
+              <div className="mt-5 flex justify-end gap-2">
+                <Button
+                  type="button"
+                  size="sm"
+                  variant="outline"
+                  disabled={restoringConfig}
+                  onClick={() => setPendingRestorePayload(null)}
+                >
+                  Batal
+                </Button>
+                <Button
+                  type="button"
+                  size="sm"
+                  disabled={restoringConfig}
+                  onClick={async () => {
+                    setRestoringConfig(true);
+                    try {
+                      const res = await api.restoreConfigBackup({
+                        settings: pendingRestorePayload.settings,
+                        knowledge: pendingRestorePayload.knowledge,
+                      });
+                      setPendingRestorePayload(null);
+                      void api.getBackupInfo().then(setBackupInfo).catch(() => {});
+                      toast({
+                        type: "success",
+                        title: "Restore berhasil",
+                        description: `${res.restoredSettingsCount} pengaturan & ${res.restoredKnowledgeFiles.length} file knowledge dipulihkan.`,
+                      });
+                    } catch (err) {
+                      toast({
+                        type: "error",
+                        title: "Gagal restore konfigurasi",
+                        description: err instanceof Error ? err.message : undefined,
+                      });
+                    } finally {
+                      setRestoringConfig(false);
+                    }
+                  }}
+                >
+                  {restoringConfig ? (
+                    <Loader2 className="h-4 w-4 animate-spin" />
+                  ) : (
+                    <Upload className="h-4 w-4" />
+                  )}
+                  {restoringConfig ? "Memulihkan..." : "Ya, Restore Sekarang"}
+                </Button>
+              </div>
+            </div>
+          </div>,
+          document.body
+        )}
     </div>
   );
 }

@@ -1,46 +1,111 @@
+import { useState } from "react";
+import { createPortal } from "react-dom";
 import {
   BookOpen,
+  Check,
+  CheckCircle2,
+  ChevronDown,
+  CircleDashed,
+  Clock,
+  Contact,
+  Copy,
   LayoutDashboard,
   MessageSquare,
   Moon,
+  Pencil,
+  Plus,
+  Repeat,
   Settings,
-  ShoppingBag,
+  Sparkles,
   Sun,
-  Users,
+  Trash2,
+  X,
 } from "lucide-react";
 import { MinAiLogo } from "@/components/MinAiLogo";
 import { Badge } from "@/components/ui/badge";
 import { Switch } from "@/components/ui/switch";
 import { cn } from "@/lib/utils";
 import { WA_STATUS_LABELS } from "@/utils/labels";
-import type { NavTab, WaConnectionStatus } from "@/types";
+import type { Account, NavTab, WaConnectionStatus } from "@/types";
 
 interface SidebarProps {
   activeTab: NavTab;
   onSelectTab: (tab: NavTab) => void;
+  accounts: Account[];
+  activeAccountId: number;
+  onSwitchAccount: (id: number) => void;
+  onCreateAccount: (
+    name: string,
+    options?: { mode?: "fresh" | "copy"; copyFromAccountId?: number }
+  ) => Promise<void>;
+  onRenameAccount: (id: number, name: string) => Promise<void>;
+  onDeleteAccount: (id: number) => Promise<void>;
   waStatus: WaConnectionStatus;
+  waPhone?: string | null;
+  llmReady?: boolean;
   needHumanCount: number;
+  crmNeedHumanCount?: number;
   darkMode: boolean;
   onToggleDarkMode: (enabled: boolean) => void;
 }
 
-const NAV_ITEMS: Array<{ id: NavTab; label: string; icon: typeof LayoutDashboard }> = [
-  { id: "overview", label: "Ringkasan", icon: LayoutDashboard },
-  { id: "inbox", label: "Kotak Masuk", icon: MessageSquare },
-  { id: "leads", label: "List Kontak", icon: ShoppingBag },
-  { id: "crm", label: "CRM", icon: Users },
-  { id: "knowledge", label: "Produk & Aturan", icon: BookOpen },
-  { id: "settings", label: "Pengaturan", icon: Settings },
+const NAV_SECTIONS: Array<{
+  heading: string;
+  items: Array<{ id: NavTab; label: string; icon: typeof LayoutDashboard }>;
+}> = [
+  {
+    heading: "Utama",
+    items: [
+      { id: "overview", label: "Ringkasan", icon: LayoutDashboard },
+      { id: "inbox", label: "Kotak Masuk", icon: MessageSquare },
+      { id: "leads", label: "Data Pelanggan", icon: Contact },
+    ],
+  },
+  {
+    heading: "Otomatisasi",
+    items: [
+      { id: "followup", label: "Follow-Up", icon: Clock },
+      { id: "crm", label: "CRM", icon: Repeat },
+    ],
+  },
+  {
+    heading: "Konfigurasi",
+    items: [
+      { id: "knowledge", label: "Produk & Aturan", icon: BookOpen },
+      { id: "settings", label: "Pengaturan", icon: Settings },
+    ],
+  },
 ];
 
 export function Sidebar({
   activeTab,
   onSelectTab,
+  accounts,
+  activeAccountId,
+  onSwitchAccount,
+  onCreateAccount,
+  onRenameAccount,
+  onDeleteAccount,
   waStatus,
+  waPhone,
+  llmReady = false,
   needHumanCount,
+  crmNeedHumanCount = 0,
   darkMode,
   onToggleDarkMode,
 }: SidebarProps) {
+  const [accountMenuOpen, setAccountMenuOpen] = useState(false);
+  const [addingAccount, setAddingAccount] = useState(false);
+  const [newAccountName, setNewAccountName] = useState("");
+  const [newAccountMode, setNewAccountMode] = useState<"fresh" | "copy">("fresh");
+  const [copyFromId, setCopyFromId] = useState<number>(activeAccountId);
+  const [editingAccountId, setEditingAccountId] = useState<number | null>(null);
+  const [editingName, setEditingName] = useState("");
+  const [submittingAccount, setSubmittingAccount] = useState(false);
+
+  const activeAccount =
+    accounts.find((a) => a.id === activeAccountId) ?? accounts[0] ?? null;
+
   return (
     <aside className="flex w-64 shrink-0 flex-col border-r border-border bg-card">
       <div className="flex items-center gap-3 border-b border-border px-5 py-4">
@@ -63,38 +128,466 @@ export function Sidebar({
         </div>
       </div>
 
-      <nav className="flex-1 space-y-1 p-3">
-        {NAV_ITEMS.map((item) => {
-          const Icon = item.icon;
-          const active = activeTab === item.id;
-          return (
-            <button
-              key={item.id}
-              type="button"
-              onClick={() => onSelectTab(item.id)}
-              className={cn(
-                "flex w-full items-center justify-between rounded-md px-3 py-2 text-sm font-medium transition-colors",
-                active
-                  ? "bg-primary/10 text-primary"
-                  : "text-muted-foreground hover:bg-accent hover:text-foreground"
-              )}
-            >
-              <span className="flex items-center gap-2.5">
-                <Icon className="h-4 w-4" />
-                {item.label}
+      {/* Multi-Account WhatsApp Switcher */}
+      <div className="border-b border-border px-3 py-2.5">
+        <button
+          type="button"
+          onClick={() => setAccountMenuOpen((o) => !o)}
+          className="flex w-full items-center justify-between gap-2 rounded-lg border border-border bg-secondary/30 px-2.5 py-2 text-left transition-colors hover:bg-secondary/60"
+        >
+          <div className="min-w-0 flex-1">
+            <div className="flex items-center gap-1.5">
+              <span
+                className={cn(
+                  "h-2 w-2 shrink-0 rounded-full",
+                  waStatus === "connected"
+                    ? "bg-emerald-500"
+                    : waStatus === "qr" || waStatus === "connecting"
+                      ? "bg-amber-500"
+                      : "bg-rose-500"
+                )}
+              />
+              <span className="truncate text-xs font-semibold text-foreground">
+                {activeAccount?.name ?? "Akun Utama"}
               </span>
-              {item.id === "inbox" && needHumanCount > 0 && (
-                <Badge variant="destructive" className="h-5 px-1.5 text-[10px]">
-                  {needHumanCount}
-                </Badge>
-              )}
+            </div>
+            <p className="truncate pl-3.5 text-[10px] text-muted-foreground">
+              {waPhone ? `+${waPhone}` : "Belum terhubung"}
+            </p>
+          </div>
+          <ChevronDown
+            className={cn(
+              "h-3.5 w-3.5 shrink-0 text-muted-foreground transition-transform",
+              accountMenuOpen && "rotate-180"
+            )}
+          />
+        </button>
+
+        {accountMenuOpen && (
+          <div className="mt-2 space-y-1.5 rounded-lg border border-border bg-background p-2 shadow-xs">
+            <div className="max-h-48 space-y-1 overflow-y-auto">
+              {accounts.map((acc) => {
+                const accStatus =
+                  acc.id === activeAccountId
+                    ? waStatus
+                    : (acc.waState?.status ?? "disconnected");
+                const accPhone =
+                  acc.id === activeAccountId ? waPhone : acc.waState?.phone;
+                const isActive = acc.id === activeAccountId;
+
+                if (editingAccountId === acc.id) {
+                  return (
+                    <form
+                      key={acc.id}
+                      onSubmit={async (e) => {
+                        e.preventDefault();
+                        if (!editingName.trim()) return;
+                        setSubmittingAccount(true);
+                        try {
+                          await onRenameAccount(acc.id, editingName.trim());
+                          setEditingAccountId(null);
+                        } finally {
+                          setSubmittingAccount(false);
+                        }
+                      }}
+                      className="flex items-center gap-1"
+                    >
+                      <input
+                        type="text"
+                        value={editingName}
+                        onChange={(e) => setEditingName(e.target.value)}
+                        className="h-7 min-w-0 flex-1 rounded border border-input bg-background px-2 text-xs"
+                        autoFocus
+                      />
+                      <button
+                        type="submit"
+                        disabled={submittingAccount}
+                        className="rounded p-1 text-primary hover:bg-accent"
+                        title="Simpan"
+                      >
+                        <Check className="h-3.5 w-3.5" />
+                      </button>
+                      <button
+                        type="button"
+                        onClick={() => setEditingAccountId(null)}
+                        className="rounded p-1 text-muted-foreground hover:bg-accent"
+                        title="Batal"
+                      >
+                        <X className="h-3.5 w-3.5" />
+                      </button>
+                    </form>
+                  );
+                }
+
+                return (
+                  <div
+                    key={acc.id}
+                    className={cn(
+                      "group flex items-center justify-between gap-1 rounded-md px-2 py-1.5 text-xs transition-colors",
+                      isActive
+                        ? "bg-primary/10 text-primary"
+                        : "hover:bg-accent text-foreground"
+                    )}
+                  >
+                    <button
+                      type="button"
+                      onClick={() => {
+                        onSwitchAccount(acc.id);
+                        setAccountMenuOpen(false);
+                      }}
+                      className="flex min-w-0 flex-1 items-center gap-2 text-left"
+                    >
+                      <span
+                        className={cn(
+                          "h-2 w-2 shrink-0 rounded-full",
+                          accStatus === "connected"
+                            ? "bg-emerald-500"
+                            : accStatus === "qr" || accStatus === "connecting"
+                              ? "bg-amber-500"
+                              : "bg-rose-500"
+                        )}
+                      />
+                      <div className="min-w-0 flex-1">
+                        <div className="truncate font-medium">{acc.name}</div>
+                        {accPhone && (
+                          <div className="truncate text-[10px] text-muted-foreground">
+                            +{accPhone}
+                          </div>
+                        )}
+                      </div>
+                    </button>
+                    <div className="flex shrink-0 items-center gap-0.5 opacity-70 group-hover:opacity-100">
+                      <button
+                        type="button"
+                        onClick={() => {
+                          setEditingAccountId(acc.id);
+                          setEditingName(acc.name);
+                        }}
+                        className="rounded p-1 text-muted-foreground hover:bg-background hover:text-foreground"
+                        title="Ubah nama akun"
+                      >
+                        <Pencil className="h-3 w-3" />
+                      </button>
+                      {accounts.length > 1 && (
+                        <button
+                          type="button"
+                          onClick={async () => {
+                            if (
+                              !window.confirm(
+                                `Hapus akun "${acc.name}" beserta seluruh chat, data pelanggan, dan pengaturannya?`
+                              )
+                            ) {
+                              return;
+                            }
+                            await onDeleteAccount(acc.id);
+                          }}
+                          className="rounded p-1 text-muted-foreground hover:bg-background hover:text-destructive"
+                          title="Hapus akun"
+                        >
+                          <Trash2 className="h-3 w-3" />
+                        </button>
+                      )}
+                    </div>
+                  </div>
+                );
+              })}
+            </div>
+
+            <button
+              type="button"
+              onClick={() => {
+                setCopyFromId(activeAccountId);
+                setNewAccountMode("fresh");
+                setNewAccountName("");
+                setAccountMenuOpen(false);
+                setAddingAccount(true);
+              }}
+              className="flex w-full items-center justify-center gap-1.5 rounded-md border border-dashed border-border py-1.5 text-[11px] font-medium text-muted-foreground transition-colors hover:border-primary/40 hover:text-primary"
+            >
+              <Plus className="h-3.5 w-3.5" />
+              Tambah Nomor WA
             </button>
-          );
-        })}
+          </div>
+        )}
+      </div>
+
+      {addingAccount &&
+        typeof document !== "undefined" &&
+        createPortal(
+          <div
+            className="fixed inset-0 z-50 flex items-center justify-center bg-black/50 p-4 backdrop-blur-[2px]"
+            onClick={() => {
+              if (!submittingAccount) setAddingAccount(false);
+            }}
+          >
+            <form
+              onClick={(e) => e.stopPropagation()}
+              onSubmit={async (e) => {
+                e.preventDefault();
+                if (!newAccountName.trim()) return;
+                setSubmittingAccount(true);
+                try {
+                  await onCreateAccount(newAccountName.trim(), {
+                    mode: newAccountMode,
+                    copyFromAccountId: newAccountMode === "copy" ? copyFromId : undefined,
+                  });
+                  setNewAccountName("");
+                  setNewAccountMode("fresh");
+                  setAddingAccount(false);
+                } finally {
+                  setSubmittingAccount(false);
+                }
+              }}
+              className="animate-page-enter w-full max-w-md rounded-xl border border-border bg-card shadow-xl"
+            >
+              <div className="flex items-start justify-between border-b border-border px-5 py-4">
+                <div>
+                  <h3 className="text-base font-semibold text-foreground">
+                    Tambah Nomor WhatsApp
+                  </h3>
+                  <p className="mt-0.5 text-xs text-muted-foreground">
+                    Setiap nomor memiliki chat, data pelanggan, dan sesi WA terpisah.
+                  </p>
+                </div>
+                <button
+                  type="button"
+                  disabled={submittingAccount}
+                  onClick={() => setAddingAccount(false)}
+                  className="rounded-md p-1 text-muted-foreground hover:bg-accent hover:text-foreground"
+                >
+                  <X className="h-4 w-4" />
+                </button>
+              </div>
+
+              <div className="space-y-4 p-5">
+                <div className="space-y-1.5">
+                  <label className="text-xs font-medium text-foreground">
+                    Nama / Label Nomor
+                  </label>
+                  <input
+                    type="text"
+                    placeholder="Contoh: CS 2 - Admin Promo"
+                    value={newAccountName}
+                    onChange={(e) => setNewAccountName(e.target.value)}
+                    className="h-9 w-full rounded-lg border border-input bg-background px-3 text-sm outline-none focus:border-primary focus:ring-2 focus:ring-primary/20"
+                    autoFocus
+                    required
+                  />
+                </div>
+
+                <div className="space-y-2">
+                  <label className="text-xs font-medium text-foreground">
+                    Pengaturan Awal
+                  </label>
+                  <div className="grid gap-2.5 sm:grid-cols-2">
+                    <button
+                      type="button"
+                      onClick={() => setNewAccountMode("fresh")}
+                      className={cn(
+                        "flex flex-col items-start gap-1.5 rounded-lg border p-3 text-left transition-all",
+                        newAccountMode === "fresh"
+                          ? "border-primary bg-primary/8 ring-2 ring-primary/20"
+                          : "border-border bg-background hover:bg-accent/50"
+                      )}
+                    >
+                      <div className="flex items-center gap-1.5 text-xs font-semibold text-foreground">
+                        <Sparkles
+                          className={cn(
+                            "h-3.5 w-3.5",
+                            newAccountMode === "fresh" ? "text-primary" : "text-muted-foreground"
+                          )}
+                        />
+                        Mulai Fresh
+                      </div>
+                      <p className="text-[11px] leading-relaxed text-muted-foreground">
+                        Setelan awal bersih. Follow-Up, CRM, &amp; Auto-Label kosong/nonaktif.
+                      </p>
+                    </button>
+
+                    <button
+                      type="button"
+                      onClick={() => {
+                        setNewAccountMode("copy");
+                        if (!accounts.some((a) => a.id === copyFromId) && accounts[0]) {
+                          setCopyFromId(accounts[0].id);
+                        }
+                      }}
+                      className={cn(
+                        "flex flex-col items-start gap-1.5 rounded-lg border p-3 text-left transition-all",
+                        newAccountMode === "copy"
+                          ? "border-primary bg-primary/8 ring-2 ring-primary/20"
+                          : "border-border bg-background hover:bg-accent/50"
+                      )}
+                    >
+                      <div className="flex items-center gap-1.5 text-xs font-semibold text-foreground">
+                        <Copy
+                          className={cn(
+                            "h-3.5 w-3.5",
+                            newAccountMode === "copy" ? "text-primary" : "text-muted-foreground"
+                          )}
+                        />
+                        Salin Pengaturan
+                      </div>
+                      <p className="text-[11px] leading-relaxed text-muted-foreground">
+                        Duplikat aturan Follow-Up, CRM, Label, &amp; kontrol bot dari akun lain.
+                      </p>
+                    </button>
+                  </div>
+                </div>
+
+                {newAccountMode === "copy" && accounts.length > 0 && (
+                  <div className="space-y-1.5">
+                    <label className="text-xs font-medium text-foreground">
+                      Salin Pengaturan Dari
+                    </label>
+                    <select
+                      value={copyFromId}
+                      onChange={(e) => setCopyFromId(Number(e.target.value))}
+                      className="h-9 w-full rounded-lg border border-input bg-background px-3 text-sm outline-none focus:border-primary focus:ring-2 focus:ring-primary/20"
+                    >
+                      {accounts.map((a) => (
+                        <option key={a.id} value={a.id}>
+                          {a.name}
+                          {a.waState?.phone ? ` (+${a.waState.phone})` : ""}
+                        </option>
+                      ))}
+                    </select>
+                  </div>
+                )}
+
+                <p className="rounded-lg bg-muted/60 px-3 py-2 text-[11px] text-muted-foreground">
+                  API Key &amp; Model AI tetap dipakai bersama oleh semua nomor agar hemat konfigurasi.
+                </p>
+              </div>
+
+              <div className="flex items-center justify-end gap-2 border-t border-border px-5 py-3.5">
+                <button
+                  type="button"
+                  disabled={submittingAccount}
+                  onClick={() => setAddingAccount(false)}
+                  className="rounded-lg border border-border px-3.5 py-2 text-xs font-medium text-foreground transition-colors hover:bg-accent"
+                >
+                  Batal
+                </button>
+                <button
+                  type="submit"
+                  disabled={submittingAccount || !newAccountName.trim()}
+                  className="rounded-lg bg-primary px-4 py-2 text-xs font-semibold text-primary-foreground transition-colors hover:bg-primary/90 disabled:opacity-50"
+                >
+                  {submittingAccount ? "Membuat..." : "Buat & Hubungkan"}
+                </button>
+              </div>
+            </form>
+          </div>,
+          document.body
+        )}
+
+      <nav className="flex-1 space-y-4 overflow-y-auto p-3">
+        {NAV_SECTIONS.map((section) => (
+          <div key={section.heading} className="space-y-1">
+            <div className="px-3 pb-0.5 text-[10px] font-semibold uppercase tracking-wider text-muted-foreground/70">
+              {section.heading}
+            </div>
+            {section.items.map((item) => {
+              const Icon = item.icon;
+              const active = activeTab === item.id;
+              return (
+                <button
+                  key={item.id}
+                  type="button"
+                  onClick={() => onSelectTab(item.id)}
+                  className={cn(
+                    "flex w-full items-center justify-between rounded-md px-3 py-2 text-sm font-medium transition-colors",
+                    active
+                      ? "bg-primary/10 text-primary"
+                      : "text-muted-foreground hover:bg-accent hover:text-foreground"
+                  )}
+                >
+                  <span className="flex items-center gap-2.5">
+                    <Icon className="h-4 w-4" />
+                    {item.label}
+                  </span>
+                  {item.id === "inbox" && (needHumanCount > 0 || crmNeedHumanCount > 0) && (
+                    <span className="flex items-center gap-1">
+                      {needHumanCount > 0 && (
+                        <Badge
+                          variant="destructive"
+                          className="h-5 px-1.5 text-[10px]"
+                          title="Butuh Admin"
+                        >
+                          {needHumanCount}
+                        </Badge>
+                      )}
+                      {crmNeedHumanCount > 0 && (
+                        <Badge
+                          className="h-5 border-transparent bg-orange-500 px-1.5 text-[10px] text-white hover:bg-orange-500/90"
+                          title="CRM Butuh Admin"
+                        >
+                          {crmNeedHumanCount}
+                        </Badge>
+                      )}
+                    </span>
+                  )}
+                </button>
+              );
+            })}
+          </div>
+        ))}
       </nav>
 
-      <div className="space-y-3 border-t border-border p-4">
-        <div className="flex items-center justify-between">
+      <div className="space-y-3 border-t border-border p-3.5">
+        <div className="space-y-1.5 rounded-lg border border-border bg-secondary/20 p-2.5 text-[11px]">
+          <div className="font-semibold text-foreground">Kesiapan Bot</div>
+          <button
+            type="button"
+            onClick={() => onSelectTab("settings")}
+            className="flex w-full items-center justify-between gap-2 rounded px-1 py-0.5 text-left hover:bg-accent"
+          >
+            <span className="flex items-center gap-1.5 text-muted-foreground">
+              {waStatus === "connected" ? (
+                <CheckCircle2 className="h-3.5 w-3.5 shrink-0 text-primary" />
+              ) : (
+                <CircleDashed className="h-3.5 w-3.5 shrink-0 text-amber-500" />
+              )}
+              WhatsApp
+            </span>
+            <span className={waStatus === "connected" ? "font-medium text-primary" : "text-amber-600"}>
+              {waStatus === "connected" ? waPhone || "Aktif" : "Hubungkan"}
+            </span>
+          </button>
+
+          <button
+            type="button"
+            onClick={() => onSelectTab("settings")}
+            className="flex w-full items-center justify-between gap-2 rounded px-1 py-0.5 text-left hover:bg-accent"
+          >
+            <span className="flex items-center gap-1.5 text-muted-foreground">
+              {llmReady ? (
+                <CheckCircle2 className="h-3.5 w-3.5 shrink-0 text-primary" />
+              ) : (
+                <CircleDashed className="h-3.5 w-3.5 shrink-0 text-amber-500" />
+              )}
+              API AI
+            </span>
+            <span className={llmReady ? "font-medium text-primary" : "text-amber-600"}>
+              {llmReady ? "Siap" : "Atur"}
+            </span>
+          </button>
+
+          <button
+            type="button"
+            onClick={() => onSelectTab("knowledge")}
+            className="flex w-full items-center justify-between gap-2 rounded px-1 py-0.5 text-left hover:bg-accent"
+          >
+            <span className="flex items-center gap-1.5 text-muted-foreground">
+              <CheckCircle2 className="h-3.5 w-3.5 shrink-0 text-primary" />
+              Produk &amp; Aturan
+            </span>
+            <span className="font-medium text-muted-foreground">Kelola</span>
+          </button>
+        </div>
+
+        <div className="flex items-center justify-between px-0.5">
           <span className="flex items-center gap-2 text-xs font-medium text-foreground">
             {darkMode ? <Moon className="h-3.5 w-3.5" /> : <Sun className="h-3.5 w-3.5" />}
             Mode Gelap
@@ -105,7 +598,6 @@ export function Sidebar({
             label="Aktifkan mode gelap"
           />
         </div>
-        <div className="text-xs text-muted-foreground">Mesin WA &amp; AI Otomatis</div>
       </div>
     </aside>
   );

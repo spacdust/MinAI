@@ -2,12 +2,13 @@ import type { LeadStatus, OrderStatus, SenderType, WaConnectionStatus } from "@/
 
 export const LEAD_STATUS_LABELS: Record<LeadStatus, string> = {
   HISTORY_CHAT: "Riwayat Lama",
-  NEW_LEAD: "Prospek Baru",
+  NEW_LEAD: "Chat Baru",
   ASKING: "Bertanya",
   INTERESTED: "Tertarik",
   CLOSING: "Proses Pesan",
   ORDERED: "Sudah Pesan",
   NEED_HUMAN: "Butuh Admin",
+  CRM_NEED_HUMAN: "CRM Butuh Admin",
 };
 
 export const LEAD_STATUS_BADGE_STYLES: Record<LeadStatus, string> = {
@@ -18,6 +19,7 @@ export const LEAD_STATUS_BADGE_STYLES: Record<LeadStatus, string> = {
   CLOSING: "border-border/70 bg-secondary/40 text-amber-700 dark:text-amber-300",
   ORDERED: "border-border/70 bg-secondary/40 text-emerald-700 dark:text-emerald-300",
   NEED_HUMAN: "border-rose-300 bg-rose-100/90 text-rose-700 font-semibold dark:border-rose-800 dark:bg-rose-950/50 dark:text-rose-300",
+  CRM_NEED_HUMAN: "border-orange-300 bg-orange-100/90 text-orange-700 font-semibold dark:border-orange-800 dark:bg-orange-950/50 dark:text-orange-300",
 };
 
 export const LEAD_STATUS_DOT_COLORS: Record<LeadStatus, string> = {
@@ -28,6 +30,7 @@ export const LEAD_STATUS_DOT_COLORS: Record<LeadStatus, string> = {
   CLOSING: "bg-amber-500",
   ORDERED: "bg-emerald-500",
   NEED_HUMAN: "bg-rose-500",
+  CRM_NEED_HUMAN: "bg-orange-500",
 };
 
 export const LEAD_STATUS_TEXT_STYLES: Record<LeadStatus, string> = {
@@ -38,11 +41,12 @@ export const LEAD_STATUS_TEXT_STYLES: Record<LeadStatus, string> = {
   CLOSING: "text-amber-600 dark:text-amber-400",
   ORDERED: "text-emerald-600 dark:text-emerald-400",
   NEED_HUMAN: "text-rose-600 dark:text-rose-400 font-bold",
+  CRM_NEED_HUMAN: "text-orange-600 dark:text-orange-400 font-bold",
 };
 
 export const ORDER_STATUS_LABELS: Record<OrderStatus, string> = {
   PENDING: "Menunggu",
-  CONFIRMED: "Dikonfirmasi",
+  CONFIRMED: "Selesai",
   CANCELLED: "Dibatalkan",
 };
 

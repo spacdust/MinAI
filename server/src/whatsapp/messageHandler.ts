@@ -3,7 +3,7 @@ import path from "node:path";
 import type { WAMessage } from "@whiskeysockets/baileys";
 import type { Server as SocketIOServer } from "socket.io";
 import { env } from "../config/env.js";
-import { leadRepo, messageRepo, settingsRepo, type MessageType } from "../database/repositories.js";
+import { crmRepo, labelRepo, leadRepo, messageRepo, settingsRepo, type MessageType } from "../database/repositories.js";
 import { getKnowledge } from "../knowledge/loader.js";
 import { logger } from "../utils/logger.js";
 import { isPrivateUserJid } from "../utils/phone.js";
@@ -11,6 +11,8 @@ import {
   fetchProfilePictureUrl,
   getWaSocket,
   getWaState,
+  normalizeDeviceJid,
+  resolveLeadChatKeys,
   resolvePhoneNumber,
   sendWhatsAppText,
   wasSentByBot,
@@ -27,6 +29,7 @@ export type DebouncedMessageProcessor = (
 
 let customProcessor: DebouncedMessageProcessor | null = null;
 let ioRef: SocketIOServer | null = null;
+const processingWaMessageIds = new Set<string>();
 
 export function registerMessageProcessor(processor: DebouncedMessageProcessor): void {
   customProcessor = processor;
@@ -206,9 +209,10 @@ function extractCustomerNameFromText(text: string): string | null {
 
 function extractFacebookAdMetadata(
   msg: WAMessage,
-  text: string
+  text: string,
+  accountId = 1
 ): { adSource: string | null; adTitle: string | null } {
-  const autoDetectEnabled = settingsRepo.get("fb_auto_detect") !== "false";
+  const autoDetectEnabled = settingsRepo.get("fb_auto_detect", accountId) !== "false";
   const ctx = msg.message?.extendedTextMessage?.contextInfo;
   const adReply = ctx?.externalAdReply;
 
@@ -235,13 +239,17 @@ function extractFacebookAdMetadata(
 
 export async function handleIncomingMessages(
   messages: WAMessage[],
-  io: SocketIOServer
+  io: SocketIOServer,
+  accountId = 1
 ): Promise<void> {
   ioRef = io;
 
   for (const msg of messages) {
-    const jid = msg.key.remoteJid;
-    if (!isPrivateUserJid(jid)) continue;
+    const rawJid = msg.key.remoteJid;
+    if (!isPrivateUserJid(rawJid)) continue;
+    const jid = normalizeDeviceJid(rawJid);
+    const keyAny = msg.key as { remoteJidAlt?: string; senderPn?: string } | undefined;
+    const altPnJid = keyAny?.remoteJidAlt || keyAny?.senderPn || null;
 
     const parsed = parseIncomingMessage(msg);
     if (!parsed) {
@@ -283,27 +291,41 @@ export async function handleIncomingMessages(
     }
 
     const waMessageId = msg.key.id ?? null;
+    const dedupKey = waMessageId ? `${accountId}:${waMessageId}` : null;
 
-    let mediaUrl: string | null = null;
+    if (waMessageId && dedupKey) {
+      if (processingWaMessageIds.has(dedupKey) || messageRepo.findByWaMessageId(waMessageId, accountId)) {
+        logger.debug({ accountId, waMessageId, jid }, "Skipping duplicate incoming WA message");
+        continue;
+      }
+      processingWaMessageIds.add(dedupKey);
+    }
+
+    try {
+      let mediaUrl: string | null = null;
     if (parsed.hasMedia) {
       const unwrapped = unwrapMessageContent(msg.message);
       const mediaMsg = unwrapped ? ({ ...msg, message: unwrapped } as WAMessage) : msg;
       mediaUrl = await saveIncomingMedia(
         mediaMsg,
-        getWaSocket(),
+        getWaSocket(accountId),
         parsed.mimeType,
         parsed.fileName
       );
     }
 
     if (msg.key.fromMe) {
-      if (wasSentByBot(waMessageId) || (waMessageId && messageRepo.hasBotMessageId(waMessageId))) {
+      if (
+        wasSentByBot(waMessageId, accountId) ||
+        (waMessageId && messageRepo.hasBotMessageId(waMessageId, accountId))
+      ) {
         continue;
       }
 
-      const phone = await resolvePhoneNumber(jid, msg.key.remoteJidAlt);
-      const lead = leadRepo.upsertFromIncoming({ jid, phone });
+      const phone = await resolvePhoneNumber(jid, altPnJid, accountId);
+      const lead = leadRepo.upsertFromIncoming({ accountId, jid, phone });
       const savedMsg = messageRepo.create({
+        accountId,
         leadId: lead.id,
         waMessageId,
         senderType: "admin",
@@ -314,31 +336,38 @@ export async function handleIncomingMessages(
         mediaName: parsed.fileName ?? null,
       });
 
-      const pauseMinutes = settingsRepo.getAutoPauseMinutes();
+      const pauseMinutes = settingsRepo.getAutoPauseMinutes(accountId);
+      leadRepo.resolveCrmNeedHumanAfterReply(lead.id);
       const updatedLead = leadRepo.setPaused(lead.id, true, pauseMinutes) ?? lead;
-      debouncer.clear(jid);
+      debouncer.clear(jid, accountId);
 
-      io.emit("chat:message", { leadId: lead.id, message: savedMsg });
-      io.emit("lead:updated", { lead: updatedLead });
+      io.emit("chat:message", { accountId, leadId: lead.id, message: savedMsg });
+      io.emit("lead:updated", { accountId, lead: updatedLead });
 
       logger.info(
-        { jid, leadId: lead.id, pauseMinutes },
+        { accountId, jid, leadId: lead.id, pauseMinutes },
         "Admin replied from phone — bot auto-paused for this lead"
       );
       continue;
     }
 
-    const phone = await resolvePhoneNumber(jid, msg.key.remoteJidAlt);
-    const { adSource, adTitle } = extractFacebookAdMetadata(msg, parsed.displayText);
-    const isNewLead = !leadRepo.findByJid(jid);
+    const phone = await resolvePhoneNumber(jid, altPnJid, accountId);
+    const { adSource, adTitle } = extractFacebookAdMetadata(msg, parsed.displayText, accountId);
+    const isNewLead = !leadRepo.findByJid(jid, accountId);
 
     let lead = leadRepo.upsertFromIncoming({
+      accountId,
       jid,
       phone,
       pushName: msg.pushName ?? null,
       adSource,
       adTitle,
     });
+
+    if (isNewLead) {
+      const chatKeys = await resolveLeadChatKeys(accountId, jid, phone);
+      labelRepo.syncLabelsForLead(accountId, lead.id, chatKeys);
+    }
 
     const detectedName = extractCustomerNameFromText(parsed.displayText);
     if (detectedName) {
@@ -359,7 +388,18 @@ export async function handleIncomingMessages(
       });
     }
 
+    const mapsMatch = parsed.displayText.match(
+      /https?:\/\/(?:maps\.google\.com|www\.google\.com\/maps|maps\.app\.goo\.gl|goo\.gl\/maps)[^\s]*/i
+    );
+    if (mapsMatch?.[0]) {
+      const updatedWithLoc = leadRepo.updateShareloc(lead.id, mapsMatch[0]);
+      if (updatedWithLoc) {
+        lead = updatedWithLoc;
+      }
+    }
+
     const savedMsg = messageRepo.create({
+      accountId,
       leadId: lead.id,
       waMessageId,
       senderType: "customer",
@@ -370,57 +410,83 @@ export async function handleIncomingMessages(
       mediaName: parsed.fileName ?? null,
     });
 
-    io.emit("chat:message", { leadId: lead.id, message: savedMsg });
-    io.emit("lead:updated", { lead });
+    const freshLead = leadRepo.findById(lead.id) ?? lead;
+    io.emit("chat:message", { accountId, leadId: lead.id, message: savedMsg });
+    io.emit("lead:updated", { accountId, lead: freshLead });
 
     if (!lead.avatar_url) {
-      void fetchProfilePictureUrl(jid).then((url) => {
+      void fetchProfilePictureUrl(jid, accountId).then((url) => {
         if (!url) return;
         const withAvatar = leadRepo.updateAvatarUrl(lead.id, url);
         if (withAvatar) {
-          io.emit("lead:updated", { lead: withAvatar });
+          io.emit("lead:updated", { accountId, lead: withAvatar });
         }
       });
     }
 
-    const botEnabled = settingsRepo.get("bot_enabled") !== "false";
+    const botEnabled = settingsRepo.get("bot_enabled", accountId) !== "false";
     const isPaused = leadRepo.isCurrentlyPaused(lead);
 
     if (!botEnabled || isPaused) {
-      logger.debug({ jid, botEnabled, isPaused }, "Skipping AI reply (bot off or lead paused)");
+      if (
+        settingsRepo.get("auto_crm_escalate_on_reply", accountId) !== "false" &&
+        lead.status !== "NEED_HUMAN" &&
+        lead.status !== "CRM_NEED_HUMAN" &&
+        crmRepo.isCrmLead(lead.id, lead.phone, accountId)
+      ) {
+        leadRepo.updateStatus(lead.id, "CRM_NEED_HUMAN");
+        const crmEscalatedLead = leadRepo.findById(lead.id) ?? {
+          ...lead,
+          status: "CRM_NEED_HUMAN" as const,
+        };
+        io.emit("lead:updated", { accountId, lead: crmEscalatedLead });
+        io.emit("bot:escalation", {
+          accountId,
+          leadId: lead.id,
+          phone: lead.phone,
+          reason: "Pelanggan CRM membalas chat — butuh tindak lanjut admin",
+        });
+      }
+      logger.debug({ accountId, jid, botEnabled, isPaused }, "Skipping AI reply (bot off or lead paused)");
       continue;
     }
 
     if (
       NON_TEXT_ESCALATION_TYPES.has(parsed.messageType) &&
-      settingsRepo.get("auto_escalate_non_text") !== "false"
+      settingsRepo.get("auto_escalate_non_text", accountId) !== "false"
     ) {
-      debouncer.clear(jid);
-      const pauseMinutes = settingsRepo.getAutoPauseMinutes();
+      debouncer.clear(jid, accountId);
+      const pauseMinutes = settingsRepo.getAutoPauseMinutes(accountId);
       leadRepo.updateStatus(lead.id, "NEED_HUMAN");
       const escalatedLead = leadRepo.setPaused(lead.id, true, pauseMinutes) ?? lead;
       void applyAutoLabelRules(lead.id, "on_status", { status: "NEED_HUMAN" });
       const reason = `Pelanggan mengirim pesan non-teks (${parsed.displayText}) — dialihkan ke admin`;
 
-      io.emit("lead:updated", { lead: escalatedLead });
+      io.emit("lead:updated", { accountId, lead: escalatedLead });
       io.emit("bot:escalation", {
+        accountId,
         leadId: lead.id,
         phone: lead.phone,
         reason,
       });
 
-      if (env.adminPhones.length > 0 && getWaState().status === "connected") {
+      if (env.adminPhones.length > 0 && getWaState(accountId).status === "connected") {
         const adminJid = `${env.adminPhones[0]}@s.whatsapp.net`;
         const notifText = `*[Eskalasi Pesan Non-Teks]*\nCustomer: ${lead.custom_name ?? lead.push_name ?? lead.phone} (${lead.phone})\nPesan: ${parsed.displayText}\nBot otomatis di-pause untuk nomor ini.`;
-        void sendWhatsAppText(adminJid, notifText, false).catch((err) =>
-          logger.warn({ err }, "Failed to notify admin WhatsApp on non-text escalation")
+        void sendWhatsAppText(adminJid, notifText, false, accountId).catch((err) =>
+          logger.warn({ err, accountId }, "Failed to notify admin WhatsApp on non-text escalation")
         );
       }
 
-      logger.info({ jid, leadId: lead.id, messageType: parsed.messageType }, "Escalated non-text message to human admin");
+      logger.info({ accountId, jid, leadId: lead.id, messageType: parsed.messageType }, "Escalated non-text message to human admin");
       continue;
     }
 
-    debouncer.enqueue(jid, lead.id, parsed.aiText);
+      debouncer.enqueue(jid, lead.id, parsed.aiText, accountId);
+    } finally {
+      if (dedupKey) {
+        processingWaMessageIds.delete(dedupKey);
+      }
+    }
   }
 }

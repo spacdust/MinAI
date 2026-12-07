@@ -1,4 +1,5 @@
 import { useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
+import { createPortal } from "react-dom";
 import {
   AlertTriangle,
   Bot,
@@ -21,6 +22,7 @@ import {
   Tag,
   Trash2,
   User,
+  UserCheck,
   UserPlus,
   Video,
   VideoOff,
@@ -43,17 +45,20 @@ import {
   LEAD_STATUS_TEXT_STYLES,
   SENDER_LABELS,
 } from "@/utils/labels";
-import type { Lead, LeadStatus, Message, WaLabel } from "@/types";
+import type { CrmContact, Lead, LeadStatus, Message, WaLabel } from "@/types";
 
 interface InboxPageProps {
   leads: Lead[];
+  crmContacts?: CrmContact[];
   waLabels: WaLabel[];
   onLeadUpdated: (lead: Lead) => void;
   onLeadDeleted: (leadId: number) => void;
   incomingMessage: { leadId: number; message: Message } | null;
+  focusedLeadId?: number | null;
+  onClearFocusedLead?: () => void;
 }
 
-type InboxFilter = "all" | "need_human" | "ai" | "paused";
+type InboxFilter = "all" | "need_human" | "ai" | "paused" | "followup" | "crm";
 
 const FUNNEL_STATUSES: LeadStatus[] = [
   "HISTORY_CHAT",
@@ -63,6 +68,7 @@ const FUNNEL_STATUSES: LeadStatus[] = [
   "CLOSING",
   "ORDERED",
   "NEED_HUMAN",
+  "CRM_NEED_HUMAN",
 ];
 
 function formatTime(iso: string): string {
@@ -73,17 +79,22 @@ function formatTime(iso: string): string {
 
 export function InboxPage({
   leads,
+  crmContacts = [],
   waLabels,
   onLeadUpdated,
   onLeadDeleted,
   incomingMessage,
+  focusedLeadId,
+  onClearFocusedLead,
 }: InboxPageProps) {
   const { toast } = useToast();
   const [selectedLeadId, setSelectedLeadId] = useState<number | null>(leads[0]?.id ?? null);
   const [messages, setMessages] = useState<Message[]>([]);
+  const [messagesLeadId, setMessagesLeadId] = useState<number | null>(null);
   const [search, setSearch] = useState("");
   const [filter, setFilter] = useState<InboxFilter>("all");
   const [labelFilterId, setLabelFilterId] = useState<string>("ALL");
+  const [labelFilterDropdownOpen, setLabelFilterDropdownOpen] = useState(false);
   const [replyText, setReplyText] = useState("");
   const [sending, setSending] = useState(false);
 
@@ -94,6 +105,8 @@ export function InboxPage({
   const [statusDropdownOpen, setStatusDropdownOpen] = useState(false);
   const [menuOpen, setMenuOpen] = useState(false);
   const [confirmDelete, setConfirmDelete] = useState(false);
+  const [confirmSaveContact, setConfirmSaveContact] = useState(false);
+  const [savingContact, setSavingContact] = useState(false);
   const [previewImageUrl, setPreviewImageUrl] = useState<string | null>(null);
   const [pendingImageFile, setPendingImageFile] = useState<File | null>(null);
   const [pendingImagePreview, setPendingImagePreview] = useState<string | null>(null);
@@ -102,8 +115,12 @@ export function InboxPage({
 
   const fileInputRef = useRef<HTMLInputElement | null>(null);
   const messagesContainerRef = useRef<HTMLDivElement | null>(null);
-  const scrollPositionsRef = useRef<Map<number, number>>(new Map());
+  const messagesInnerRef = useRef<HTMLDivElement | null>(null);
+  const messagesCacheRef = useRef<Map<number, Message[]>>(new Map());
+  const scrollPositionsRef = useRef<Map<number, { top: number; atBottom: boolean }>>(new Map());
   const restoredForLeadRef = useRef<number | null>(null);
+  const isRestoringScrollRef = useRef(false);
+  const restoreTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
   const bottomRef = useRef<HTMLDivElement | null>(null);
 
   const selectedLead = useMemo(
@@ -111,13 +128,43 @@ export function InboxPage({
     [leads, selectedLeadId]
   );
 
+  const { crmLeadIdSet, crmPhoneSet } = useMemo(() => {
+    const idSet = new Set<number>();
+    const phoneSet = new Set<string>();
+    for (const c of crmContacts) {
+      if (c.lead_id) idSet.add(c.lead_id);
+      const digits = c.phone.replace(/\D/g, "");
+      if (digits) phoneSet.add(digits);
+    }
+    return { crmLeadIdSet: idSet, crmPhoneSet: phoneSet };
+  }, [crmContacts]);
+
   const filteredLeads = useMemo(() => {
     const q = search.trim().toLowerCase();
     return leads.filter((l) => {
       if (!l.last_message_preview) return false;
-      if (filter === "need_human" && l.status !== "NEED_HUMAN") return false;
+      if (
+        filter === "need_human" &&
+        l.status !== "NEED_HUMAN" &&
+        l.status !== "CRM_NEED_HUMAN"
+      ) {
+        return false;
+      }
       if (filter === "ai" && l.is_paused) return false;
       if (filter === "paused" && !l.is_paused) return false;
+      if (
+        filter === "followup" &&
+        (l.followup_step ?? 0) === 0 &&
+        (Boolean(l.is_paused) || !["NEW_LEAD", "ASKING", "INTERESTED", "CLOSING"].includes(l.status))
+      ) {
+        return false;
+      }
+      if (filter === "crm") {
+        const digits = l.phone.replace(/\D/g, "");
+        if (!crmLeadIdSet.has(l.id) && !(digits && crmPhoneSet.has(digits))) {
+          return false;
+        }
+      }
       if (labelFilterId !== "ALL" && !(l.labels ?? []).some((lb) => lb.id === labelFilterId)) {
         return false;
       }
@@ -129,7 +176,17 @@ export function InboxPage({
         (l.ad_title ?? "").toLowerCase().includes(q)
       );
     });
-  }, [leads, search, filter, labelFilterId]);
+  }, [leads, search, filter, labelFilterId, crmLeadIdSet, crmPhoneSet]);
+
+  useEffect(() => {
+    if (focusedLeadId) {
+      setSelectedLeadId(focusedLeadId);
+      setFilter("all");
+      setLabelFilterId("ALL");
+      setSearch("");
+      onClearFocusedLead?.();
+    }
+  }, [focusedLeadId, onClearFocusedLead]);
 
   useEffect(() => {
     if (!selectedLeadId && leads.length > 0) {
@@ -141,11 +198,13 @@ export function InboxPage({
   }, [leads, selectedLeadId]);
 
   useEffect(() => {
+    let cancelled = false;
     restoredForLeadRef.current = null;
     setEditingName(false);
     setLabelsDropdownOpen(false);
     setMenuOpen(false);
     setConfirmDelete(false);
+    setConfirmSaveContact(false);
     setPendingImageFile(null);
     setPendingImagePreview((prev) => {
       if (prev) URL.revokeObjectURL(prev);
@@ -154,34 +213,76 @@ export function InboxPage({
     setImageCaption("");
     if (!selectedLeadId) {
       setMessages([]);
+      setMessagesLeadId(null);
       return;
     }
+
+    const cached = messagesCacheRef.current.get(selectedLeadId);
+    if (cached) {
+      setMessages(cached);
+      setMessagesLeadId(selectedLeadId);
+    } else {
+      setMessages([]);
+      setMessagesLeadId(null);
+    }
+
     void api
       .getLeadMessages(selectedLeadId)
-      .then((res) => setMessages(res.messages))
-      .catch((err) =>
+      .then((res) => {
+        if (cancelled) return;
+        messagesCacheRef.current.set(selectedLeadId, res.messages);
+        setMessages(res.messages);
+        setMessagesLeadId(selectedLeadId);
+      })
+      .catch((err) => {
+        if (cancelled) return;
         toast({
           type: "error",
           title: "Gagal memuat percakapan",
           description: err instanceof Error ? err.message : undefined,
-        })
-      );
+        });
+      });
 
     const socket = getSocket();
     const onReconnect = () => {
       void api
         .getLeadMessages(selectedLeadId)
-        .then((res) => setMessages(res.messages))
+        .then((res) => {
+          if (cancelled) return;
+          messagesCacheRef.current.set(selectedLeadId, res.messages);
+          setMessages(res.messages);
+          setMessagesLeadId(selectedLeadId);
+        })
         .catch(() => {});
     };
+    const onDataCleared = () => {
+      messagesCacheRef.current.clear();
+      scrollPositionsRef.current.clear();
+      setMessages([]);
+      setMessagesLeadId(null);
+      setSelectedLeadId(null);
+    };
     socket.on("connect", onReconnect);
+    socket.on("data:cleared", onDataCleared);
     return () => {
+      cancelled = true;
       socket.off("connect", onReconnect);
+      socket.off("data:cleared", onDataCleared);
     };
   }, [selectedLeadId, toast]);
 
   useEffect(() => {
-    if (!incomingMessage || incomingMessage.leadId !== selectedLeadId) return;
+    if (!incomingMessage) return;
+    const cached = messagesCacheRef.current.get(incomingMessage.leadId);
+    if (cached) {
+      const idx = cached.findIndex((m) => m.id === incomingMessage.message.id);
+      const nextCached =
+        idx !== -1
+          ? cached.map((m, i) => (i === idx ? incomingMessage.message : m))
+          : [...cached, incomingMessage.message];
+      messagesCacheRef.current.set(incomingMessage.leadId, nextCached);
+    }
+    if (incomingMessage.leadId !== selectedLeadId) return;
     setMessages((prev) => {
       const idx = prev.findIndex((m) => m.id === incomingMessage.message.id);
       if (idx !== -1) {
@@ -195,11 +296,28 @@ export function InboxPage({
 
   useLayoutEffect(() => {
     const container = messagesContainerRef.current;
-    if (!container || !selectedLeadId || messages.length === 0) return;
+    if (!container || !selectedLeadId || messagesLeadId !== selectedLeadId) return;
 
     if (restoredForLeadRef.current !== selectedLeadId) {
-      const savedTop = scrollPositionsRef.current.get(selectedLeadId);
-      container.scrollTop = savedTop !== undefined ? savedTop : container.scrollHeight;
+      const saved = scrollPositionsRef.current.get(selectedLeadId);
+      const applySavedScroll = () => {
+        const el = messagesContainerRef.current;
+        if (!el) return;
+        if (!saved || saved.atBottom) {
+          el.scrollTop = el.scrollHeight;
+        } else {
+          el.scrollTop = saved.top;
+        }
+      };
+
+      isRestoringScrollRef.current = true;
+      if (restoreTimerRef.current) clearTimeout(restoreTimerRef.current);
+      restoreTimerRef.current = setTimeout(() => {
+        isRestoringScrollRef.current = false;
+      }, 450);
+
+      applySavedScroll();
+      requestAnimationFrame(applySavedScroll);
       restoredForLeadRef.current = selectedLeadId;
       return;
     }
@@ -209,7 +327,25 @@ export function InboxPage({
     if (distanceFromBottom < 140) {
       bottomRef.current?.scrollIntoView({ behavior: "smooth" });
     }
-  }, [messages.length, selectedLeadId]);
+  }, [messages.length, messagesLeadId, selectedLeadId]);
+
+  useEffect(() => {
+    const inner = messagesInnerRef.current;
+    const container = messagesContainerRef.current;
+    if (!inner || !container || !selectedLeadId) return;
+
+    const observer = new ResizeObserver(() => {
+      if (!isRestoringScrollRef.current) return;
+      const saved = scrollPositionsRef.current.get(selectedLeadId);
+      if (!saved || saved.atBottom) {
+        container.scrollTop = container.scrollHeight;
+      } else {
+        container.scrollTop = saved.top;
+      }
+    });
+    observer.observe(inner);
+    return () => observer.disconnect();
+  }, [selectedLeadId, messagesLeadId]);
 
   const handleTogglePause = async () => {
     if (!selectedLead) return;
@@ -263,9 +399,11 @@ export function InboxPage({
 
   const handleSaveContact = async () => {
     if (!selectedLead) return;
+    setSavingContact(true);
     try {
       const res = await api.saveLeadContact(selectedLead.id);
       onLeadUpdated(res.lead);
+      setConfirmSaveContact(false);
       toast({
         type: "success",
         title: "Kontak disimpan ke WhatsApp",
@@ -277,6 +415,8 @@ export function InboxPage({
         title: "Gagal menyimpan kontak WA",
         description: err instanceof Error ? err.message : undefined,
       });
+    } finally {
+      setSavingContact(false);
     }
   };
 
@@ -289,7 +429,7 @@ export function InboxPage({
     } catch (err) {
       toast({
         type: "error",
-        title: "Gagal memperbarui daftar chat",
+        title: "Gagal memperbarui label chat",
         description: err instanceof Error ? err.message : undefined,
       });
     }
@@ -400,13 +540,15 @@ export function InboxPage({
               className="pl-8"
             />
           </div>
-          <div className="flex flex-wrap gap-1">
+          <div className="grid grid-cols-3 gap-1.5">
             {(
               [
                 { id: "all", label: "Semua" },
                 { id: "need_human", label: "Butuh Admin" },
                 { id: "ai", label: "AI" },
                 { id: "paused", label: "Dijeda" },
+                { id: "followup", label: "Follow-Up" },
+                { id: "crm", label: "CRM" },
               ] as const
             ).map((f) => (
               <button
@@ -414,30 +556,103 @@ export function InboxPage({
                 type="button"
                 onClick={() => setFilter(f.id)}
                 className={cn(
-                  "rounded-md px-2 py-1 text-[11px] font-medium transition-colors",
+                  "rounded-md px-2 py-1.5 text-center text-[11px] font-medium transition-colors",
                   filter === f.id
-                    ? "bg-primary text-primary-foreground"
-                    : "bg-secondary text-muted-foreground hover:text-foreground"
+                    ? "bg-primary text-primary-foreground shadow-xs"
+                    : "bg-secondary/80 text-muted-foreground hover:bg-secondary hover:text-foreground"
                 )}
               >
                 {f.label}
               </button>
             ))}
           </div>
-          {waLabels.length > 0 && (
-            <select
-              value={labelFilterId}
-              onChange={(e) => setLabelFilterId(e.target.value)}
-              className="h-7 w-full rounded-md border border-input bg-background px-2 text-[11px] font-medium focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring"
-            >
-              <option value="ALL">Semua Daftar WA</option>
-              {waLabels.map((lb) => (
-                <option key={lb.id} value={lb.id}>
-                  Daftar: {lb.name}
-                </option>
-              ))}
-            </select>
-          )}
+          {waLabels.length > 0 && (() => {
+            const activeLabel = waLabels.find((lb) => lb.id === labelFilterId) ?? null;
+            return (
+              <div className="relative">
+                <button
+                  type="button"
+                  onClick={() => setLabelFilterDropdownOpen((v) => !v)}
+                  className="flex h-8 w-full items-center justify-between gap-2 rounded-md border border-input bg-background px-2.5 text-xs font-medium transition-colors hover:bg-accent/40 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring"
+                >
+                  <span className="flex min-w-0 items-center gap-2">
+                    {activeLabel ? (
+                      <span
+                        className="h-2.5 w-2.5 shrink-0 rounded-full"
+                        style={{ backgroundColor: getLabelColorHex(activeLabel.color) }}
+                      />
+                    ) : (
+                      <Tag className="h-3.5 w-3.5 shrink-0 text-muted-foreground" />
+                    )}
+                    <span className="truncate">
+                      {activeLabel ? activeLabel.name : "Semua Label WA"}
+                    </span>
+                  </span>
+                  <ChevronDown
+                    className={cn(
+                      "h-3.5 w-3.5 shrink-0 text-muted-foreground transition-transform",
+                      labelFilterDropdownOpen && "rotate-180"
+                    )}
+                  />
+                </button>
+
+                {labelFilterDropdownOpen && (
+                  <>
+                    <div
+                      className="fixed inset-0 z-20"
+                      onClick={() => setLabelFilterDropdownOpen(false)}
+                    />
+                    <div className="absolute left-0 right-0 top-9 z-30 max-h-60 overflow-y-auto rounded-lg border border-border bg-card p-1 text-card-foreground shadow-xl">
+                      <button
+                        type="button"
+                        onClick={() => {
+                          setLabelFilterId("ALL");
+                          setLabelFilterDropdownOpen(false);
+                        }}
+                        className={cn(
+                          "flex w-full items-center justify-between rounded-md px-2.5 py-1.5 text-left text-xs transition-colors hover:bg-accent",
+                          labelFilterId === "ALL" && "bg-primary/10 font-medium text-primary"
+                        )}
+                      >
+                        <span className="flex items-center gap-2">
+                          <Tag className="h-3 w-3 text-muted-foreground" />
+                          Semua Label WA
+                        </span>
+                        {labelFilterId === "ALL" && <Check className="h-3.5 w-3.5 text-primary" />}
+                      </button>
+
+                      {waLabels.map((lb) => {
+                        const selected = labelFilterId === lb.id;
+                        return (
+                          <button
+                            key={lb.id}
+                            type="button"
+                            onClick={() => {
+                              setLabelFilterId(lb.id);
+                              setLabelFilterDropdownOpen(false);
+                            }}
+                            className={cn(
+                              "flex w-full items-center justify-between rounded-md px-2.5 py-1.5 text-left text-xs transition-colors hover:bg-accent",
+                              selected && "bg-primary/10 font-medium text-primary"
+                            )}
+                          >
+                            <span className="flex min-w-0 items-center gap-2">
+                              <span
+                                className="h-2.5 w-2.5 shrink-0 rounded-full"
+                                style={{ backgroundColor: getLabelColorHex(lb.color) }}
+                              />
+                              <span className="truncate">{lb.name}</span>
+                            </span>
+                            {selected && <Check className="h-3.5 w-3.5 shrink-0 text-primary" />}
+                          </button>
+                        );
+                      })}
+                    </div>
+                  </>
+                )}
+              </div>
+            );
+          })()}
         </div>
 
         <div className="flex-1 divide-y divide-border overflow-y-auto">
@@ -452,6 +667,8 @@ export function InboxPage({
               const displayName = lead.custom_name || lead.push_name || lead.phone;
               const waitingReply = lead.last_sender === "customer";
               const needHuman = lead.status === "NEED_HUMAN";
+              const crmNeedHuman = lead.status === "CRM_NEED_HUMAN";
+              const anyNeedHuman = needHuman || crmNeedHuman;
               return (
                 <button
                   key={lead.id}
@@ -461,15 +678,25 @@ export function InboxPage({
                     "flex w-full items-start gap-3 p-3 text-left transition-colors hover:bg-accent/60",
                     needHuman &&
                       "border-l-[3px] border-l-rose-500 bg-rose-50/45 hover:bg-rose-50/80 dark:bg-rose-950/20 dark:hover:bg-rose-950/35",
-                    active && (needHuman ? "bg-rose-100/60 dark:bg-rose-950/40" : "bg-primary/10")
+                    crmNeedHuman &&
+                      "border-l-[3px] border-l-orange-500 bg-orange-50/45 hover:bg-orange-50/80 dark:bg-orange-950/20 dark:hover:bg-orange-950/35",
+                    active &&
+                      (needHuman
+                        ? "bg-rose-100/60 dark:bg-rose-950/40"
+                        : crmNeedHuman
+                          ? "bg-orange-100/60 dark:bg-orange-950/40"
+                          : "bg-primary/10")
                   )}
                 >
                   <div className="relative shrink-0">
                     <LeadAvatar name={displayName} avatarUrl={lead.avatar_url} />
-                    {needHuman ? (
+                    {anyNeedHuman ? (
                       <span
-                        title="Butuh Admin"
-                        className="absolute -right-0.5 -top-0.5 h-3 w-3 rounded-full border-2 border-card bg-rose-500"
+                        title={crmNeedHuman ? "CRM Butuh Admin" : "Butuh Admin"}
+                        className={cn(
+                          "absolute -right-0.5 -top-0.5 h-3 w-3 rounded-full border-2 border-card",
+                          crmNeedHuman ? "bg-orange-500" : "bg-rose-500"
+                        )}
                       />
                     ) : waitingReply ? (
                       <span
@@ -480,7 +707,17 @@ export function InboxPage({
                   </div>
                   <div className="min-w-0 flex-1">
                     <div className="flex items-center justify-between gap-2">
-                      <span className="truncate text-sm font-medium">{displayName}</span>
+                      <div className="flex min-w-0 items-center gap-1.5">
+                        <span className="truncate text-sm font-medium">{displayName}</span>
+                        {lead.contact_saved_at ? (
+                          <span
+                            title="Kontak sudah tersimpan di WhatsApp"
+                            className="inline-flex shrink-0 items-center text-emerald-600 dark:text-emerald-400"
+                          >
+                            <UserCheck className="h-3.5 w-3.5" />
+                          </span>
+                        ) : null}
+                      </div>
                       <div className="flex shrink-0 items-center gap-1">
                         {(lead.followup_step ?? 0) > 0 && (
                           <span
@@ -637,6 +874,25 @@ export function InboxPage({
                           Follow-Up #{selectedLead.followup_step}
                         </span>
                       )}
+                      {selectedLead.contact_saved_at ? (
+                        <span
+                          title="Kontak sudah tersimpan ke WhatsApp"
+                          className="inline-flex items-center gap-1 rounded-md bg-emerald-500/10 px-1.5 py-0.5 text-[10px] font-semibold text-emerald-700 dark:text-emerald-400"
+                        >
+                          <Check className="h-3 w-3" />
+                          Kontak Tersimpan
+                        </span>
+                      ) : (
+                        <button
+                          type="button"
+                          onClick={() => setConfirmSaveContact(true)}
+                          title="Klik untuk simpan kontak ke WhatsApp"
+                          className="inline-flex items-center gap-1 rounded-md border border-border bg-secondary/40 px-1.5 py-0.5 text-[10px] font-medium text-muted-foreground transition-colors hover:bg-secondary hover:text-foreground"
+                        >
+                          <UserPlus className="h-3 w-3" />
+                          Belum Tersimpan
+                        </button>
+                      )}
                     </div>
                   )}
                   <p className="text-xs text-muted-foreground">
@@ -650,7 +906,7 @@ export function InboxPage({
               </div>
 
               <div className="flex flex-wrap items-center gap-2">
-                {/* Dropdown Daftar WA (mirip WA Web) */}
+                {/* Dropdown Label WA (mirip WA Web) */}
                 <div className="relative">
                   <Button
                     type="button"
@@ -660,7 +916,7 @@ export function InboxPage({
                     className="h-8 gap-1.5 text-xs"
                   >
                     <Tag className="h-3.5 w-3.5 text-primary" />
-                    <span>Daftar</span>
+                    <span>Label</span>
                     {(selectedLead.labels ?? []).length > 0 && (
                       <Badge variant="secondary" className="h-4 px-1 text-[10px]">
                         {(selectedLead.labels ?? []).length}
@@ -678,7 +934,7 @@ export function InboxPage({
                         <div className="max-h-56 space-y-0.5 overflow-y-auto">
                           {waLabels.length === 0 ? (
                             <p className="px-2 py-3 text-center text-xs text-muted-foreground">
-                              Belum ada daftar.
+                              Belum ada label.
                             </p>
                           ) : (
                             waLabels.map((lb) => {
@@ -720,7 +976,7 @@ export function InboxPage({
                             className="flex w-full items-center gap-2 rounded-md px-2.5 py-1.5 text-left text-xs font-medium text-primary hover:bg-accent"
                           >
                             <Plus className="h-3.5 w-3.5" />
-                            Daftar baru / Kelola daftar
+                            Label baru / Kelola label
                           </button>
                         </div>
                       </div>
@@ -841,7 +1097,7 @@ export function InboxPage({
                           type="button"
                           onClick={() => {
                             setMenuOpen(false);
-                            void handleSaveContact();
+                            setConfirmSaveContact(true);
                           }}
                           className="flex w-full items-center gap-2 rounded-md px-2.5 py-1.5 text-left text-xs font-medium hover:bg-accent"
                         >
@@ -868,55 +1124,131 @@ export function InboxPage({
               </div>
             </header>
 
-            {confirmDelete && (
-              <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/50 p-4">
-                <div className="w-full max-w-sm rounded-xl border border-border bg-card p-5 text-card-foreground shadow-xl">
-                  <div className="flex items-start gap-3">
-                    <div className="rounded-full bg-destructive/10 p-2 text-destructive">
-                      <Trash2 className="h-5 w-5" />
+            {confirmSaveContact &&
+              createPortal(
+                <div
+                  className="fixed inset-0 z-50 flex items-center justify-center bg-black/50 p-4 backdrop-blur-[2px]"
+                  onClick={() => !savingContact && setConfirmSaveContact(false)}
+                >
+                  <div
+                    className="w-full max-w-sm rounded-xl border border-border bg-card p-5 text-card-foreground shadow-xl"
+                    onClick={(e) => e.stopPropagation()}
+                  >
+                    <div className="flex items-start gap-3">
+                      <div className="rounded-full bg-primary/10 p-2 text-primary">
+                        <UserPlus className="h-5 w-5" />
+                      </div>
+                      <div className="space-y-1">
+                        <h4 className="text-sm font-semibold">
+                          {selectedLead.contact_saved_at
+                            ? "Perbarui Kontak di WhatsApp?"
+                            : "Simpan Kontak ke WhatsApp?"}
+                        </h4>
+                        <p className="text-xs text-muted-foreground">
+                          Kontak{" "}
+                          <span className="font-semibold text-foreground">
+                            {selectedLead.custom_name || selectedLead.push_name || selectedLead.phone}
+                          </span>{" "}
+                          (<span className="font-mono">{selectedLead.phone}</span>) akan disimpan ke buku kontak WhatsApp perangkat utama.
+                        </p>
+                      </div>
                     </div>
-                    <div className="space-y-1">
-                      <h4 className="text-sm font-semibold">Hapus Chat Permanen?</h4>
-                      <p className="text-xs text-muted-foreground">
-                        Seluruh riwayat percakapan dan data prospek{" "}
-                        <span className="font-semibold text-foreground">
-                          {selectedLead.custom_name || selectedLead.push_name || selectedLead.phone}
-                        </span>{" "}
-                        akan dihapus permanen dan tidak bisa dikembalikan.
-                      </p>
+                    <div className="mt-5 flex justify-end gap-2">
+                      <Button
+                        type="button"
+                        size="sm"
+                        variant="outline"
+                        disabled={savingContact}
+                        onClick={() => setConfirmSaveContact(false)}
+                      >
+                        Batal
+                      </Button>
+                      <Button
+                        type="button"
+                        size="sm"
+                        disabled={savingContact}
+                        onClick={() => void handleSaveContact()}
+                      >
+                        {savingContact ? "Menyimpan..." : "Ya, Simpan ke WA"}
+                      </Button>
                     </div>
                   </div>
-                  <div className="mt-5 flex justify-end gap-2">
-                    <Button
-                      type="button"
-                      size="sm"
-                      variant="outline"
-                      onClick={() => setConfirmDelete(false)}
-                    >
-                      Batal
-                    </Button>
-                    <Button
-                      type="button"
-                      size="sm"
-                      variant="destructive"
-                      onClick={() => void handleDeleteChat()}
-                    >
-                      Ya, Hapus Permanen
-                    </Button>
+                </div>,
+                document.body
+              )}
+
+            {confirmDelete &&
+              createPortal(
+                <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/50 p-4 backdrop-blur-[2px]">
+                  <div className="w-full max-w-sm rounded-xl border border-border bg-card p-5 text-card-foreground shadow-xl">
+                    <div className="flex items-start gap-3">
+                      <div className="rounded-full bg-destructive/10 p-2 text-destructive">
+                        <Trash2 className="h-5 w-5" />
+                      </div>
+                      <div className="space-y-1">
+                        <h4 className="text-sm font-semibold">Hapus Chat Permanen?</h4>
+                        <p className="text-xs text-muted-foreground">
+                          Seluruh riwayat percakapan dan data pelanggan{" "}
+                          <span className="font-semibold text-foreground">
+                            {selectedLead.custom_name || selectedLead.push_name || selectedLead.phone}
+                          </span>{" "}
+                          akan dihapus permanen dan tidak bisa dikembalikan.
+                        </p>
+                      </div>
+                    </div>
+                    <div className="mt-5 flex justify-end gap-2">
+                      <Button
+                        type="button"
+                        size="sm"
+                        variant="outline"
+                        onClick={() => setConfirmDelete(false)}
+                      >
+                        Batal
+                      </Button>
+                      <Button
+                        type="button"
+                        size="sm"
+                        variant="destructive"
+                        onClick={() => void handleDeleteChat()}
+                      >
+                        Ya, Hapus Permanen
+                      </Button>
+                    </div>
                   </div>
-                </div>
-              </div>
-            )}
+                </div>,
+                document.body
+              )}
 
             <div
               ref={messagesContainerRef}
+              onWheel={() => {
+                isRestoringScrollRef.current = false;
+              }}
+              onTouchStart={() => {
+                isRestoringScrollRef.current = false;
+              }}
               onScroll={(e) => {
-                if (selectedLeadId && restoredForLeadRef.current === selectedLeadId) {
-                  scrollPositionsRef.current.set(selectedLeadId, e.currentTarget.scrollTop);
+                if (
+                  !isRestoringScrollRef.current &&
+                  selectedLeadId &&
+                  messagesLeadId === selectedLeadId &&
+                  restoredForLeadRef.current === selectedLeadId
+                ) {
+                  const el = e.currentTarget;
+                  const distanceFromBottom = el.scrollHeight - el.scrollTop - el.clientHeight;
+                  scrollPositionsRef.current.set(selectedLeadId, {
+                    top: el.scrollTop,
+                    atBottom: distanceFromBottom < 40,
+                  });
                 }
               }}
-              className="flex-1 space-y-3 overflow-y-auto p-4"
+              className="flex-1 overflow-y-auto p-4"
             >
+              <div
+                ref={messagesInnerRef}
+                key={selectedLeadId ?? "empty"}
+                className="animate-page-enter space-y-3"
+              >
               {messages.map((m) => {
                 if (m.message_type === "call") {
                   const isMissed = m.content.toLowerCase().includes("tak terjawab");
@@ -1048,6 +1380,7 @@ export function InboxPage({
                 );
               })}
               <div ref={bottomRef} />
+              </div>
             </div>
 
             {selectedLead.is_paused ? (
@@ -1160,26 +1493,28 @@ export function InboxPage({
         labels={waLabels}
       />
 
-      {previewImageUrl && (
-        <div
-          className="fixed inset-0 z-50 flex items-center justify-center bg-black/80 p-4"
-          onClick={() => setPreviewImageUrl(null)}
-        >
-          <button
-            type="button"
+      {previewImageUrl &&
+        createPortal(
+          <div
+            className="fixed inset-0 z-50 flex items-center justify-center bg-black/80 p-4 backdrop-blur-[2px]"
             onClick={() => setPreviewImageUrl(null)}
-            className="absolute right-4 top-4 rounded-full bg-black/60 p-2 text-white hover:bg-black"
           >
-            <X className="h-5 w-5" />
-          </button>
-          <img
-            src={previewImageUrl}
-            alt="Pratinjau gambar"
-            className="max-h-[90vh] max-w-[90vw] rounded-lg object-contain"
-            onClick={(e) => e.stopPropagation()}
-          />
-        </div>
-      )}
+            <button
+              type="button"
+              onClick={() => setPreviewImageUrl(null)}
+              className="absolute right-4 top-4 rounded-full bg-black/60 p-2 text-white hover:bg-black"
+            >
+              <X className="h-5 w-5" />
+            </button>
+            <img
+              src={previewImageUrl}
+              alt="Pratinjau gambar"
+              className="max-h-[90vh] max-w-[90vw] rounded-lg object-contain shadow-2xl"
+              onClick={(e) => e.stopPropagation()}
+            />
+          </div>,
+          document.body
+        )}
     </div>
   );
 }

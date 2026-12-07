@@ -8,23 +8,25 @@
 
 ## Fitur Utama
 
-- **Kotak Masuk Real-Time**: Pantau dan balas chat WhatsApp pelanggan secara langsung (teks & media), lengkap dengan filter (**Semua**, **Butuh Admin**, **AI**, **Dijeda**), daftar/label WhatsApp, status prospek, serta ambil alih manual (*Jeda AI* / *Lanjutkan AI*).
-- **Balasan AI Berbasis Knowledge**: Bot AI menjawab pertanyaan pelanggan secara otomatis berdasarkan **Product Knowledge**, **FAQ**, **Aturan CS**, dan **Pemetaan Iklan FB** yang dapat diedit langsung dari dashboard.
+- **Multi-Nomor WhatsApp Terisolasi, Kode Pairing, & Salin Pengaturan**: Kelola 1 atau banyak nomor WhatsApp dalam 1 aplikasi dengan **1 API Key AI** bersama, sementara chat, data pelanggan, pesanan, label WA, follow-up, CRM, dan pengaturan bot terisolasi per nomor lewat **Account Switcher** di top bar. Mendukung login via **Scan QR Code**, **Kode Pairing (8 digit)**, serta fitur **Salin Pengaturan dari Akun Lain** kapan saja dari tab Pengaturan.
+- **Kotak Masuk Real-Time**: Pantau dan balas chat WhatsApp pelanggan secara langsung (teks & media), lengkap dengan filter cepat (**Semua**, **Butuh Admin**, **AI**, **Dijeda**, **Follow-Up**, **CRM**, **Iklan FB**), label WhatsApp, status prospek/CRM (`Butuh Admin` merah vs `CRM Butuh Admin` oranye), serta ambil alih manual (*Jeda AI* / *Lanjutkan AI*).
+- **Balasan AI Berbasis Knowledge**: Bot AI menjawab pertanyaan pelanggan secara otomatis berdasarkan **Product Knowledge**, **FAQ**, **Aturan CS** (otomatis sinkron dengan identitas **Nama CS Bot**), dan **Pemetaan Iklan FB** yang dapat diedit langsung dari dashboard.
 - **Otomatisasi Order & Eskalasi**:
   - Pencatatan pesanan otomatis ke database (`save_order`) dan pengalihan (*handover*) ke admin saat data order lengkap.
   - Eskalasi otomatis ke admin jika pelanggan mengajukan pertanyaan di luar *Product Knowledge* & FAQ atau mengirim media non-teks (opsional).
   - Opsi menggunakan nomor WhatsApp pelanggan secara otomatis pada format order.
-- **CRM Repeat Order (1–30 Hari) & Jam Kirim WIB**:
-  - Jadwal follow-up pelanggan bertahap hingga 30 hari setelah order/label pemicu (`auto_crm_require_label`), mendukung pesan manual maupun mode AI.
-  - Pengaturan **Jam Kirim CRM (WIB)** (default `08:00`–`21:00` WIB) serta antrean pengiriman prioritas (`sendQueue.ts`) yang selalu mendahulukan balasan aktif CS.
-  - Tambah kontak manual, sinkron dari pesanan, dan import/export **vCard (`.vcf`)** & **CSV**.
-- **Auto-Labeling Dinamis & Daftar WA**:
-  - Aturan auto-labeling fleksibel di **Pengaturan → Auto-Labeling** (berdasarkan kata kunci, status prospek, order tersimpan, atau layer Follow-Up/CRM), tersinkron dua arah dengan label WhatsApp Business.
-- **List Kontak & Full History Sync (Baileys)**:
-  - Halaman **List Kontak** dengan filter tanggal/status, ekspor CSV & `.vcf`, serta simpan kontak langsung ke WhatsApp.
+- **Follow-Up Prospek Terjadwal (Manual & AI)**:
+  - Follow-up bertahap untuk chat belum closing (maks 24 jam/layer, aktif 48 jam terakhir) dengan dukungan **lampiran gambar per layer**, **Jam Kirim WIB (format 24 jam)**, opsi **Lewati Chat Berlabel WA**, opsi **Reset Tahap Saat Dibalas**, tombol **Uji Preview AI**, serta **Kirim Sekarang / Jeda / Reset Tahap** langsung dari tabel Antrean ber-pagination.
+- **CRM Repeat Order (1–30 Hari), Skip Minggu, & Jam Kirim WIB**:
+  - Jadwal follow-up pelanggan bertahap hingga 30 hari setelah order/label pemicu (`auto_crm_require_label`), mendukung pesan manual maupun mode AI, lampiran gambar per layer, **Jam Kirim CRM (WIB 24 jam)**, opsi **Lewati Hari Minggu** (otomatis masuk antrean Senin), serta status **CRM Butuh Admin** (`CRM_NEED_HUMAN`) saat pelanggan CRM membalas.
+  - Sinkronisasi otomatis dari pesanan & label, ubah tahap per baris / massal, *quick chat drawer*, dan pagination.
+- **Auto-Labeling Dinamis & Label WA**:
+  - Aturan auto-labeling fleksibel di **Pengaturan → Auto-Labeling** (berdasarkan kata kunci, status, order ke-N / Repeat Order `RO 1..3`, layer Follow-Up/CRM, atau saat label WA dipasang) lengkap dengan preset 1-klik dan urut drag-and-drop, tersinkron dua arah dengan WhatsApp Business.
+- **Data Pelanggan & Profil Lengkap Customer**:
+  - Halaman **Data Pelanggan** dengan avatar WA, profil lengkap pelanggan (nama, no. WA, alamat, kota, email, catatan admin, total & riwayat pesanan, sumber iklan), pencarian hingga ke alamat/catatan, filter tanggal/status/label/simpan kontak, ekspor CSV & `.vcf`, serta simpan kontak langsung ke WhatsApp.
   - Opsi **Sinkronisasi Kontak & Riwayat Chat Penuh** saat scan QR tanpa memicu balasan AI.
-- **Live Sync Multi-Halaman**: Semua halaman (**Ringkasan**, **Inbox**, **List Kontak**, **CRM**, **Knowledge**, **Pengaturan**) tersinkron secara real-time via Socket.IO tanpa perlu refresh browser manual.
-- **Pengaturan Lengkap via Dashboard**: Konfigurasi API Key / Base URL / Model LLM (DeepSeek / OpenAI-compatible), perilaku bot, serta pairing **WhatsApp QR (Baileys)** dan backup ZIP langsung dari browser.
+- **Live Sync Multi-Halaman**: Semua halaman (**Ringkasan**, **Kotak Masuk**, **Data Pelanggan**, **Follow-Up**, **CRM**, **Produk & Aturan**, **Pengaturan**) tersinkron secara real-time via Socket.IO tanpa perlu refresh browser manual.
+- **Pengaturan Lengkap via Dashboard**: Konfigurasi API Key / Base URL / Model LLM (DeepSeek / OpenAI-compatible), perilaku bot, serta pairing **WhatsApp QR & Kode Pairing (Baileys)** dan backup ZIP langsung dari browser.
 
 ## Struktur Folder
 
