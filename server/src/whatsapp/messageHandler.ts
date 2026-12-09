@@ -17,6 +17,7 @@ import {
   sendWhatsAppText,
   wasSentByBot,
 } from "./client.js";
+import { notifyAccountAdmins } from "./adminNotify.js";
 import { applyAutoLabelRules } from "./autoLabeler.js";
 import { maybeAutoSaveLeadContact } from "./contactSync.js";
 import { MessageDebouncer, type DebouncedPayload } from "./debouncer.js";
@@ -224,7 +225,7 @@ function extractFacebookAdMetadata(
   }
 
   const lower = text.toLowerCase();
-  const { adsMapping } = getKnowledge();
+  const { adsMapping } = getKnowledge(accountId);
   for (const rule of adsMapping) {
     if (rule.keyword && lower.includes(rule.keyword.toLowerCase())) {
       return {
@@ -457,9 +458,12 @@ export async function handleIncomingMessages(
     ) {
       debouncer.clear(jid, accountId);
       const pauseMinutes = settingsRepo.getAutoPauseMinutes(accountId);
-      leadRepo.updateStatus(lead.id, "NEED_HUMAN");
+      const nextStatus = crmRepo.isCrmLead(lead.id, lead.phone, accountId)
+        ? "CRM_NEED_HUMAN"
+        : "NEED_HUMAN";
+      leadRepo.updateStatus(lead.id, nextStatus);
       const escalatedLead = leadRepo.setPaused(lead.id, true, pauseMinutes) ?? lead;
-      void applyAutoLabelRules(lead.id, "on_status", { status: "NEED_HUMAN" });
+      void applyAutoLabelRules(lead.id, "on_status", { status: nextStatus });
       const reason = `Pelanggan mengirim pesan non-teks (${parsed.displayText}) — dialihkan ke admin`;
 
       io.emit("lead:updated", { accountId, lead: escalatedLead });
@@ -470,13 +474,16 @@ export async function handleIncomingMessages(
         reason,
       });
 
-      if (env.adminPhones.length > 0 && getWaState(accountId).status === "connected") {
-        const adminJid = `${env.adminPhones[0]}@s.whatsapp.net`;
-        const notifText = `*[Eskalasi Pesan Non-Teks]*\nCustomer: ${lead.custom_name ?? lead.push_name ?? lead.phone} (${lead.phone})\nPesan: ${parsed.displayText}\nBot otomatis di-pause untuk nomor ini.`;
-        void sendWhatsAppText(adminJid, notifText, false, accountId).catch((err) =>
-          logger.warn({ err, accountId }, "Failed to notify admin WhatsApp on non-text escalation")
-        );
-      }
+      notifyAccountAdmins(
+        accountId,
+        "admin_notify_template_nontext",
+        {
+          nama: lead.custom_name ?? lead.push_name ?? lead.phone,
+          phone: lead.phone,
+          pesan: parsed.displayText,
+        },
+        "non-text escalation"
+      );
 
       logger.info({ accountId, jid, leadId: lead.id, messageType: parsed.messageType }, "Escalated non-text message to human admin");
       continue;

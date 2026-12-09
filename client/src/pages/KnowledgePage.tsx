@@ -16,6 +16,7 @@ import {
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
 import { Card, CardContent, CardHeader, CardTitle } from "@/components/ui/card";
+import { CustomSelect } from "@/components/ui/custom-select";
 import { Input } from "@/components/ui/input";
 import { SegmentedControl } from "@/components/ui/segmented-control";
 import { Switch } from "@/components/ui/switch";
@@ -62,8 +63,8 @@ export function KnowledgePage() {
     operatingHours: "",
   });
   const [rulesData, setRulesData] = useState<RulesData>({
-    storeName: "Super Durian",
-    csName: "Anin",
+    storeName: "Toko Anda",
+    csName: "Asisten CS",
     tone: "ramah-santai",
     greeting: "Kak",
     strictNoHallucination: true,
@@ -361,31 +362,32 @@ export function KnowledgePage() {
                                 ),
                               }))
                             }
-                            placeholder="Contoh: Durian Kupas Medan 900g"
+                            placeholder="Contoh: Paket Unggulan 500g"
                           />
                         </div>
                         <div className="space-y-1">
                           <label className="text-xs font-medium">Status Stok</label>
-                          <select
+                          <CustomSelect
                             value={p.stockStatus}
-                            onChange={(e) =>
+                            onChange={(val) =>
                               setProductsData((prev) => ({
                                 ...prev,
                                 products: prev.products.map((item) =>
                                   item.id === p.id
                                     ? {
                                         ...item,
-                                        stockStatus: e.target.value as "Tersedia" | "Habis",
+                                        stockStatus: val as "Tersedia" | "Habis",
                                       }
                                     : item
                                 ),
                               }))
                             }
-                            className="flex h-9 w-full rounded-md border border-input bg-background px-3 py-1 text-sm"
-                          >
-                            <option value="Tersedia">Tersedia</option>
-                            <option value="Habis">Habis</option>
-                          </select>
+                            className="h-9 w-full px-3 text-sm"
+                            options={[
+                              { value: "Tersedia", label: "Tersedia" },
+                              { value: "Habis", label: "Habis" },
+                            ]}
+                          />
                         </div>
                         {(p.variants ?? []).length === 0 ? (
                           <>
@@ -485,7 +487,7 @@ export function KnowledgePage() {
                             {(p.variants ?? []).map((v) => (
                               <div
                                 key={v.id}
-                                className="grid grid-cols-1 gap-2 rounded-md border border-border bg-background p-2 sm:grid-cols-[1.3fr_1fr_1fr_auto_auto]"
+                                className="grid grid-cols-1 gap-2 rounded-md border border-border bg-background p-2.5 md:grid-cols-12"
                               >
                                 <Input
                                   value={v.name}
@@ -505,7 +507,7 @@ export function KnowledgePage() {
                                     }))
                                   }
                                   placeholder="Nama varian (mis. 500gr / Pedas)"
-                                  className="h-8 text-xs"
+                                  className="h-8 text-xs md:col-span-4"
                                 />
                                 <Input
                                   value={v.normalPrice}
@@ -525,7 +527,7 @@ export function KnowledgePage() {
                                     }))
                                   }
                                   placeholder="Harga normal (Rp ...)"
-                                  className="h-8 text-xs"
+                                  className="h-8 text-xs md:col-span-3"
                                 />
                                 <Input
                                   value={v.promoPrice}
@@ -545,42 +547,45 @@ export function KnowledgePage() {
                                     }))
                                   }
                                   placeholder="Promo (opsional)"
-                                  className="h-8 text-xs"
+                                  className="h-8 text-xs md:col-span-3"
                                 />
-                                <select
-                                  value={v.stockStatus}
-                                  onChange={(e) =>
-                                    setProductsData((prev) => ({
-                                      ...prev,
-                                      products: prev.products.map((item) =>
-                                        item.id === p.id
-                                          ? {
-                                              ...item,
-                                              variants: (item.variants ?? []).map((vr) =>
-                                                vr.id === v.id
-                                                  ? { ...vr, stockStatus: e.target.value as "Tersedia" | "Habis" }
-                                                  : vr
-                                              ),
-                                            }
-                                          : item
-                                      ),
-                                    }))
-                                  }
-                                  className="h-8 rounded-md border border-input bg-background px-2 text-xs"
-                                >
-                                  <option value="Tersedia">Tersedia</option>
-                                  <option value="Habis">Habis</option>
-                                </select>
-                                <Button
-                                  type="button"
-                                  size="icon"
-                                  variant="ghost"
-                                  title="Hapus varian"
-                                  className="h-8 w-8 text-destructive hover:bg-destructive/10 hover:text-destructive"
-                                  onClick={() =>
-                                    setProductsData((prev) => ({
-                                      ...prev,
-                                      products: prev.products.map((item) =>
+                                <div className="flex items-center justify-between gap-1.5 md:col-span-2">
+                                  <CustomSelect
+                                    value={v.stockStatus}
+                                    onChange={(val) =>
+                                      setProductsData((prev) => ({
+                                        ...prev,
+                                        products: prev.products.map((item) =>
+                                          item.id === p.id
+                                            ? {
+                                                ...item,
+                                                variants: (item.variants ?? []).map((vr) =>
+                                                  vr.id === v.id
+                                                    ? { ...vr, stockStatus: val as "Tersedia" | "Habis" }
+                                                    : vr
+                                                ),
+                                              }
+                                            : item
+                                        ),
+                                      }))
+                                    }
+                                    className="flex-1"
+                                    options={[
+                                      { value: "Tersedia", label: "Tersedia" },
+                                      { value: "Habis", label: "Habis" },
+                                    ]}
+                                  />
+                                  <Button
+                                    type="button"
+                                    size="icon"
+                                    variant="ghost"
+                                    title="Hapus varian"
+                                    aria-label="Hapus varian"
+                                    className="h-8 w-8 shrink-0 text-destructive hover:bg-destructive/10 hover:text-destructive"
+                                    onClick={() =>
+                                      setProductsData((prev) => ({
+                                        ...prev,
+                                        products: prev.products.map((item) =>
                                         item.id === p.id
                                           ? {
                                               ...item,
@@ -593,6 +598,7 @@ export function KnowledgePage() {
                                 >
                                   <Trash2 className="h-3.5 w-3.5" />
                                 </Button>
+                                </div>
                               </div>
                             ))}
                           </div>
@@ -679,7 +685,7 @@ export function KnowledgePage() {
                           setProductsData((p) => ({ ...p, shippingArea: e.target.value }))
                         }
                         className="min-h-[64px]"
-                        placeholder="Contoh: Jabodetabek (Instant / Same Day), luar kota via ekspedisi dingin..."
+                        placeholder="Contoh: Jabodetabek / Seluruh Indonesia (Instant, Same Day, Reguler)..."
                       />
                     </div>
                     <div className="space-y-1">
@@ -700,7 +706,7 @@ export function KnowledgePage() {
                         onChange={(e) =>
                           setProductsData((p) => ({ ...p, operatingHours: e.target.value }))
                         }
-                        placeholder="Contoh: Setiap hari pukul 09.00 – 17.00 WIB"
+                        placeholder="Contoh: Setiap hari pukul 09.00 – 17.00"
                       />
                     </div>
                   </div>
@@ -708,13 +714,13 @@ export function KnowledgePage() {
               </div>
             ) : activeTab === "system-rules.md" ? (
               <div className="space-y-4">
-                <div className="grid gap-4 sm:grid-cols-2 lg:grid-cols-4">
+                <div className="grid gap-4 sm:grid-cols-2">
                   <div className="space-y-1">
                     <label className="text-xs font-medium">Nama Toko / Brand</label>
                     <Input
                       value={rulesData.storeName}
                       onChange={(e) => setRulesData((r) => ({ ...r, storeName: e.target.value }))}
-                      placeholder="Contoh: Super Durian"
+                      placeholder="Contoh: Nama Toko Anda"
                     />
                   </div>
                   <div className="space-y-1">
@@ -734,20 +740,21 @@ export function KnowledgePage() {
                   </div>
                   <div className="space-y-1">
                     <label className="text-xs font-medium">Gaya Bahasa</label>
-                    <select
+                    <CustomSelect
                       value={rulesData.tone}
-                      onChange={(e) =>
+                      onChange={(val) =>
                         setRulesData((r) => ({
                           ...r,
-                          tone: e.target.value as RulesData["tone"],
+                          tone: val as RulesData["tone"],
                         }))
                       }
-                      className="flex h-9 w-full rounded-md border border-input bg-background px-3 py-1 text-sm"
-                    >
-                      <option value="ramah-santai">Ramah &amp; Santai</option>
-                      <option value="semi-formal">Semi-Formal</option>
-                      <option value="formal">Formal / Profesional</option>
-                    </select>
+                      className="h-9 w-full px-3 text-sm"
+                      options={[
+                        { value: "ramah-santai", label: "Ramah & Santai" },
+                        { value: "semi-formal", label: "Semi-Formal" },
+                        { value: "formal", label: "Formal / Profesional" },
+                      ]}
+                    />
                   </div>
                 </div>
 
@@ -982,6 +989,12 @@ export function KnowledgePage() {
                   </Button>
                 </div>
 
+                {adsItems.length === 0 && (
+                  <div className="rounded-lg border border-dashed border-border p-6 text-center text-xs text-muted-foreground">
+                    Belum ada pemetaan iklan Facebook. Klik <strong>Tambah Campaign</strong> untuk mengaitkan kata kunci iklan pembuka dengan promo tertentu.
+                  </div>
+                )}
+
                 {adsItems.map((ad, idx) => (
                   <div
                     key={ad.id}
@@ -1029,7 +1042,7 @@ export function KnowledgePage() {
                               )
                             )
                           }
-                          placeholder="FB Ads - Promo Durian Kupas"
+                          placeholder="FB Ads - Promo Produk A"
                         />
                       </div>
                     </div>

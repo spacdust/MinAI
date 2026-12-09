@@ -2,6 +2,7 @@ import { useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
 import { createPortal } from "react-dom";
 import {
   AlertTriangle,
+  ArrowLeft,
   Bot,
   Check,
   ChevronDown,
@@ -38,6 +39,8 @@ import { getSocket } from "@/lib/socket";
 import { cn } from "@/lib/utils";
 import { api } from "@/services/api";
 import {
+  formatChatDateDivider,
+  getChatDateKey,
   getLabelColorHex,
   LEAD_STATUS_BADGE_STYLES,
   LEAD_STATUS_DOT_COLORS,
@@ -89,6 +92,7 @@ export function InboxPage({
 }: InboxPageProps) {
   const { toast } = useToast();
   const [selectedLeadId, setSelectedLeadId] = useState<number | null>(leads[0]?.id ?? null);
+  const [mobileShowChat, setMobileShowChat] = useState(false);
   const [messages, setMessages] = useState<Message[]>([]);
   const [messagesLeadId, setMessagesLeadId] = useState<number | null>(null);
   const [search, setSearch] = useState("");
@@ -181,6 +185,7 @@ export function InboxPage({
   useEffect(() => {
     if (focusedLeadId) {
       setSelectedLeadId(focusedLeadId);
+      setMobileShowChat(true);
       setFilter("all");
       setLabelFilterId("ALL");
       setSearch("");
@@ -527,20 +532,25 @@ export function InboxPage({
   };
 
   return (
-    <div className="flex h-[calc(100vh-7.5rem)] overflow-hidden rounded-lg border border-border bg-card shadow-xs">
+    <div className="flex h-[calc(100vh-7rem)] overflow-hidden rounded-lg border border-border bg-card shadow-xs">
       {/* Left: Lead List */}
-      <div className="flex w-80 shrink-0 flex-col border-r border-border">
-        <div className="space-y-2.5 border-b border-border p-3">
+      <div
+        className={cn(
+          "w-full shrink-0 flex-col border-r border-border lg:flex lg:w-76 xl:w-80",
+          mobileShowChat && selectedLead ? "hidden lg:flex" : "flex"
+        )}
+      >
+        <div className="space-y-2 border-b border-border p-2.5">
           <div className="relative">
-            <Search className="absolute left-2.5 top-2.5 h-4 w-4 text-muted-foreground" />
+            <Search className="absolute left-2.5 top-2 h-4 w-4 text-muted-foreground" />
             <Input
               value={search}
               onChange={(e) => setSearch(e.target.value)}
               placeholder="Cari nama, nomor, iklan..."
-              className="pl-8"
+              className="h-8 pl-8 text-xs"
             />
           </div>
-          <div className="grid grid-cols-3 gap-1.5">
+          <div className="grid grid-cols-3 gap-1">
             {(
               [
                 { id: "all", label: "Semua" },
@@ -556,7 +566,7 @@ export function InboxPage({
                 type="button"
                 onClick={() => setFilter(f.id)}
                 className={cn(
-                  "rounded-md px-2 py-1.5 text-center text-[11px] font-medium transition-colors",
+                  "rounded-md px-1.5 py-1 text-center text-[11px] font-medium transition-colors",
                   filter === f.id
                     ? "bg-primary text-primary-foreground shadow-xs"
                     : "bg-secondary/80 text-muted-foreground hover:bg-secondary hover:text-foreground"
@@ -673,7 +683,10 @@ export function InboxPage({
                 <button
                   key={lead.id}
                   type="button"
-                  onClick={() => setSelectedLeadId(lead.id)}
+                  onClick={() => {
+                    setSelectedLeadId(lead.id);
+                    setMobileShowChat(true);
+                  }}
                   className={cn(
                     "flex w-full items-start gap-3 p-3 text-left transition-colors hover:bg-accent/60",
                     needHuman &&
@@ -786,7 +799,10 @@ export function InboxPage({
 
       {/* Right: Conversation */}
       <div
-        className="relative flex flex-1 flex-col bg-secondary/20"
+        className={cn(
+          "relative min-w-0 flex-1 flex-col bg-secondary/20 lg:flex",
+          mobileShowChat && selectedLead ? "flex" : "hidden lg:flex"
+        )}
         onDragOver={(e) => {
           if (!selectedLead) return;
           e.preventDefault();
@@ -821,8 +837,16 @@ export function InboxPage({
           </div>
         ) : (
           <>
-            <header className="flex flex-wrap items-center justify-between gap-3 border-b border-border bg-card px-4 py-3">
-              <div className="flex items-center gap-3">
+            <header className="flex flex-wrap items-center justify-between gap-2 border-b border-border bg-card px-3 py-2.5 sm:px-4 sm:py-3">
+              <div className="flex min-w-0 items-center gap-2.5 sm:gap-3">
+                <button
+                  type="button"
+                  onClick={() => setMobileShowChat(false)}
+                  aria-label="Kembali ke daftar chat"
+                  className="rounded-lg border border-border bg-secondary/40 p-1.5 text-foreground hover:bg-accent lg:hidden"
+                >
+                  <ArrowLeft className="h-4 w-4" />
+                </button>
                 <LeadAvatar
                   name={selectedLead.custom_name || selectedLead.push_name || selectedLead.phone}
                   avatarUrl={selectedLead.avatar_url}
@@ -1249,7 +1273,18 @@ export function InboxPage({
                 key={selectedLeadId ?? "empty"}
                 className="animate-page-enter space-y-3"
               >
-              {messages.map((m) => {
+              {messages.map((m, idx) => {
+                const dateKey = getChatDateKey(m.created_at);
+                const prevDateKey = idx > 0 ? getChatDateKey(messages[idx - 1].created_at) : "";
+                const showDateDivider = Boolean(dateKey) && dateKey !== prevDateKey;
+                const dateDividerEl = showDateDivider ? (
+                  <div className="my-2 flex justify-center">
+                    <span className="rounded-full border border-border/70 bg-muted/85 px-3 py-0.5 text-[11px] font-medium text-muted-foreground shadow-2xs">
+                      {formatChatDateDivider(m.created_at)}
+                    </span>
+                  </div>
+                ) : null;
+
                 if (m.message_type === "call") {
                   const isMissed = m.content.toLowerCase().includes("tak terjawab");
                   const isAnswered = m.content.toLowerCase().includes("terjawab di");
@@ -1272,11 +1307,14 @@ export function InboxPage({
                       : "text-amber-500";
 
                   return (
-                    <div key={m.id} className="flex justify-center">
-                      <div className="inline-flex items-center gap-2 rounded-full border border-border bg-card px-3.5 py-1.5 text-xs text-muted-foreground shadow-2xs">
-                        <CallIcon className={cn("h-3.5 w-3.5", iconColor)} />
-                        <span>{m.content}</span>
-                        <span className="text-[10px] opacity-70">{formatTime(m.created_at)}</span>
+                    <div key={m.id} className="space-y-2">
+                      {dateDividerEl}
+                      <div className="flex justify-center">
+                        <div className="inline-flex items-center gap-2 rounded-full border border-border bg-card px-3.5 py-1.5 text-xs text-muted-foreground shadow-2xs">
+                          <CallIcon className={cn("h-3.5 w-3.5", iconColor)} />
+                          <span>{m.content}</span>
+                          <span className="text-[10px] opacity-70">{formatTime(m.created_at)}</span>
+                        </div>
                       </div>
                     </div>
                   );
@@ -1285,10 +1323,11 @@ export function InboxPage({
                 const isCustomer = m.sender_type === "customer";
                 const msgType = m.message_type ?? "text";
                 return (
-                  <div
-                    key={m.id}
-                    className={cn("flex", isCustomer ? "justify-start" : "justify-end")}
-                  >
+                  <div key={m.id} className="space-y-2">
+                    {dateDividerEl}
+                    <div
+                      className={cn("flex", isCustomer ? "justify-start" : "justify-end")}
+                    >
                     <div
                       className={cn(
                         "max-w-[75%] rounded-2xl px-3.5 py-2 text-sm shadow-2xs",
@@ -1376,6 +1415,7 @@ export function InboxPage({
                         <p className="whitespace-pre-wrap break-words leading-relaxed">{m.content}</p>
                       )}
                     </div>
+                    </div>
                   </div>
                 );
               })}
@@ -1384,18 +1424,11 @@ export function InboxPage({
             </div>
 
             {selectedLead.is_paused ? (
-              <div className="flex items-center justify-between border-t border-amber-500/30 bg-amber-500/10 px-4 py-2 text-xs text-amber-700 dark:text-amber-300">
+              <div className="flex items-center border-t border-amber-500/30 bg-amber-500/10 px-4 py-1.5 text-xs text-amber-700 dark:text-amber-300">
                 <span className="flex items-center gap-1.5 font-medium">
-                  <AlertTriangle className="h-3.5 w-3.5" />
+                  <AlertTriangle className="h-3.5 w-3.5 shrink-0" />
                   Mode Ambil Alih Admin aktif — AI sedang dijeda untuk nomor ini.
                 </span>
-                <button
-                  type="button"
-                  onClick={handleTogglePause}
-                  className="font-semibold underline hover:no-underline"
-                >
-                  Aktifkan AI
-                </button>
               </div>
             ) : null}
 

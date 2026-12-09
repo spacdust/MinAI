@@ -21,15 +21,28 @@ import {
   Search,
   Send,
   ShoppingBag,
+  Sparkles,
   Trash2,
   Users,
   X,
 } from "lucide-react";
 import { ChatQuickDrawer } from "@/components/ChatQuickDrawer";
+import { CrmCatalogPanel } from "@/components/CrmCatalogPanel";
 import { LeadAvatar } from "@/components/LeadAvatar";
+import {
+  ConversionFunnelCard,
+  DonutStatusChartCard,
+  LayerGroupedBarChart,
+} from "@/components/ui/analytics-charts";
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
 import { Card, CardContent, CardHeader, CardTitle } from "@/components/ui/card";
+import { CustomSelect } from "@/components/ui/custom-select";
+import {
+  DateRangeInlineInputs,
+  defaultCustomDateRange,
+  matchesCustomDateRange,
+} from "@/components/ui/date-range-control";
 import { Input } from "@/components/ui/input";
 import { SegmentedControl } from "@/components/ui/segmented-control";
 import { Switch } from "@/components/ui/switch";
@@ -53,28 +66,28 @@ const DEFAULT_CRM_LAYERS: CrmLayer[] = [
     id: "crm-1",
     delayDays: 1,
     mode: "manual",
-    message: "Halo Kak {nama} 😊 Paket duriannya sudah sampai dengan baik? Semoga suka ya Kak! 🙏🏻",
+    message: "Halo Kak {nama} 😊 Pesanannya sudah sampai dengan baik? Semoga suka ya Kak! 🙏🏻",
   },
   {
     id: "crm-2",
     delayDays: 5,
     mode: "manual",
     message:
-      "Halo Kak {nama}, stok durian kupas hari ini lagi bagus banget loh 🍈 Kalau mau repeat order kabari aja ya Kak!",
+      "Halo Kak {nama}, stok produk favorit hari ini lagi ready loh ✨ Kalau mau repeat order kabari aja ya Kak!",
   },
   {
     id: "crm-3",
     delayDays: 15,
     mode: "manual",
     message:
-      "Halo Kak {nama} 😊 Sudah 2 mingguan nih sejak order terakhir, ada rencana mau order durian lagi untuk keluarga?",
+      "Halo Kak {nama} 😊 Sudah 2 mingguan nih sejak order terakhir, ada rencana mau pesan lagi untuk keluarga?",
   },
   {
     id: "crm-4",
     delayDays: 30,
     mode: "manual",
     message:
-      "Halo Kak {nama}, kangen durian kupas Super Montong? Hari ini ready kirim Same Day & masih free ongkir Jabodetabek ya Kak 🚚✨",
+      "Halo Kak {nama}, kangen produk kami? Hari ini ready kirim cepat & ada promo menarik ya Kak 🚚✨",
   },
 ];
 
@@ -91,7 +104,8 @@ function formatCrmCountdown(
   autoCrmEnabled: boolean,
   hoursEnabled: boolean,
   startTime: string,
-  skipSunday = false
+  skipSunday = false,
+  tzOffsetHours = 7
 ): { text: string; ready: boolean } {
   if (!contact.crm_enabled) return { text: "Dijeda", ready: false };
   const step = contact.crm_step ?? 0;
@@ -106,16 +120,11 @@ function formatCrmCountdown(
   );
   if (Number.isNaN(baseMs)) return { text: "-", ready: false };
 
-  // Compute calendar date in WIB (Asia/Jakarta, UTC+7) + configured start hour
-  const parts = new Intl.DateTimeFormat("en-CA", {
-    timeZone: "Asia/Jakarta",
-    year: "numeric",
-    month: "2-digit",
-    day: "2-digit",
-  }).formatToParts(new Date(baseMs));
-  const y = Number(parts.find((p) => p.type === "year")?.value ?? 1970);
-  const m = Number(parts.find((p) => p.type === "month")?.value ?? 1);
-  const d = Number(parts.find((p) => p.type === "day")?.value ?? 1);
+  const tzMs = tzOffsetHours * 3_600_000;
+  const localBase = new Date(baseMs + tzMs);
+  const y = localBase.getUTCFullYear();
+  const m = localBase.getUTCMonth();
+  const d = localBase.getUTCDate();
 
   let startHour = 0;
   let startMin = 0;
@@ -125,15 +134,11 @@ function formatCrmCountdown(
     startMin = match ? Number(match[2]) : 0;
   }
 
-  // Convert target WIB date+time to UTC ms (WIB = UTC+7)
   let dueMs =
-    Date.UTC(y, m - 1, d, startHour - 7, startMin, 0) + rule.delayDays * 86_400_000;
+    Date.UTC(y, m, d, startHour, startMin, 0) - tzMs + rule.delayDays * 86_400_000;
 
   if (skipSunday) {
-    const isSunday = (ms: number) =>
-      new Intl.DateTimeFormat("en-US", { timeZone: "Asia/Jakarta", weekday: "short" }).format(
-        new Date(ms)
-      ) === "Sun";
+    const isSunday = (ms: number) => new Date(ms + tzMs).getUTCDay() === 0;
     if (isSunday(dueMs)) {
       dueMs += 86_400_000;
     } else if (dueMs <= nowMs && isSunday(nowMs)) {
@@ -144,7 +149,7 @@ function formatCrmCountdown(
 
   if (diffMs <= 0) {
     return {
-      text: autoCrmEnabled ? "Siap kirim (menunggu jam WIB/antrean)" : "Siap kirim (CRM nonaktif)",
+      text: autoCrmEnabled ? "Siap kirim (menunggu jam aktif/antrean)" : "Siap kirim (CRM nonaktif)",
       ready: true,
     };
   }
@@ -300,21 +305,29 @@ function CrmStepDropdown({
 
 export function CrmPage({ onOpenInInbox }: { onOpenInInbox?: (leadId: number) => void }) {
   const { toast } = useToast();
-  const [subTab, setSubTab] = useState<"dashboard" | "contacts" | "schedule">("dashboard");
+  const [subTab, setSubTab] = useState<"dashboard" | "contacts" | "schedule" | "catalog">(
+    "dashboard"
+  );
   const [drawerLeadId, setDrawerLeadId] = useState<number | null>(null);
   const [metricsRange, setMetricsRange] = useState<MetricsDateRange>("30d");
+  const [metricsStartDate, setMetricsStartDate] = useState(() => defaultCustomDateRange().startDate);
+  const [metricsEndDate, setMetricsEndDate] = useState(() => defaultCustomDateRange().endDate);
   const [metrics, setMetrics] = useState<CrmMetrics | null>(null);
+  const [crmLayerView, setCrmLayerView] = useState<"chart" | "table">("chart");
+  const [crmLogFilter, setCrmLogFilter] = useState<"all" | "converted" | "replied" | "sent">("all");
 
   // Contacts state
   const [contacts, setContacts] = useState<CrmContact[]>([]);
   const [search, setSearch] = useState("");
-  const [filter, setFilter] = useState<"active" | "completed" | "paused" | "all">("all");
+  const [filter, setFilter] = useState<"ready" | "active" | "completed" | "paused" | "all">("all");
   const [sortBy, setSortBy] = useState<
     "latest" | "oldest" | "next_due" | "name_asc" | "step_desc"
   >("latest");
   const [stepFilter, setStepFilter] = useState<string>("all");
   const [sourceFilter, setSourceFilter] = useState<"all" | "order" | "import" | "manual">("all");
-  const [dateFilter, setDateFilter] = useState<"all" | "today" | "7d" | "30d">("all");
+  const [dateFilter, setDateFilter] = useState<"all" | "today" | "7d" | "30d" | "custom">("all");
+  const [crmStartDate, setCrmStartDate] = useState(() => defaultCustomDateRange().startDate);
+  const [crmEndDate, setCrmEndDate] = useState(() => defaultCustomDateRange().endDate);
   const [crmPage, setCrmPage] = useState(1);
   const [crmPageSize, setCrmPageSize] = useState<number>(() => {
     const saved = Number(localStorage.getItem("minai_crm_page_size") ?? "25");
@@ -340,6 +353,18 @@ export function CrmPage({ onOpenInInbox }: { onOpenInInbox?: (leadId: number) =>
   const [autoCrmHoursEnabled, setAutoCrmHoursEnabled] = useState(true);
   const [autoCrmSkipSunday, setAutoCrmSkipSunday] = useState(false);
   const [autoCrmEscalateOnReply, setAutoCrmEscalateOnReply] = useState(true);
+  const [autoCrmResumeAi, setAutoCrmResumeAi] = useState(false);
+  const [autoCrmRepeatOrderMode, setAutoCrmRepeatOrderMode] = useState<
+    "confirm_existing" | "ask_full"
+  >("confirm_existing");
+  const [autoCrmAiGuideline, setAutoCrmAiGuideline] = useState("");
+  const [crmAiFallbackMessage, setCrmAiFallbackMessage] = useState(
+    "Halo Kak {nama} 😊 Apa kabar? Ada yang bisa kami bantu hari ini?"
+  );
+  const [crmMaxDaysAge, setCrmMaxDaysAge] = useState("35");
+  const [timezoneOffsetHours, setTimezoneOffsetHours] = useState(7);
+  const [crmCustomCatalogEnabled, setCrmCustomCatalogEnabled] = useState(false);
+  const [crmCustomCatalog, setCrmCustomCatalog] = useState("");
   const [crmStartTime, setCrmStartTime] = useState("08:00");
   const [crmEndTime, setCrmEndTime] = useState("21:00");
   const [waLabels, setWaLabels] = useState<WaLabel[]>([]);
@@ -348,6 +373,8 @@ export function CrmPage({ onOpenInInbox }: { onOpenInInbox?: (leadId: number) =>
   const [crmLayers, setCrmLayers] = useState<CrmLayer[]>(DEFAULT_CRM_LAYERS);
   const [savingRules, setSavingRules] = useState(false);
   const [uploadingLayerId, setUploadingLayerId] = useState<string | null>(null);
+  const [previewingLayerId, setPreviewingLayerId] = useState<string | null>(null);
+  const [layerPreviews, setLayerPreviews] = useState<Record<string, string>>({});
 
   const fetchContacts = useCallback(async () => {
     try {
@@ -360,6 +387,7 @@ export function CrmPage({ onOpenInInbox }: { onOpenInInbox?: (leadId: number) =>
 
   const crmTabCounts = useMemo(() => {
     const maxLayers = Math.max(1, crmLayers.length);
+    let ready = 0;
     let active = 0;
     let completed = 0;
     let paused = 0;
@@ -370,20 +398,71 @@ export function CrmPage({ onOpenInInbox }: { onOpenInInbox?: (leadId: number) =>
       } else if (step >= maxLayers) {
         completed += 1;
       } else {
-        active += 1;
+        const cd = formatCrmCountdown(
+          c,
+          crmLayers,
+          nowMs,
+          autoCrmEnabled,
+          autoCrmHoursEnabled,
+          crmStartTime,
+          autoCrmSkipSunday,
+          timezoneOffsetHours
+        );
+        if (cd.ready) {
+          ready += 1;
+        } else {
+          active += 1;
+        }
       }
     }
-    return { active, completed, paused, all: contacts.length };
-  }, [contacts, crmLayers.length]);
+    return { ready, active, completed, paused, all: contacts.length };
+  }, [
+    contacts,
+    crmLayers,
+    nowMs,
+    autoCrmEnabled,
+    autoCrmHoursEnabled,
+    crmStartTime,
+    autoCrmSkipSunday,
+    timezoneOffsetHours,
+  ]);
 
   const filteredContacts = useMemo(() => {
     const maxLayers = Math.max(1, crmLayers.length);
     const q = search.trim().toLowerCase();
-    const wibToday = new Date(nowMs + 7 * 3600_000).toISOString().slice(0, 10);
+    const tzMs = timezoneOffsetHours * 3_600_000;
+    const localToday = new Date(nowMs + tzMs).toISOString().slice(0, 10);
 
     const list = contacts.filter((c) => {
       const step = c.crm_step ?? 0;
-      if (filter === "active" && (!c.crm_enabled || step >= maxLayers)) return false;
+      if (filter === "ready") {
+        if (!c.crm_enabled || step >= maxLayers) return false;
+        const cd = formatCrmCountdown(
+          c,
+          crmLayers,
+          nowMs,
+          autoCrmEnabled,
+          autoCrmHoursEnabled,
+          crmStartTime,
+          autoCrmSkipSunday,
+          timezoneOffsetHours
+        );
+        if (!cd.ready) return false;
+      }
+      if (filter === "active") {
+        if (!c.crm_enabled || step >= maxLayers) return false;
+        const cd = formatCrmCountdown(
+          c,
+          crmLayers,
+          nowMs,
+          autoCrmEnabled,
+          autoCrmHoursEnabled,
+          crmStartTime,
+          autoCrmSkipSunday,
+          timezoneOffsetHours
+        );
+        if (cd.ready) return false;
+      }
       if (filter === "completed" && step < maxLayers) return false;
       if (filter === "paused" && c.crm_enabled) return false;
 
@@ -391,15 +470,21 @@ export function CrmPage({ onOpenInInbox }: { onOpenInInbox?: (leadId: number) =>
       if (sourceFilter !== "all" && c.source !== sourceFilter) return false;
 
       if (dateFilter !== "all" && c.last_order_at) {
-        const refMs = new Date(c.last_order_at).getTime();
-        if (Number.isFinite(refMs)) {
-          if (dateFilter === "today") {
-            const wibDate = new Date(refMs + 7 * 3600_000).toISOString().slice(0, 10);
-            if (wibDate !== wibToday) return false;
-          } else if (dateFilter === "7d") {
-            if (nowMs - refMs > 7 * 86_400_000) return false;
-          } else if (dateFilter === "30d") {
-            if (nowMs - refMs > 30 * 86_400_000) return false;
+        if (dateFilter === "custom") {
+          if (!matchesCustomDateRange(c.last_order_at, "custom", crmStartDate, crmEndDate)) {
+            return false;
+          }
+        } else {
+          const refMs = new Date(c.last_order_at).getTime();
+          if (Number.isFinite(refMs)) {
+            if (dateFilter === "today") {
+              const localDate = new Date(refMs + tzMs).toISOString().slice(0, 10);
+              if (localDate !== localToday) return false;
+            } else if (dateFilter === "7d") {
+              if (nowMs - refMs > 7 * 86_400_000) return false;
+            } else if (dateFilter === "30d") {
+              if (nowMs - refMs > 30 * 86_400_000) return false;
+            }
           }
         }
       }
@@ -434,11 +519,24 @@ export function CrmPage({ onOpenInInbox }: { onOpenInInbox?: (leadId: number) =>
       }
       return (b.last_order_at || "").localeCompare(a.last_order_at || "");
     });
-  }, [contacts, search, filter, stepFilter, sourceFilter, dateFilter, sortBy, crmLayers, nowMs]);
+  }, [
+    contacts,
+    search,
+    filter,
+    stepFilter,
+    sourceFilter,
+    dateFilter,
+    crmStartDate,
+    crmEndDate,
+    sortBy,
+    crmLayers,
+    nowMs,
+    timezoneOffsetHours,
+  ]);
 
   useEffect(() => {
     setCrmPage(1);
-  }, [search, filter, stepFilter, sourceFilter, dateFilter, sortBy]);
+  }, [search, filter, stepFilter, sourceFilter, dateFilter, crmStartDate, crmEndDate, sortBy]);
 
   const crmTotalPages = Math.max(1, Math.ceil(filteredContacts.length / crmPageSize));
   const safeCrmPage = Math.min(crmPage, crmTotalPages);
@@ -449,12 +547,16 @@ export function CrmPage({ onOpenInInbox }: { onOpenInInbox?: (leadId: number) =>
 
   const fetchMetrics = useCallback(async () => {
     try {
-      const res = await api.getCrmMetrics(metricsRange);
+      const res = await api.getCrmMetrics(
+        metricsRange,
+        metricsRange === "custom" ? metricsStartDate : undefined,
+        metricsRange === "custom" ? metricsEndDate : undefined
+      );
       setMetrics(res);
     } catch {
       // ignore
     }
-  }, [metricsRange]);
+  }, [metricsRange, metricsStartDate, metricsEndDate]);
 
   useEffect(() => {
     void fetchContacts();
@@ -473,6 +575,23 @@ export function CrmPage({ onOpenInInbox }: { onOpenInInbox?: (leadId: number) =>
       setAutoCrmHoursEnabled(settings.auto_crm_hours_enabled !== "false");
       setAutoCrmSkipSunday(settings.auto_crm_skip_sunday === "true");
       setAutoCrmEscalateOnReply(settings.auto_crm_escalate_on_reply !== "false");
+      setAutoCrmResumeAi(settings.auto_crm_resume_ai === "true");
+      setAutoCrmRepeatOrderMode(
+        settings.auto_crm_repeat_order_mode === "ask_full" ? "ask_full" : "confirm_existing"
+      );
+      setAutoCrmAiGuideline(settings.auto_crm_ai_guideline ?? "");
+      if (settings.crm_ai_fallback_message !== undefined) {
+        setCrmAiFallbackMessage(settings.crm_ai_fallback_message);
+      }
+      if (settings.auto_crm_max_days_age !== undefined) {
+        setCrmMaxDaysAge(settings.auto_crm_max_days_age);
+      }
+      if (settings.timezone_offset_hours !== undefined) {
+        const parsedTz = Number(settings.timezone_offset_hours);
+        if (Number.isFinite(parsedTz)) setTimezoneOffsetHours(parsedTz);
+      }
+      setCrmCustomCatalogEnabled(settings.auto_crm_custom_catalog_enabled === "true");
+      setCrmCustomCatalog(settings.auto_crm_custom_catalog ?? "");
       if (settings.auto_crm_start_time) {
         setCrmStartTime(settings.auto_crm_start_time);
       }
@@ -488,7 +607,7 @@ export function CrmPage({ onOpenInInbox }: { onOpenInInbox?: (leadId: number) =>
             setCrmLayers(
               parsed.map((item, idx) => ({
                 id: String(item.id ?? `crm-${idx + 1}`),
-                delayDays: Math.min(30, Math.max(1, Number(item.delayDays ?? 1) || 1)),
+                delayDays: Math.min(365, Math.max(1, Number(item.delayDays ?? 1) || 1)),
                 mode: item.mode === "ai" ? "ai" : "manual",
                 message: String(item.message ?? ""),
                 imageUrl: typeof item.imageUrl === "string" ? item.imageUrl : undefined,
@@ -605,7 +724,7 @@ export function CrmPage({ onOpenInInbox }: { onOpenInInbox?: (leadId: number) =>
       const cleanLayers = crmLayers
         .map((l) => ({
           id: l.id,
-          delayDays: Math.min(30, Math.max(1, Number(l.delayDays) || 1)),
+          delayDays: Math.min(365, Math.max(1, Number(l.delayDays) || 1)),
           mode: l.mode,
           message: l.message.trim(),
           ...(l.imageUrl?.trim() ? { imageUrl: l.imageUrl.trim() } : {}),
@@ -621,6 +740,15 @@ export function CrmPage({ onOpenInInbox }: { onOpenInInbox?: (leadId: number) =>
         auto_crm_hours_enabled: String(autoCrmHoursEnabled),
         auto_crm_skip_sunday: String(autoCrmSkipSunday),
         auto_crm_escalate_on_reply: String(autoCrmEscalateOnReply),
+        auto_crm_resume_ai: String(autoCrmResumeAi),
+        auto_crm_repeat_order_mode: autoCrmRepeatOrderMode,
+        auto_crm_ai_guideline: autoCrmAiGuideline,
+        crm_ai_fallback_message:
+          crmAiFallbackMessage.trim() ||
+          "Halo Kak {nama} 😊 Apa kabar? Ada yang bisa kami bantu hari ini?",
+        auto_crm_max_days_age: String(
+          crmMaxDaysAge.trim() === "0" ? 0 : Math.max(1, Math.round(Number(crmMaxDaysAge) || 35))
+        ),
         auto_crm_start_time: crmStartTime || "08:00",
         auto_crm_end_time: crmEndTime || "21:00",
         auto_crm_require_label: crmRequireLabel,
@@ -676,6 +804,10 @@ export function CrmPage({ onOpenInInbox }: { onOpenInInbox?: (leadId: number) =>
             { value: "dashboard", label: "Dashboard CRM" },
             { value: "contacts", label: "Daftar Pelanggan CRM" },
             { value: "schedule", label: "Jadwal & Pesan (1–30 Hari)" },
+            {
+              value: "catalog",
+              label: crmCustomCatalogEnabled ? "Katalog Khusus CRM (Aktif)" : "Katalog Khusus CRM",
+            },
           ]}
         />
 
@@ -700,93 +832,198 @@ export function CrmPage({ onOpenInInbox }: { onOpenInInbox?: (leadId: number) =>
                 Pantau jumlah pesan CRM terkirim, balasan pelanggan, dan konversi repeat order per layer.
               </p>
             </div>
-            <SegmentedControl
-              value={metricsRange}
-              onChange={setMetricsRange}
-              options={[
-                { value: "today", label: "Hari Ini" },
-                { value: "7d", label: "7 Hari" },
-                { value: "30d", label: "30 Hari" },
-                { value: "all", label: "Semua" },
-              ]}
-            />
+            <div className="flex flex-wrap items-center gap-2">
+              <SegmentedControl
+                value={metricsRange}
+                onChange={setMetricsRange}
+                options={[
+                  { value: "today", label: "Hari Ini" },
+                  { value: "7d", label: "7 Hari" },
+                  { value: "30d", label: "30 Hari" },
+                  { value: "all", label: "Semua" },
+                  { value: "custom", label: "Custom" },
+                ]}
+              />
+              {metricsRange === "custom" && (
+                <DateRangeInlineInputs
+                  startDate={metricsStartDate}
+                  endDate={metricsEndDate}
+                  onChangeStart={setMetricsStartDate}
+                  onChangeEnd={setMetricsEndDate}
+                />
+              )}
+            </div>
           </div>
 
           <div className="grid gap-3 sm:grid-cols-2 lg:grid-cols-4">
-            <Card>
+            <Card
+              onClick={() => {
+                setFilter(crmTabCounts.ready > 0 ? "ready" : "active");
+                setSubTab("contacts");
+              }}
+              className="group cursor-pointer transition-all hover:-translate-y-0.5 hover:border-primary/40 hover:shadow-md"
+            >
               <CardContent className="pt-4">
                 <div className="flex items-center justify-between text-xs text-muted-foreground">
                   <span>Pelanggan CRM Aktif</span>
-                  <Users className="h-4 w-4 text-primary" />
+                  <div className="rounded-lg bg-primary/10 p-1.5 text-primary transition-transform group-hover:scale-105">
+                    <Users className="h-3.5 w-3.5" />
+                  </div>
                 </div>
-                <p className="mt-1.5 text-2xl font-bold">{metrics?.activeContacts ?? 0}</p>
-                <p className="mt-0.5 text-[11px] text-muted-foreground">
-                  Total {metrics?.totalContacts ?? 0} • Selesai {metrics?.completedContacts ?? 0} • Dijeda{" "}
-                  {metrics?.pausedContacts ?? 0}
-                </p>
-              </CardContent>
-            </Card>
-
-            <Card>
-              <CardContent className="pt-4">
-                <div className="flex items-center justify-between text-xs text-muted-foreground">
-                  <span>Pesan CRM Terkirim</span>
-                  <Send className="h-4 w-4 text-sky-600" />
-                </div>
-                <p className="mt-1.5 text-2xl font-bold">{metrics?.sentCount ?? 0}</p>
-                <p className="mt-0.5 text-[11px] text-muted-foreground">
-                  Dalam rentang waktu terpilih
-                </p>
-              </CardContent>
-            </Card>
-
-            <Card>
-              <CardContent className="pt-4">
-                <div className="flex items-center justify-between text-xs text-muted-foreground">
-                  <span>Dibalas Pelanggan</span>
-                  <MessageSquare className="h-4 w-4 text-amber-600" />
-                </div>
-                <p className="mt-1.5 text-2xl font-bold">
-                  {metrics?.repliedCount ?? 0}{" "}
-                  <span className="text-sm font-semibold text-muted-foreground">
-                    ({metrics?.replyRate ?? 0}%)
+                <div className="mt-1.5 flex items-baseline justify-between gap-2">
+                  <p className="text-2xl font-bold tabular-nums">{metrics?.activeContacts ?? 0}</p>
+                  <span className="rounded-full bg-emerald-500/15 px-2 py-0.5 text-[10px] font-semibold text-emerald-700 tabular-nums dark:text-emerald-300">
+                    {(metrics?.totalContacts ?? 0) > 0
+                      ? Math.round(((metrics?.activeContacts ?? 0) / (metrics?.totalContacts ?? 1)) * 100)
+                      : 0}
+                    % ({crmTabCounts.ready} siap)
                   </span>
-                </p>
-                <p className="mt-0.5 text-[11px] text-muted-foreground">
-                  Tingkat respons setelah CRM terkirim
-                </p>
+                </div>
               </CardContent>
             </Card>
 
-            <Card>
+            <Card className="transition-all hover:border-sky-500/30 hover:shadow-sm">
               <CardContent className="pt-4">
                 <div className="flex items-center justify-between text-xs text-muted-foreground">
-                  <span>Repeat Order (Konversi)</span>
-                  <ShoppingBag className="h-4 w-4 text-emerald-600" />
+                  <span>Terkirim / Pelanggan</span>
+                  <div className="rounded-lg bg-sky-500/10 p-1.5 text-sky-600 dark:text-sky-400">
+                    <Send className="h-3.5 w-3.5" />
+                  </div>
                 </div>
-                <p className="mt-1.5 text-2xl font-bold text-emerald-600 dark:text-emerald-400">
-                  {metrics?.convertedCount ?? 0}{" "}
-                  <span className="text-sm font-semibold">
-                    ({metrics?.conversionRate ?? 0}%)
+                <div className="mt-1.5 flex items-baseline justify-between gap-2">
+                  <p className="text-2xl font-bold tabular-nums">
+                    {metrics?.sentCount ?? 0}{" "}
+                    <span className="text-sm font-medium text-muted-foreground">
+                      / {metrics?.customersTargeted ?? 0} org
+                    </span>
+                  </p>
+                  <span className="rounded-full bg-sky-500/10 px-2 py-0.5 text-[10px] font-semibold text-sky-700 tabular-nums dark:text-sky-300">
+                    {metrics?.avgReplyMinutes !== null && metrics?.avgReplyMinutes !== undefined
+                      ? metrics.avgReplyMinutes >= 60
+                        ? `~${(metrics.avgReplyMinutes / 60).toFixed(1)} jam`
+                        : `~${metrics.avgReplyMinutes} mnt`
+                      : "—"}
                   </span>
-                </p>
-                <p className="mt-0.5 text-[11px] text-muted-foreground">
-                  Order ulang setelah menerima CRM
-                </p>
+                </div>
+              </CardContent>
+            </Card>
+
+            <Card className="transition-all hover:border-amber-500/30 hover:shadow-sm">
+              <CardContent className="pt-4">
+                <div className="flex items-center justify-between text-xs text-muted-foreground">
+                  <span>Dibalas (Pesan / Orang)</span>
+                  <div className="rounded-lg bg-amber-500/10 p-1.5 text-amber-600 dark:text-amber-400">
+                    <MessageSquare className="h-3.5 w-3.5" />
+                  </div>
+                </div>
+                <div className="mt-1.5 flex items-baseline justify-between gap-2">
+                  <p className="text-2xl font-bold tabular-nums">
+                    {metrics?.replyRate ?? 0}%{" "}
+                    <span className="text-sm font-medium text-muted-foreground">
+                      / {metrics?.customerResponseRate ?? 0}%
+                    </span>
+                  </p>
+                  <span className="text-[11px] text-muted-foreground tabular-nums">
+                    {metrics?.repliedCount ?? 0} psn &bull; {metrics?.customersReplied ?? 0} org
+                  </span>
+                </div>
+              </CardContent>
+            </Card>
+
+            <Card className="transition-all hover:border-emerald-500/30 hover:shadow-sm">
+              <CardContent className="pt-4">
+                <div className="flex items-center justify-between text-xs text-muted-foreground">
+                  <span>Repeat Order (Pesan / Orang)</span>
+                  <div className="rounded-lg bg-emerald-500/10 p-1.5 text-emerald-600 dark:text-emerald-400">
+                    <ShoppingBag className="h-3.5 w-3.5" />
+                  </div>
+                </div>
+                <div className="mt-1.5 flex items-baseline justify-between gap-2">
+                  <p className="text-2xl font-bold tabular-nums text-emerald-600 dark:text-emerald-400">
+                    {metrics?.conversionRate ?? 0}%{" "}
+                    <span className="text-sm font-medium text-muted-foreground">
+                      / {metrics?.customerConversionRate ?? 0}%
+                    </span>
+                  </p>
+                  <span className="text-[11px] text-muted-foreground tabular-nums">
+                    {metrics?.convertedCount ?? 0} psn &bull; {metrics?.customersConverted ?? 0} org
+                  </span>
+                </div>
               </CardContent>
             </Card>
           </div>
 
           <div className="grid gap-4 lg:grid-cols-2">
+            <DonutStatusChartCard
+              title="Sebaran Status Pelanggan CRM"
+              subtitle="Klik segmen atau diagram untuk langsung membuka daftar kontaknya"
+              onSelectSegment={(id) => {
+                setFilter(id as "ready" | "active" | "paused" | "completed");
+                setSubTab("contacts");
+              }}
+              segments={[
+                { id: "ready", label: "Siap Kirim", count: crmTabCounts.ready, hex: "#10b981", dotClass: "bg-emerald-500" },
+                { id: "active", label: "Terjadwal", count: crmTabCounts.active, hex: "#0ea5e9", dotClass: "bg-sky-500" },
+                { id: "paused", label: "Dijeda", count: crmTabCounts.paused, hex: "#f43f5e", dotClass: "bg-rose-500" },
+                { id: "completed", label: "Selesai", count: crmTabCounts.completed, hex: "#94a3b8", dotClass: "bg-slate-400" },
+              ]}
+            />
+
+            <ConversionFunnelCard
+              title="Funnel Efektivitas CRM"
+              orderLabel="Repeat Order"
+              messageSummary={{
+                sent: metrics?.sentCount ?? 0,
+                replied: metrics?.repliedCount ?? 0,
+                replyRate: metrics?.replyRate ?? 0,
+                converted: metrics?.convertedCount ?? 0,
+                conversionRate: metrics?.conversionRate ?? 0,
+              }}
+              customerSummary={{
+                sent: metrics?.customersTargeted ?? 0,
+                replied: metrics?.customersReplied ?? 0,
+                replyRate: metrics?.customerResponseRate ?? 0,
+                converted: metrics?.customersConverted ?? 0,
+                conversionRate: metrics?.customerConversionRate ?? 0,
+              }}
+            />
+          </div>
+
+          <div className="grid gap-4 lg:grid-cols-2">
             <div className="overflow-hidden rounded-2xl border border-border bg-card shadow-xs">
-              <div className="flex items-center gap-2 border-b border-border/60 px-4 py-3">
-                <BarChart3 className="h-4 w-4 text-primary" />
-                <h3 className="text-sm font-semibold">Performa Per Layer CRM</h3>
+              <div className="flex flex-wrap items-center justify-between gap-2 border-b border-border/60 px-4 py-3">
+                <div className="flex items-center gap-2">
+                  <BarChart3 className="h-4 w-4 text-primary" />
+                  <div>
+                    <h3 className="text-sm font-semibold">Grafik Performa Per Layer CRM</h3>
+                    <p className="text-[11px] text-muted-foreground">
+                      Klik layer untuk melihat daftar kontaknya
+                    </p>
+                  </div>
+                </div>
+                <SegmentedControl
+                  value={crmLayerView}
+                  onChange={setCrmLayerView}
+                  options={[
+                    { value: "chart", label: "Grafik" },
+                    { value: "table", label: "Tabel" },
+                  ]}
+                />
               </div>
               {!metrics || metrics.byLayer.length === 0 ? (
                 <p className="py-8 text-center text-xs text-muted-foreground">
                   Belum ada riwayat pengiriman CRM pada rentang waktu ini.
                 </p>
+              ) : crmLayerView === "chart" ? (
+                <LayerGroupedBarChart
+                  rows={metrics.byLayer}
+                  orderLabel="Repeat Order"
+                  onSelectLayer={(layer) => {
+                    setStepFilter(String(layer));
+                    setFilter("all");
+                    setSubTab("contacts");
+                  }}
+                />
               ) : (
                 <div className="overflow-x-auto">
                   <table className="w-full border-collapse text-left">
@@ -801,19 +1038,32 @@ export function CrmPage({ onOpenInInbox }: { onOpenInInbox?: (leadId: number) =>
                     </thead>
                     <tbody className="divide-y divide-border/60 text-xs">
                       {metrics.byLayer.map((row) => {
+                        const replyPct =
+                          row.sentCount > 0 ? Math.round((row.repliedCount / row.sentCount) * 100) : 0;
                         const conv =
                           row.sentCount > 0
                             ? Math.round((row.convertedCount / row.sentCount) * 100)
                             : 0;
                         return (
-                          <tr key={row.layer} className="transition hover:bg-muted/30">
+                          <tr
+                            key={row.layer}
+                            onClick={() => {
+                              setStepFilter(String(row.layer));
+                              setFilter("all");
+                              setSubTab("contacts");
+                            }}
+                            className="cursor-pointer transition hover:bg-muted/30"
+                          >
                             <td className="px-4 py-2.5 font-medium">Layer #{row.layer}</td>
                             <td className="px-4 py-2.5 text-right tabular-nums">{row.sentCount}</td>
-                            <td className="px-4 py-2.5 text-right tabular-nums">{row.repliedCount}</td>
+                            <td className="px-4 py-2.5 text-right tabular-nums">
+                              {row.repliedCount}{" "}
+                              <span className="text-muted-foreground">({replyPct}%)</span>
+                            </td>
                             <td className="px-4 py-2.5 text-right font-semibold tabular-nums text-emerald-600 dark:text-emerald-400">
                               {row.convertedCount}
                             </td>
-                            <td className="px-4 py-2.5 text-right tabular-nums text-muted-foreground">
+                            <td className="px-4 py-2.5 text-right font-semibold tabular-nums text-emerald-600 dark:text-emerald-400">
                               {conv}%
                             </td>
                           </tr>
@@ -826,61 +1076,97 @@ export function CrmPage({ onOpenInInbox }: { onOpenInInbox?: (leadId: number) =>
             </div>
 
             <Card>
-              <CardHeader>
+              <CardHeader className="space-y-2.5">
                 <CardTitle className="text-sm">Riwayat Pengiriman CRM Terbaru</CardTitle>
+                <div className="flex flex-wrap gap-1.5">
+                  {(
+                    [
+                      { id: "all", label: "Semua" },
+                      { id: "converted", label: "Repeat Order" },
+                      { id: "replied", label: "Dibalas" },
+                      { id: "sent", label: "Terkirim" },
+                    ] as const
+                  ).map((tab) => (
+                    <button
+                      key={tab.id}
+                      type="button"
+                      onClick={() => setCrmLogFilter(tab.id)}
+                      className={`rounded-lg px-2.5 py-1 text-[11px] font-medium transition-colors ${
+                        crmLogFilter === tab.id
+                          ? "bg-primary text-primary-foreground"
+                          : "bg-muted/60 text-muted-foreground hover:bg-muted hover:text-foreground"
+                      }`}
+                    >
+                      {tab.label}
+                    </button>
+                  ))}
+                </div>
               </CardHeader>
               <CardContent className="max-h-72 overflow-y-auto">
-                {!metrics || metrics.recentLogs.length === 0 ? (
-                  <p className="py-6 text-center text-xs text-muted-foreground">
-                    Belum ada pengiriman CRM tercatat.
-                  </p>
-                ) : (
-                  <div className="divide-y text-xs">
-                    {metrics.recentLogs.map((log) => (
-                      <div key={log.id} className="flex items-center justify-between gap-2 py-2">
-                        <div className="min-w-0">
-                          <p className="truncate font-medium">
-                            {log.customer_name}{" "}
-                            <span className="font-mono text-[11px] text-muted-foreground">
-                              ({log.phone})
-                            </span>
-                          </p>
-                          <p className="text-[11px] text-muted-foreground">
-                            Layer #{log.layer} •{" "}
-                            {new Date(`${log.sent_at}Z`).toLocaleString("id-ID", {
-                              day: "2-digit",
-                              month: "short",
-                              hour: "2-digit",
-                              minute: "2-digit",
-                            })}
-                          </p>
+                {(() => {
+                  const logs = (metrics?.recentLogs ?? []).filter((log) => {
+                    if (crmLogFilter === "converted") return Boolean(log.converted_order_id);
+                    if (crmLogFilter === "replied") return Boolean(log.replied_at) && !log.converted_order_id;
+                    if (crmLogFilter === "sent") return !log.replied_at && !log.converted_order_id;
+                    return true;
+                  });
+                  if (logs.length === 0) {
+                    return (
+                      <p className="py-6 text-center text-xs text-muted-foreground">
+                        {metrics?.recentLogs.length
+                          ? "Tidak ada log pengiriman pada filter ini."
+                          : "Belum ada pengiriman CRM tercatat."}
+                      </p>
+                    );
+                  }
+                  return (
+                    <div className="divide-y text-xs">
+                      {logs.map((log) => (
+                        <div key={log.id} className="flex items-center justify-between gap-2 py-2">
+                          <div className="min-w-0">
+                            <p className="truncate font-medium">
+                              {log.customer_name}{" "}
+                              <span className="font-mono text-[11px] text-muted-foreground">
+                                ({log.phone})
+                              </span>
+                            </p>
+                            <p className="text-[11px] text-muted-foreground">
+                              Layer #{log.layer} &bull;{" "}
+                              {new Date(`${log.sent_at}Z`).toLocaleString("id-ID", {
+                                day: "2-digit",
+                                month: "short",
+                                hour: "2-digit",
+                                minute: "2-digit",
+                              })}
+                            </p>
+                          </div>
+                          <Badge
+                            variant={
+                              log.converted_order_id
+                                ? "default"
+                                : log.replied_at
+                                  ? "secondary"
+                                  : "outline"
+                            }
+                            className={
+                              log.converted_order_id
+                                ? "bg-emerald-600 text-white"
+                                : log.replied_at
+                                  ? "bg-amber-500/15 text-amber-700 dark:text-amber-300"
+                                  : ""
+                            }
+                          >
+                            {log.converted_order_id
+                              ? "Repeat Order"
+                              : log.replied_at
+                                ? "Dibalas"
+                                : "Terkirim"}
+                          </Badge>
                         </div>
-                        <Badge
-                          variant={
-                            log.converted_order_id
-                              ? "default"
-                              : log.replied_at
-                                ? "secondary"
-                                : "outline"
-                          }
-                          className={
-                            log.converted_order_id
-                              ? "bg-emerald-600 text-white"
-                              : log.replied_at
-                                ? "bg-amber-500/15 text-amber-700 dark:text-amber-300"
-                                : ""
-                          }
-                        >
-                          {log.converted_order_id
-                            ? "Repeat Order"
-                            : log.replied_at
-                              ? "Dibalas"
-                              : "Terkirim"}
-                        </Badge>
-                      </div>
-                    ))}
-                  </div>
-                )}
+                      ))}
+                    </div>
+                  );
+                })()}
               </CardContent>
             </Card>
           </div>
@@ -905,17 +1191,39 @@ export function CrmPage({ onOpenInInbox }: { onOpenInInbox?: (leadId: number) =>
                 <div className="flex flex-wrap rounded-xl border border-border bg-muted/60 p-1 text-xs font-medium">
                   {(
                     [
-                      { id: "active", label: "Aktif" },
-                      { id: "completed", label: "Selesai" },
-                      { id: "paused", label: "Nonaktif" },
-                      { id: "all", label: "Semua" },
+                      {
+                        id: "ready",
+                        label: "Siap Kirim",
+                        desc: "Kontak CRM yang sudah jatuh tempo hari ini dan siap dikirim.",
+                      },
+                      {
+                        id: "active",
+                        label: "Terjadwal",
+                        desc: "Kontak CRM aktif yang sedang menunggu jadwal layer berikutnya.",
+                      },
+                      {
+                        id: "paused",
+                        label: "Dijeda",
+                        desc: "Kontak yang dijeda/dinonaktifkan dari pengiriman CRM otomatis.",
+                      },
+                      {
+                        id: "completed",
+                        label: "Selesai",
+                        desc: "Kontak CRM yang sudah menyelesaikan seluruh layer (1–30 hari).",
+                      },
+                      {
+                        id: "all",
+                        label: "Semua",
+                        desc: "Seluruh daftar pelanggan yang terdaftar di CRM.",
+                      },
                     ] as const
                   ).map((tab) => (
                     <button
                       key={tab.id}
                       type="button"
+                      title={tab.desc}
                       onClick={() => setFilter(tab.id)}
-                      className={`rounded-lg px-2.5 py-1 transition ${
+                      className={`group relative rounded-lg px-2.5 py-1 transition ${
                         filter === tab.id
                           ? "bg-background text-foreground shadow-xs"
                           : "text-muted-foreground hover:text-foreground"
@@ -924,6 +1232,9 @@ export function CrmPage({ onOpenInInbox }: { onOpenInInbox?: (leadId: number) =>
                       {tab.label}{" "}
                       <span className="ml-0.5 font-mono text-[11px] tabular-nums text-muted-foreground">
                         {crmTabCounts[tab.id]}
+                      </span>
+                      <span className="pointer-events-none invisible absolute bottom-full left-1/2 z-40 mb-2 w-max max-w-[230px] -translate-x-1/2 rounded-lg border border-border bg-card px-2.5 py-1.5 text-center text-[11px] font-normal leading-snug text-card-foreground opacity-0 shadow-md transition-opacity group-hover:visible group-hover:opacity-100">
+                        {tab.desc}
                       </span>
                     </button>
                   ))}
@@ -948,11 +1259,11 @@ export function CrmPage({ onOpenInInbox }: { onOpenInInbox?: (leadId: number) =>
               <div className="inline-flex items-center gap-1.5 text-muted-foreground">
                 <ArrowUpDown className="h-3.5 w-3.5" />
                 <span className="font-medium">Urut:</span>
-                <select
+                <CustomSelect
                   value={sortBy}
-                  onChange={(e) =>
+                  onChange={(val) =>
                     setSortBy(
-                      e.target.value as
+                      val as
                         | "latest"
                         | "oldest"
                         | "next_due"
@@ -960,57 +1271,70 @@ export function CrmPage({ onOpenInInbox }: { onOpenInInbox?: (leadId: number) =>
                         | "step_desc"
                     )
                   }
-                  className="rounded-lg border border-input bg-muted/40 px-2.5 py-1.5 text-xs font-medium text-foreground focus:border-emerald-600 focus:outline-none"
-                >
-                  <option value="latest">Order / Masuk Terbaru</option>
-                  <option value="oldest">Order / Masuk Terlama</option>
-                  <option value="next_due">Jadwal CRM Terdekat</option>
-                  <option value="name_asc">Nama A–Z</option>
-                  <option value="step_desc">Layer Tertinggi</option>
-                </select>
+                  className="bg-muted/40"
+                  options={[
+                    { value: "latest", label: "Order Terakhir (Terbaru)" },
+                    { value: "oldest", label: "Order Terakhir (Terlama)" },
+                    { value: "next_due", label: "Jadwal CRM Terdekat" },
+                    { value: "name_asc", label: "Nama A–Z" },
+                    { value: "step_desc", label: "Layer Tertinggi" },
+                  ]}
+                />
               </div>
 
               <div className="inline-flex items-center gap-1.5 text-muted-foreground">
                 <Filter className="h-3.5 w-3.5" />
-                <select
+                <CustomSelect
                   value={stepFilter}
-                  onChange={(e) => setStepFilter(e.target.value)}
-                  className="rounded-lg border border-input bg-muted/40 px-2.5 py-1.5 text-xs font-medium text-foreground focus:border-emerald-600 focus:outline-none"
-                >
-                  <option value="all">Semua Layer</option>
-                  {Array.from({ length: Math.max(1, crmLayers.length) + 1 }, (_, i) => (
-                    <option key={i} value={String(i)}>
-                      Layer {i} {i === 0 ? "(Belum mulai)" : ""}
-                    </option>
-                  ))}
-                </select>
+                  onChange={setStepFilter}
+                  className="bg-muted/40"
+                  options={[
+                    { value: "all", label: "Semua Layer" },
+                    ...Array.from({ length: Math.max(1, crmLayers.length) + 1 }, (_, i) => ({
+                      value: String(i),
+                      label: `Layer ${i}${i === 0 ? " (Belum mulai)" : ""}`,
+                    })),
+                  ]}
+                />
               </div>
 
-              <select
+              <CustomSelect
                 value={sourceFilter}
-                onChange={(e) =>
-                  setSourceFilter(e.target.value as "all" | "order" | "import" | "manual")
+                onChange={(val) =>
+                  setSourceFilter(val as "all" | "order" | "import" | "manual")
                 }
-                className="rounded-lg border border-input bg-muted/40 px-2.5 py-1.5 text-xs font-medium text-foreground focus:border-emerald-600 focus:outline-none"
-              >
-                <option value="all">Semua Sumber</option>
-                <option value="order">Sumber: Order</option>
-                <option value="import">Sumber: Import</option>
-                <option value="manual">Sumber: Manual</option>
-              </select>
+                className="bg-muted/40"
+                options={[
+                  { value: "all", label: "Semua Sumber" },
+                  { value: "order", label: "Sumber: Order" },
+                  { value: "import", label: "Sumber: Import" },
+                  { value: "manual", label: "Sumber: Manual" },
+                ]}
+              />
 
-              <select
+              <CustomSelect
                 value={dateFilter}
-                onChange={(e) =>
-                  setDateFilter(e.target.value as "all" | "today" | "7d" | "30d")
+                onChange={(val) =>
+                  setDateFilter(val as "all" | "today" | "7d" | "30d" | "custom")
                 }
-                className="rounded-lg border border-input bg-muted/40 px-2.5 py-1.5 text-xs font-medium text-foreground focus:border-emerald-600 focus:outline-none"
-              >
-                <option value="all">Semua Waktu</option>
-                <option value="today">Hari Ini</option>
-                <option value="7d">7 Hari Terakhir</option>
-                <option value="30d">30 Hari Terakhir</option>
-              </select>
+                className="bg-muted/40"
+                options={[
+                  { value: "all", label: "Semua Waktu" },
+                  { value: "today", label: "Hari Ini" },
+                  { value: "7d", label: "7 Hari Terakhir" },
+                  { value: "30d", label: "30 Hari Terakhir" },
+                  { value: "custom", label: "Tanggal Custom" },
+                ]}
+              />
+
+              {dateFilter === "custom" && (
+                <DateRangeInlineInputs
+                  startDate={crmStartDate}
+                  endDate={crmEndDate}
+                  onChangeStart={setCrmStartDate}
+                  onChangeEnd={setCrmEndDate}
+                />
+              )}
 
               {(search ||
                 filter !== "all" ||
@@ -1040,20 +1364,20 @@ export function CrmPage({ onOpenInInbox }: { onOpenInInbox?: (leadId: number) =>
                 {selectedIds.length} pelanggan dipilih
               </span>
               <div className="flex flex-wrap items-center gap-2">
-                <select
+                <CustomSelect
                   value={bulkStep}
-                  onChange={(e) => setBulkStep(e.target.value)}
-                  className="h-8 rounded-lg border border-input bg-background px-2.5 text-xs"
-                >
-                  <option value="0">Menunggu Layer #1 (Belum mulai)</option>
-                  {crmLayers.map((layer, idx) => (
-                    <option key={layer.id} value={String(idx + 1)}>
-                      {idx + 1 >= crmLayers.length
-                        ? `Layer #${idx + 1} Selesai (Tamat Semua)`
-                        : `Layer #${idx + 1} Selesai (Lanjut #${idx + 2})`}
-                    </option>
-                  ))}
-                </select>
+                  onChange={setBulkStep}
+                  options={[
+                    { value: "0", label: "Menunggu Layer #1 (Belum mulai)" },
+                    ...crmLayers.map((layer, idx) => ({
+                      value: String(idx + 1),
+                      label:
+                        idx + 1 >= crmLayers.length
+                          ? `Layer #${idx + 1} Selesai (Tamat Semua)`
+                          : `Layer #${idx + 1} Selesai (Lanjut #${idx + 2})`,
+                    })),
+                  ]}
+                />
                 <Button
                   type="button"
                   size="sm"
@@ -1133,7 +1457,7 @@ export function CrmPage({ onOpenInInbox }: { onOpenInInbox?: (leadId: number) =>
                         </th>
                         <th className="px-4 py-3">Kontak</th>
                         <th className="px-4 py-3">Pesan Terakhir</th>
-                        <th className="px-4 py-3">Order / Masuk</th>
+                        <th className="px-4 py-3">Order Terakhir</th>
                         <th className="px-4 py-3">Tahap &amp; Jadwal CRM</th>
                         <th className="px-4 py-3 text-right">Aksi</th>
                       </tr>
@@ -1150,7 +1474,8 @@ export function CrmPage({ onOpenInInbox }: { onOpenInInbox?: (leadId: number) =>
                           autoCrmEnabled,
                           autoCrmHoursEnabled,
                           crmStartTime,
-                          autoCrmSkipSunday
+                          autoCrmSkipSunday,
+                          timezoneOffsetHours
                         );
                         return (
                           <tr
@@ -1309,17 +1634,6 @@ export function CrmPage({ onOpenInInbox }: { onOpenInInbox?: (leadId: number) =>
                                     </>
                                   )}
                                 </button>
-                                <button
-                                  type="button"
-                                  title="Hapus kontak CRM"
-                                  onClick={async () => {
-                                    await api.deleteCrmContact(c.id);
-                                    setContacts((prev) => prev.filter((item) => item.id !== c.id));
-                                  }}
-                                  className="inline-flex h-8 items-center rounded-lg border border-border bg-background px-2 text-xs text-muted-foreground hover:bg-destructive/10 hover:text-destructive"
-                                >
-                                  <Trash2 className="h-3.5 w-3.5" />
-                                </button>
                               </div>
                             </td>
                           </tr>
@@ -1340,7 +1654,8 @@ export function CrmPage({ onOpenInInbox }: { onOpenInInbox?: (leadId: number) =>
                       autoCrmEnabled,
                       autoCrmHoursEnabled,
                       crmStartTime,
-                      autoCrmSkipSunday
+                      autoCrmSkipSunday,
+                      timezoneOffsetHours
                     );
                     return (
                       <div key={c.id} className="space-y-2.5 p-4">
@@ -1402,25 +1717,26 @@ export function CrmPage({ onOpenInInbox }: { onOpenInInbox?: (leadId: number) =>
                 <span>
                   Halaman {safeCrmPage} dari {crmTotalPages} &bull; Total {filteredContacts.length} data
                 </span>
-                <label className="inline-flex items-center gap-1.5">
+                <div className="inline-flex items-center gap-1.5">
                   <span>Tampilkan:</span>
-                  <select
-                    value={crmPageSize}
-                    onChange={(e) => {
-                      const next = Number(e.target.value) || 25;
+                  <CustomSelect
+                    value={String(crmPageSize)}
+                    onChange={(val) => {
+                      const next = Number(val) || 25;
                       setCrmPageSize(next);
                       setCrmPage(1);
                       localStorage.setItem("minai_crm_page_size", String(next));
                     }}
-                    className="h-7 rounded-md border border-input bg-background px-2 text-xs font-medium text-foreground focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring"
-                  >
-                    <option value={15}>15</option>
-                    <option value={25}>25</option>
-                    <option value={50}>50</option>
-                    <option value={100}>100</option>
-                    <option value={5000}>Semua</option>
-                  </select>
-                </label>
+                    className="h-7 px-2"
+                    options={[
+                      { value: "15", label: "15" },
+                      { value: "25", label: "25" },
+                      { value: "50", label: "50" },
+                      { value: "100", label: "100" },
+                      { value: "5000", label: "Semua" },
+                    ]}
+                  />
+                </div>
               </div>
               <div className="flex items-center gap-2">
                 <Button
@@ -1431,7 +1747,7 @@ export function CrmPage({ onOpenInInbox }: { onOpenInInbox?: (leadId: number) =>
                   onClick={() => setCrmPage((p) => Math.max(1, p - 1))}
                 >
                   <ChevronLeft className="h-3.5 w-3.5" />
-                  Prev
+                  Sebelumnya
                 </Button>
                 <Button
                   type="button"
@@ -1440,14 +1756,14 @@ export function CrmPage({ onOpenInInbox }: { onOpenInInbox?: (leadId: number) =>
                   disabled={safeCrmPage >= crmTotalPages}
                   onClick={() => setCrmPage((p) => Math.min(crmTotalPages, p + 1))}
                 >
-                  Next
+                  Berikutnya
                   <ChevronRight className="h-3.5 w-3.5" />
                 </Button>
               </div>
             </div>
           )}
         </div>
-      ) : (
+      ) : subTab === "schedule" ? (
         <form onSubmit={handleSaveRules} className="max-w-3xl space-y-4">
           <Card>
             <CardHeader className="flex flex-row items-center justify-between gap-3">
@@ -1481,9 +1797,9 @@ export function CrmPage({ onOpenInInbox }: { onOpenInInbox?: (leadId: number) =>
                 <div className="space-y-2 rounded-lg border bg-muted/20 p-3">
                   <div className="flex items-center justify-between gap-2">
                     <div>
-                      <p className="text-xs font-medium">Jam Kirim CRM (WIB)</p>
+                      <p className="text-xs font-medium">Jam Kirim CRM (Jam Akun)</p>
                       <p className="text-[11px] text-muted-foreground">
-                        Batasi pengiriman pesan CRM otomatis agar hanya berjalan di jam aktif WIB.
+                        Batasi pengiriman pesan CRM otomatis agar hanya berjalan di jam aktif zona waktu akun.
                       </p>
                     </div>
                     <Switch
@@ -1494,14 +1810,14 @@ export function CrmPage({ onOpenInInbox }: { onOpenInInbox?: (leadId: number) =>
                   {autoCrmHoursEnabled && (
                     <div className="grid grid-cols-2 gap-2 pt-1">
                       <div className="space-y-1">
-                        <label className="text-[11px] font-medium">Mulai (WIB)</label>
+                        <label className="text-[11px] font-medium">Mulai</label>
                         <Time24Input
                           value={crmStartTime}
                           onChange={setCrmStartTime}
                         />
                       </div>
                       <div className="space-y-1">
-                        <label className="text-[11px] font-medium">Selesai (WIB)</label>
+                        <label className="text-[11px] font-medium">Selesai</label>
                         <Time24Input
                           value={crmEndTime}
                           onChange={setCrmEndTime}
@@ -1538,6 +1854,88 @@ export function CrmPage({ onOpenInInbox }: { onOpenInInbox?: (leadId: number) =>
                 </div>
               </div>
 
+              <div className="grid gap-3 sm:grid-cols-2">
+                <div className="space-y-1.5 rounded-lg border bg-muted/20 p-3">
+                  <label className="text-xs font-medium">Pesan Fallback Jika AI CRM Error</label>
+                  <Input
+                    value={crmAiFallbackMessage}
+                    onChange={(e) => setCrmAiFallbackMessage(e.target.value)}
+                    placeholder="Halo Kak {nama} 😊 Apa kabar? Ada yang bisa kami bantu hari ini?"
+                  />
+                  <p className="text-[11px] text-muted-foreground">
+                    Dipakai jika layer CRM mode AI gagal menghasilkan pesan. Gunakan <code>{"{nama}"}</code> untuk nama customer.
+                  </p>
+                </div>
+
+                <div className="space-y-1.5 rounded-lg border bg-muted/20 p-3">
+                  <label className="text-xs font-medium">Batas Umur Order CRM (hari)</label>
+                  <Input
+                    type="number"
+                    min={0}
+                    max={3650}
+                    value={crmMaxDaysAge}
+                    onChange={(e) => setCrmMaxDaysAge(e.target.value)}
+                  />
+                  <p className="text-[11px] text-muted-foreground">
+                    Kontak lebih lama dari batas ini tidak dikirim otomatis (<code>0</code> = tanpa batas, default 35 hari).
+                  </p>
+                </div>
+              </div>
+
+              <div className="space-y-3 rounded-lg border border-primary/25 bg-primary/5 p-3.5">
+                <div className="flex items-center justify-between gap-3">
+                  <div>
+                    <p className="text-xs font-semibold">Aktifkan AI Otomatis Setelah Layer #n Terkirim</p>
+                    <p className="text-[11px] text-muted-foreground">
+                      Setiap layer CRM terkirim, AI otomatis dinyalakan lagi untuk menangani balasan non-komplain. Jika ada komplain/minta admin, chat otomatis masuk ke status CRM Butuh Admin.
+                    </p>
+                  </div>
+                  <Switch
+                    checked={autoCrmResumeAi}
+                    onCheckedChange={setAutoCrmResumeAi}
+                  />
+                </div>
+
+                {autoCrmResumeAi && (
+                  <div className="grid gap-3 border-t border-primary/15 pt-3 sm:grid-cols-2">
+                    <div className="space-y-1">
+                      <label className="text-[11px] font-medium text-muted-foreground">
+                        Mode Repeat Order AI CRM
+                      </label>
+                      <CustomSelect
+                        value={autoCrmRepeatOrderMode}
+                        onChange={(val) =>
+                          setAutoCrmRepeatOrderMode(val as "confirm_existing" | "ask_full")
+                        }
+                        className="w-full"
+                        options={[
+                          {
+                            value: "confirm_existing",
+                            label: "Konfirmasi Ulang Data Terakhir (Cepat)",
+                          },
+                          {
+                            value: "ask_full",
+                            label: "Tanya Data Lengkap dari Awal",
+                          },
+                        ]}
+                      />
+                    </div>
+                    <div className="space-y-1 sm:col-span-2">
+                      <label className="text-[11px] font-medium text-muted-foreground">
+                        Panduan Tambahan AI CRM (Opsional)
+                      </label>
+                      <Textarea
+                        rows={2}
+                        value={autoCrmAiGuideline}
+                        onChange={(e) => setAutoCrmAiGuideline(e.target.value)}
+                        placeholder="Contoh: Tawarkan bonus/promo khusus pelanggan repeat order, pastikan konfirmasi alamat lama sebelum simpan order..."
+                        className="text-xs"
+                      />
+                    </div>
+                  </div>
+                )}
+              </div>
+
               <div className="space-y-3 rounded-lg border border-border bg-secondary/15 p-3.5">
                 <div>
                   <p className="text-xs font-semibold">Auto-Labeling &amp; Trigger Label WA (CRM)</p>
@@ -1550,36 +1948,36 @@ export function CrmPage({ onOpenInInbox }: { onOpenInInbox?: (leadId: number) =>
                     <label className="text-[11px] font-medium text-muted-foreground">
                       1. Syarat Label Mulai CRM (Order)
                     </label>
-                    <select
+                    <CustomSelect
                       value={crmRequireLabel}
-                      onChange={(e) => setCrmRequireLabel(e.target.value)}
-                      className="flex h-8 w-full rounded-md border border-input bg-background px-2.5 text-xs"
-                    >
-                      <option value="">Semua order (tanpa syarat label)</option>
-                      {waLabels.map((lb) => (
-                        <option key={lb.id} value={lb.name}>
-                          Wajib label: {lb.name}
-                        </option>
-                      ))}
-                    </select>
+                      onChange={setCrmRequireLabel}
+                      className="w-full"
+                      options={[
+                        { value: "", label: "Semua order (tanpa syarat label)" },
+                        ...waLabels.map((lb) => ({
+                          value: lb.name,
+                          label: `Wajib label: ${lb.name}`,
+                        })),
+                      ]}
+                    />
                   </div>
 
                   <div className="space-y-1">
                     <label className="text-[11px] font-medium text-muted-foreground">
                       2. Label Saat CRM Layer #1 Terkirim
                     </label>
-                    <select
+                    <CustomSelect
                       value={crmApplyLabel}
-                      onChange={(e) => setCrmApplyLabel(e.target.value)}
-                      className="flex h-8 w-full rounded-md border border-input bg-background px-2.5 text-xs"
-                    >
-                      <option value="">Tidak otomatis</option>
-                      {waLabels.map((lb) => (
-                        <option key={lb.id} value={lb.name}>
-                          {lb.name}
-                        </option>
-                      ))}
-                    </select>
+                      onChange={setCrmApplyLabel}
+                      className="w-full"
+                      options={[
+                        { value: "", label: "Tidak otomatis" },
+                        ...waLabels.map((lb) => ({
+                          value: lb.name,
+                          label: lb.name,
+                        })),
+                      ]}
+                    />
                   </div>
                 </div>
               </div>
@@ -1597,10 +1995,10 @@ export function CrmPage({ onOpenInInbox }: { onOpenInInbox?: (leadId: number) =>
                       ...prev,
                       {
                         id: `crm-${Date.now().toString(36)}`,
-                        delayDays: Math.min(30, (prev[prev.length - 1]?.delayDays ?? 0) + 5),
+                        delayDays: Math.min(365, (prev[prev.length - 1]?.delayDays ?? 0) + 5),
                         mode: "manual",
                         message:
-                          "Halo Kak {nama} 😊 Stok durian kami lagi ready hari ini, mau repeat order lagi Kak?",
+                          "Halo Kak {nama} 😊 Stok produk kami lagi ready hari ini, mau repeat order lagi Kak?",
                       },
                     ])
                   }
@@ -1635,15 +2033,15 @@ export function CrmPage({ onOpenInInbox }: { onOpenInInbox?: (leadId: number) =>
                     <div className="flex flex-wrap items-end gap-4">
                       <div className="w-36 space-y-1">
                         <label className="text-[11px] font-medium text-muted-foreground">
-                          Kirim di Hari ke- (1–30)
+                          Kirim di Hari ke- (1–365)
                         </label>
                         <Input
                           type="number"
                           min={1}
-                          max={30}
+                          max={365}
                           value={layer.delayDays}
                           onChange={(e) => {
-                            const val = Math.min(30, Math.max(1, Number(e.target.value) || 1));
+                            const val = Math.min(365, Math.max(1, Number(e.target.value) || 1));
                             setCrmLayers((prev) =>
                               prev.map((item) =>
                                 item.id === layer.id ? { ...item, delayDays: val } : item
@@ -1703,6 +2101,72 @@ export function CrmPage({ onOpenInInbox }: { onOpenInInbox?: (leadId: number) =>
                             : "Halo Kak {nama}, ..."
                         }
                       />
+                      {layer.mode === "ai" && (
+                        <div className="space-y-1.5 pt-1">
+                          <div className="flex items-center justify-between gap-2">
+                            <Button
+                              type="button"
+                              size="sm"
+                              variant="outline"
+                              disabled={previewingLayerId === layer.id}
+                              onClick={async () => {
+                                setPreviewingLayerId(layer.id);
+                                try {
+                                  const res = await api.previewCrmAi({
+                                    dayNumber: layer.delayDays,
+                                    guideline: layer.message,
+                                  });
+                                  setLayerPreviews((prev) => ({
+                                    ...prev,
+                                    [layer.id]: res.text,
+                                  }));
+                                  toast({
+                                    type: "success",
+                                    title: `Preview AI dibuat (${res.contactName})`,
+                                  });
+                                } catch (err) {
+                                  toast({
+                                    type: "error",
+                                    title: "Gagal membuat preview AI CRM",
+                                    description:
+                                      err instanceof Error ? err.message : undefined,
+                                  });
+                                } finally {
+                                  setPreviewingLayerId(null);
+                                }
+                              }}
+                              className="h-7 px-2.5 text-[11px]"
+                            >
+                              {previewingLayerId === layer.id ? (
+                                <Loader2 className="h-3 w-3 animate-spin" />
+                              ) : (
+                                <Sparkles className="h-3 w-3 text-primary" />
+                              )}
+                              Uji Preview AI
+                            </Button>
+                            {layerPreviews[layer.id] && (
+                              <button
+                                type="button"
+                                onClick={() =>
+                                  setLayerPreviews((prev) => {
+                                    const next = { ...prev };
+                                    delete next[layer.id];
+                                    return next;
+                                  })
+                                }
+                                className="text-[11px] text-muted-foreground hover:text-foreground"
+                              >
+                                Tutup Preview
+                              </button>
+                            )}
+                          </div>
+                          {layerPreviews[layer.id] && (
+                            <div className="rounded-md border border-primary/20 bg-primary/5 p-2.5 text-xs whitespace-pre-wrap text-foreground">
+                              {layerPreviews[layer.id]}
+                            </div>
+                          )}
+                        </div>
+                      )}
                     </div>
 
                     <div className="space-y-1.5">
@@ -1831,6 +2295,13 @@ export function CrmPage({ onOpenInInbox }: { onOpenInInbox?: (leadId: number) =>
             {savingRules ? "Menyimpan..." : "Simpan Pengaturan CRM"}
           </Button>
         </form>
+      ) : (
+        <CrmCatalogPanel
+          enabled={crmCustomCatalogEnabled}
+          onChangeEnabled={setCrmCustomCatalogEnabled}
+          catalogMarkdown={crmCustomCatalog}
+          onChangeCatalogMarkdown={setCrmCustomCatalog}
+        />
       )}
 
       <ChatQuickDrawer

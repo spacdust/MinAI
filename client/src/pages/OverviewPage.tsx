@@ -1,20 +1,26 @@
+import { useMemo, useState } from "react";
 import {
   AlertTriangle,
   ArrowRight,
-  BarChart3,
+  Bot,
   Clock,
+  Flame,
   Megaphone,
+  PauseCircle,
   Repeat,
   ShoppingBag,
+  Sparkles,
   TrendingUp,
   Users,
 } from "lucide-react";
+import { DonutStatusChartCard } from "@/components/ui/analytics-charts";
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
 import { Card, CardContent, CardHeader, CardTitle } from "@/components/ui/card";
+import { SegmentedControl } from "@/components/ui/segmented-control";
 import { LeadAvatar } from "@/components/LeadAvatar";
-import { LEAD_STATUS_DOT_COLORS, LEAD_STATUS_LABELS } from "@/utils/labels";
-import type { DashboardStats, Lead, Order } from "@/types";
+import { LEAD_STATUS_LABELS } from "@/utils/labels";
+import type { DashboardStats, Lead, LeadStatus, Order } from "@/types";
 
 interface OverviewPageProps {
   leads: Lead[];
@@ -25,6 +31,9 @@ interface OverviewPageProps {
   onOpenCrm?: () => void;
 }
 
+type CampaignSortMode = "leads" | "orders" | "conversion";
+type RecentLeadFilter = "all" | "need_human" | "fb_ads" | "paused";
+
 export function OverviewPage({
   leads,
   orders,
@@ -33,6 +42,11 @@ export function OverviewPage({
   onOpenFollowUp,
   onOpenCrm,
 }: OverviewPageProps) {
+  const [campaignSort, setCampaignSort] = useState<CampaignSortMode>("leads");
+  const [hoveredCampaign, setHoveredCampaign] = useState<string | null>(null);
+  const [selectedStage, setSelectedStage] = useState<LeadStatus | null>(null);
+  const [recentFilter, setRecentFilter] = useState<RecentLeadFilter>("all");
+
   const totalLeads = stats?.totalLeads ?? leads.length;
   const prospectsCount =
     stats?.prospectsCount ??
@@ -40,332 +54,523 @@ export function OverviewPage({
   const leadsToday = stats?.leadsToday ?? 0;
   const totalOrders = stats?.totalOrders ?? orders.length;
   const ordersToday = stats?.ordersToday ?? 0;
+  const confirmedOrders = stats?.confirmedOrders ?? 0;
   const needHuman =
     (stats?.needHumanCount ?? leads.filter((l) => l.status === "NEED_HUMAN").length) +
     (stats?.crmNeedHumanCount ?? leads.filter((l) => l.status === "CRM_NEED_HUMAN").length);
   const pausedCount = stats?.pausedCount ?? leads.filter((l) => l.is_paused).length;
   const conversionRate =
     totalLeads > 0 ? ((totalOrders / totalLeads) * 100).toFixed(1) : "0.0";
-  const recentLeads = leads
-    .filter((l) => l.status !== "HISTORY_CHAT" && Boolean(l.last_message_preview))
-    .slice(0, 5);
-  const campaigns = stats?.campaigns ?? [];
+  const prospectRate =
+    totalLeads > 0 ? Math.round((prospectsCount / totalLeads) * 100) : 0;
+  const confirmedRate =
+    totalOrders > 0 ? Math.round((confirmedOrders / totalOrders) * 100) : 0;
+  const needHumanRate =
+    totalLeads > 0 ? Math.round((needHuman / totalLeads) * 100) : 0;
+
+  const campaigns = useMemo(() => {
+    const raw = stats?.campaigns ?? [];
+    return [...raw]
+      .map((c) => ({
+        ...c,
+        conversion: c.lead_count > 0 ? Math.round((c.ordered_count / c.lead_count) * 100) : 0,
+      }))
+      .sort((a, b) => {
+        if (campaignSort === "orders") return b.ordered_count - a.ordered_count || b.lead_count - a.lead_count;
+        if (campaignSort === "conversion") return b.conversion - a.conversion || b.ordered_count - a.ordered_count;
+        return b.lead_count - a.lead_count;
+      });
+  }, [stats?.campaigns, campaignSort]);
+
+  const maxCampaignLeads = useMemo(
+    () => Math.max(1, ...campaigns.map((c) => c.lead_count)),
+    [campaigns]
+  );
+
+  const funnel = stats?.funnel ?? {
+    newLead: 0,
+    asking: 0,
+    interested: 0,
+    closing: 0,
+    ordered: 0,
+    needHuman: 0,
+  };
+
+  const stageSegments = useMemo(
+    () => [
+      { id: "NEW_LEAD", label: LEAD_STATUS_LABELS.NEW_LEAD, count: funnel.newLead, hex: "#64748b", dotClass: "bg-slate-500" },
+      { id: "ASKING", label: LEAD_STATUS_LABELS.ASKING, count: funnel.asking, hex: "#0ea5e9", dotClass: "bg-sky-500" },
+      { id: "INTERESTED", label: LEAD_STATUS_LABELS.INTERESTED, count: funnel.interested, hex: "#f59e0b", dotClass: "bg-amber-500" },
+      { id: "CLOSING", label: LEAD_STATUS_LABELS.CLOSING, count: funnel.closing, hex: "#8b5cf6", dotClass: "bg-violet-500" },
+      { id: "ORDERED", label: LEAD_STATUS_LABELS.ORDERED, count: funnel.ordered, hex: "#10b981", dotClass: "bg-emerald-500" },
+      { id: "NEED_HUMAN", label: LEAD_STATUS_LABELS.NEED_HUMAN, count: funnel.needHuman, hex: "#f43f5e", dotClass: "bg-rose-500" },
+    ],
+    [funnel]
+  );
+
+  const activeLeadsPool = useMemo(
+    () => leads.filter((l) => l.status !== "HISTORY_CHAT" && Boolean(l.last_message_preview)),
+    [leads]
+  );
+
+  const recentCounts = useMemo(() => {
+    return {
+      all: activeLeadsPool.length,
+      need_human: activeLeadsPool.filter(
+        (l) => l.status === "NEED_HUMAN" || l.status === "CRM_NEED_HUMAN"
+      ).length,
+      fb_ads: activeLeadsPool.filter((l) => Boolean(l.ad_title)).length,
+      paused: activeLeadsPool.filter((l) => Boolean(l.is_paused)).length,
+    };
+  }, [activeLeadsPool]);
+
+  const recentLeads = useMemo(() => {
+    return activeLeadsPool
+      .filter((l) => {
+        if (selectedStage && l.status !== selectedStage) return false;
+        if (recentFilter === "need_human") {
+          return l.status === "NEED_HUMAN" || l.status === "CRM_NEED_HUMAN";
+        }
+        if (recentFilter === "fb_ads") return Boolean(l.ad_title);
+        if (recentFilter === "paused") return Boolean(l.is_paused);
+        return true;
+      })
+      .slice(0, 6);
+  }, [activeLeadsPool, recentFilter, selectedStage]);
+
+  const followUpConvRate =
+    (stats?.pillars?.followUpSent30d ?? 0) > 0
+      ? Math.round(
+          ((stats?.pillars?.followUpConverted30d ?? 0) /
+            (stats?.pillars?.followUpSent30d ?? 1)) *
+            100
+        )
+      : 0;
+  const crmConvRate =
+    (stats?.pillars?.crmSent30d ?? 0) > 0
+      ? Math.round(
+          ((stats?.pillars?.crmConverted30d ?? 0) /
+            (stats?.pillars?.crmSent30d ?? 1)) *
+            100
+        )
+      : 0;
+
+  const activeHoveredCampaign = campaigns.find((c) => c.ad_title === hoveredCampaign) ?? null;
 
   return (
     <div className="space-y-6">
       {/* KPI Cards */}
       <div className="grid gap-4 sm:grid-cols-2 lg:grid-cols-4">
-        <Card>
+        <Card
+          onClick={onOpenInbox}
+          className="group cursor-pointer transition-all hover:-translate-y-0.5 hover:border-primary/40 hover:shadow-md"
+        >
           <CardHeader className="flex flex-row items-center justify-between pb-2">
-            <CardTitle className="text-sm font-medium text-muted-foreground">Chat Masuk Hari Ini</CardTitle>
-            <div className="rounded-md bg-primary/10 p-2 text-primary">
+            <CardTitle className="text-sm font-medium text-muted-foreground">
+              Chat Masuk Hari Ini
+            </CardTitle>
+            <div className="rounded-xl bg-primary/10 p-2 text-primary transition-transform group-hover:scale-105">
               <Users className="h-4 w-4" />
             </div>
           </CardHeader>
           <CardContent>
-            <div className="text-2xl font-bold tabular-nums">{leadsToday}</div>
-            <p className="mt-1 text-xs text-muted-foreground">
-              Total chat: {totalLeads} &bull; Prospek: {prospectsCount}
+            <div className="flex items-baseline justify-between gap-2">
+              <span className="text-2xl font-bold tabular-nums">{leadsToday}</span>
+              <span className="rounded-full bg-primary/10 px-2 py-0.5 text-[10px] font-semibold text-primary tabular-nums">
+                {prospectRate}% prospek
+              </span>
+            </div>
+            <p className="mt-1.5 text-xs text-muted-foreground tabular-nums">
+              Total {totalLeads} chat &bull; {prospectsCount} prospek
             </p>
           </CardContent>
         </Card>
 
-        <Card>
+        <Card
+          onClick={onOpenInbox}
+          className="group cursor-pointer transition-all hover:-translate-y-0.5 hover:border-emerald-500/40 hover:shadow-md"
+        >
           <CardHeader className="flex flex-row items-center justify-between pb-2">
-            <CardTitle className="text-sm font-medium text-muted-foreground">Pesanan Hari Ini</CardTitle>
-            <div className="rounded-md bg-primary/10 p-2 text-primary">
+            <CardTitle className="text-sm font-medium text-muted-foreground">
+              Pesanan Hari Ini
+            </CardTitle>
+            <div className="rounded-xl bg-emerald-500/10 p-2 text-emerald-600 transition-transform group-hover:scale-105 dark:text-emerald-400">
               <ShoppingBag className="h-4 w-4" />
             </div>
           </CardHeader>
           <CardContent>
-            <div className="text-2xl font-bold tabular-nums">{ordersToday}</div>
-            <p className="mt-1 text-xs text-muted-foreground">Total pesanan: {totalOrders}</p>
-          </CardContent>
-        </Card>
-
-        <Card>
-          <CardHeader className="flex flex-row items-center justify-between pb-2">
-            <CardTitle className="text-sm font-medium text-muted-foreground">
-              Tingkat Konversi
-            </CardTitle>
-            <div className="rounded-md bg-primary/10 p-2 text-primary">
-              <TrendingUp className="h-4 w-4" />
+            <div className="flex items-baseline justify-between gap-2">
+              <span className="text-2xl font-bold tabular-nums text-emerald-600 dark:text-emerald-400">
+                {ordersToday}
+              </span>
+              <span className="rounded-full bg-emerald-500/10 px-2 py-0.5 text-[10px] font-semibold text-emerald-700 tabular-nums dark:text-emerald-300">
+                {confirmedRate}% selesai
+              </span>
             </div>
-          </CardHeader>
-          <CardContent>
-            <div className="text-2xl font-bold tabular-nums">{conversionRate}%</div>
-            <p className="mt-1 text-xs text-muted-foreground">
-              {stats?.confirmedOrders ?? 0} pesanan selesai
+            <p className="mt-1.5 text-xs text-muted-foreground tabular-nums">
+              Total {totalOrders} pesanan &bull; {confirmedOrders} selesai
             </p>
           </CardContent>
         </Card>
 
-        <Card>
+        <Card className="transition-all hover:border-sky-500/30 hover:shadow-sm">
           <CardHeader className="flex flex-row items-center justify-between pb-2">
-            <CardTitle className="text-sm font-medium text-muted-foreground">Butuh Admin</CardTitle>
-            <div className="rounded-md bg-amber-500/10 p-2 text-amber-500">
+            <CardTitle className="text-sm font-medium text-muted-foreground">
+              Tingkat Konversi
+            </CardTitle>
+            <div className="rounded-xl bg-sky-500/10 p-2 text-sky-600 dark:text-sky-400">
+              <TrendingUp className="h-4 w-4" />
+            </div>
+          </CardHeader>
+          <CardContent>
+            <div className="flex items-baseline justify-between gap-2">
+              <span className="text-2xl font-bold tabular-nums">{conversionRate}%</span>
+              <span className="text-[11px] text-muted-foreground tabular-nums">
+                {totalOrders}/{totalLeads}
+              </span>
+            </div>
+            <div className="mt-2 h-1.5 w-full overflow-hidden rounded-full bg-muted">
+              <div
+                className="h-full rounded-full bg-sky-500 transition-all duration-500"
+                style={{ width: `${Math.min(100, Number(conversionRate))}%` }}
+              />
+            </div>
+          </CardContent>
+        </Card>
+
+        <Card
+          onClick={onOpenInbox}
+          className={`group cursor-pointer transition-all hover:-translate-y-0.5 hover:shadow-md ${
+            needHuman > 0
+              ? "border-amber-300/70 bg-amber-50/30 hover:border-amber-400 dark:border-amber-800/60 dark:bg-amber-950/15"
+              : "hover:border-primary/40"
+          }`}
+        >
+          <CardHeader className="flex flex-row items-center justify-between pb-2">
+            <CardTitle className="text-sm font-medium text-muted-foreground">
+              Butuh Admin
+            </CardTitle>
+            <div className="rounded-xl bg-amber-500/15 p-2 text-amber-600 transition-transform group-hover:scale-105 dark:text-amber-400">
               <AlertTriangle className="h-4 w-4" />
             </div>
           </CardHeader>
           <CardContent>
-            <div className="text-2xl font-bold tabular-nums">{needHuman}</div>
-            <p className="mt-1 text-xs text-muted-foreground">{pausedCount} chat sedang dijeda</p>
+            <div className="flex items-baseline justify-between gap-2">
+              <span className="text-2xl font-bold tabular-nums">{needHuman}</span>
+              <span className="rounded-full bg-amber-500/15 px-2 py-0.5 text-[10px] font-semibold text-amber-700 tabular-nums dark:text-amber-300">
+                {needHumanRate}% dari chat
+              </span>
+            </div>
+            <p className="mt-1.5 text-xs text-muted-foreground tabular-nums">
+              {pausedCount} chat dijeda AI (termasuk riwayat)
+            </p>
           </CardContent>
         </Card>
       </div>
 
-      {/* Ringkasan Pilar Otomatisasi (Follow-Up & CRM) */}
-      <div className="grid gap-4 md:grid-cols-2">
-        <Card>
-          <CardHeader className="flex flex-row items-center justify-between pb-2">
-            <div className="flex items-center gap-2">
-              <div className="rounded-md bg-sky-500/10 p-2 text-sky-600 dark:text-sky-400">
-                <Clock className="h-4 w-4" />
+      {/* Sebaran Tahap Chat (Donut Chart) + Pilar Otomatisasi */}
+      <div className="grid gap-4 lg:grid-cols-2">
+        <DonutStatusChartCard
+          title="Sebaran Tahap Percakapan CS"
+          subtitle="Klik segmen untuk memfilter Chat Masuk Terbaru"
+          segments={stageSegments}
+          onSelectSegment={(id) =>
+            setSelectedStage((prev) => (prev === id ? null : (id as LeadStatus)))
+          }
+        />
+
+        <div className="grid gap-4 sm:grid-cols-2 lg:grid-cols-1">
+          <Card
+            onClick={onOpenFollowUp}
+            className={`group transition-all ${
+              onOpenFollowUp
+                ? "cursor-pointer hover:-translate-y-0.5 hover:border-sky-400/50 hover:shadow-md"
+                : ""
+            }`}
+          >
+            <CardContent className="space-y-2.5 pt-4">
+              <div className="flex items-center justify-between gap-2">
+                <div className="flex items-center gap-2">
+                  <div className="rounded-lg bg-sky-500/10 p-2 text-sky-600 dark:text-sky-400">
+                    <Clock className="h-4 w-4" />
+                  </div>
+                  <div>
+                    <p className="text-sm font-semibold">Follow-Up Prospek</p>
+                    <p className="text-[11px] text-muted-foreground tabular-nums">
+                      {stats?.pillars?.followUpQueue ?? 0} antrean &bull;{" "}
+                      {stats?.pillars?.followUpSent30d ?? 0} terkirim &bull;{" "}
+                      <strong className="text-emerald-600 dark:text-emerald-400">
+                        {stats?.pillars?.followUpConverted30d ?? 0} order ({followUpConvRate}%)
+                      </strong>
+                    </p>
+                  </div>
+                </div>
+                <Badge
+                  variant={stats?.pillars?.followUpEnabled ? "default" : "secondary"}
+                  className={stats?.pillars?.followUpEnabled ? "bg-emerald-600 text-white" : ""}
+                >
+                  {stats?.pillars?.followUpEnabled ? "AKTIF" : "NONAKTIF"}
+                </Badge>
               </div>
+              <div className="h-1.5 w-full overflow-hidden rounded-full bg-muted">
+                <div
+                  className="h-full rounded-full bg-sky-500 transition-all duration-500"
+                  style={{ width: `${Math.min(100, followUpConvRate)}%` }}
+                />
+              </div>
+            </CardContent>
+          </Card>
+
+          <Card
+            onClick={onOpenCrm}
+            className={`group transition-all ${
+              onOpenCrm
+                ? "cursor-pointer hover:-translate-y-0.5 hover:border-emerald-400/50 hover:shadow-md"
+                : ""
+            }`}
+          >
+            <CardContent className="space-y-2.5 pt-4">
+              <div className="flex items-center justify-between gap-2">
+                <div className="flex items-center gap-2">
+                  <div className="rounded-lg bg-emerald-500/10 p-2 text-emerald-600 dark:text-emerald-400">
+                    <Repeat className="h-4 w-4" />
+                  </div>
+                  <div>
+                    <p className="text-sm font-semibold">CRM Repeat Order</p>
+                    <p className="text-[11px] text-muted-foreground tabular-nums">
+                      {stats?.pillars?.crmActive ?? 0} pelanggan &bull;{" "}
+                      {stats?.pillars?.crmSent30d ?? 0} terkirim &bull;{" "}
+                      <strong className="text-emerald-600 dark:text-emerald-400">
+                        {stats?.pillars?.crmConverted30d ?? 0} repeat ({crmConvRate}%)
+                      </strong>
+                    </p>
+                  </div>
+                </div>
+                <Badge
+                  variant={stats?.pillars?.crmEnabled ? "default" : "secondary"}
+                  className={stats?.pillars?.crmEnabled ? "bg-emerald-600 text-white" : ""}
+                >
+                  {stats?.pillars?.crmEnabled ? "AKTIF" : "NONAKTIF"}
+                </Badge>
+              </div>
+              <div className="h-1.5 w-full overflow-hidden rounded-full bg-muted">
+                <div
+                  className="h-full rounded-full bg-emerald-500 transition-all duration-500"
+                  style={{ width: `${Math.min(100, crmConvRate)}%` }}
+                />
+              </div>
+            </CardContent>
+          </Card>
+        </div>
+      </div>
+
+      {/* Campaign Bar Chart & Recent Leads */}
+      <div className="grid gap-4 lg:grid-cols-2">
+        <Card>
+          <CardHeader className="flex flex-wrap items-center justify-between gap-2">
+            <div className="flex items-center gap-2">
+              <Megaphone className="h-4 w-4 text-primary" />
               <div>
-                <CardTitle className="text-sm">Follow-Up Prospek</CardTitle>
+                <CardTitle>Grafik Kampanye Iklan FB</CardTitle>
                 <p className="text-[11px] text-muted-foreground">
-                  Kejar prospek belum closing (30 hari terakhir)
+                  {activeHoveredCampaign
+                    ? `${activeHoveredCampaign.ad_title}: ${activeHoveredCampaign.lead_count} chat • ${activeHoveredCampaign.ordered_count} order (${activeHoveredCampaign.conversion}%)`
+                    : "Perbandingan chat masuk vs pesanan per kampanye"}
                 </p>
               </div>
             </div>
-            <Badge variant={stats?.pillars?.followUpEnabled ? "default" : "secondary"}>
-              {stats?.pillars?.followUpEnabled ? "AKTIF" : "NONAKTIF"}
-            </Badge>
+            {campaigns.length > 0 && (
+              <SegmentedControl
+                value={campaignSort}
+                onChange={setCampaignSort}
+                options={[
+                  { value: "leads", label: "Chat" },
+                  { value: "orders", label: "Order" },
+                  { value: "conversion", label: "Konversi" },
+                ]}
+              />
+            )}
           </CardHeader>
-          <CardContent className="flex items-center justify-between gap-4 pt-2">
-            <div className="grid flex-1 grid-cols-3 gap-2 text-center">
-              <div className="rounded-md border border-border bg-secondary/15 p-2">
-                <div className="text-base font-bold tabular-nums">
-                  {stats?.pillars?.followUpQueue ?? 0}
-                </div>
-                <div className="text-[10px] text-muted-foreground">Antrean</div>
+          <CardContent>
+            {campaigns.length === 0 ? (
+              <div className="flex flex-col items-center justify-center gap-2 py-8 text-center">
+                <Megaphone className="h-7 w-7 text-muted-foreground/40" />
+                <p className="text-xs text-muted-foreground">
+                  Data grafik kampanye Facebook akan muncul setelah chat masuk.
+                </p>
               </div>
-              <div className="rounded-md border border-border bg-secondary/15 p-2">
-                <div className="text-base font-bold tabular-nums">
-                  {stats?.pillars?.followUpSent30d ?? 0}
+            ) : (
+              <div className="space-y-3">
+                <div className="flex items-center gap-4 text-[11px] text-muted-foreground">
+                  <span className="inline-flex items-center gap-1.5">
+                    <span className="h-2.5 w-2.5 rounded-sm bg-sky-500" /> Chat Masuk
+                  </span>
+                  <span className="inline-flex items-center gap-1.5">
+                    <span className="h-2.5 w-2.5 rounded-sm bg-emerald-500" /> Pesanan
+                  </span>
                 </div>
-                <div className="text-[10px] text-muted-foreground">Terkirim</div>
-              </div>
-              <div className="rounded-md border border-border bg-secondary/15 p-2">
-                <div className="text-base font-bold tabular-nums text-emerald-600 dark:text-emerald-400">
-                  {stats?.pillars?.followUpConverted30d ?? 0}
+                <div className="space-y-2.5">
+                  {campaigns.slice(0, 6).map((c) => {
+                    const leadW = Math.max(4, Math.round((c.lead_count / maxCampaignLeads) * 100));
+                    const orderW =
+                      c.ordered_count > 0
+                        ? Math.max(4, Math.round((c.ordered_count / maxCampaignLeads) * 100))
+                        : 0;
+                    return (
+                      <div
+                        key={c.ad_title}
+                        onMouseEnter={() => setHoveredCampaign(c.ad_title)}
+                        onMouseLeave={() => setHoveredCampaign(null)}
+                        className="space-y-1.5 rounded-xl border border-border/70 bg-secondary/15 p-2.5 transition-colors hover:border-primary/40 hover:bg-secondary/30"
+                      >
+                        <div className="flex items-center justify-between gap-2 text-xs">
+                          <span className="truncate font-medium">{c.ad_title}</span>
+                          <span className="shrink-0 font-semibold text-emerald-600 tabular-nums dark:text-emerald-400">
+                            {c.ordered_count}/{c.lead_count} ({c.conversion}%)
+                          </span>
+                        </div>
+                        <div className="space-y-1">
+                          <div className="h-2 w-full overflow-hidden rounded-full bg-muted">
+                            <div
+                              className="h-full rounded-full bg-sky-500 transition-all duration-500"
+                              style={{ width: `${leadW}%` }}
+                            />
+                          </div>
+                          <div className="h-2 w-full overflow-hidden rounded-full bg-muted">
+                            <div
+                              className="h-full rounded-full bg-emerald-500 transition-all duration-500"
+                              style={{ width: `${orderW}%` }}
+                            />
+                          </div>
+                        </div>
+                      </div>
+                    );
+                  })}
                 </div>
-                <div className="text-[10px] text-muted-foreground">Jadi Order</div>
               </div>
-            </div>
-            {onOpenFollowUp && (
-              <Button size="sm" variant="outline" onClick={onOpenFollowUp}>
-                Buka <ArrowRight className="h-3.5 w-3.5" />
-              </Button>
             )}
           </CardContent>
         </Card>
 
+        {/* Recent Leads */}
         <Card>
-          <CardHeader className="flex flex-row items-center justify-between pb-2">
-            <div className="flex items-center gap-2">
-              <div className="rounded-md bg-emerald-500/10 p-2 text-emerald-600 dark:text-emerald-400">
-                <Repeat className="h-4 w-4" />
+          <CardHeader className="space-y-3">
+            <div className="flex items-center justify-between gap-2">
+              <div className="flex items-center gap-2">
+                <Sparkles className="h-4 w-4 text-primary" />
+                <CardTitle>
+                  Chat Masuk Terbaru
+                  {selectedStage ? ` • ${LEAD_STATUS_LABELS[selectedStage]}` : ""}
+                </CardTitle>
               </div>
-              <div>
-                <CardTitle className="text-sm">CRM Repeat Order</CardTitle>
-                <p className="text-[11px] text-muted-foreground">
-                  Perawatan pelanggan 1–30 hari (30 hari terakhir)
+              <div className="flex items-center gap-1.5">
+                {selectedStage && (
+                  <button
+                    type="button"
+                    onClick={() => setSelectedStage(null)}
+                    className="rounded-lg border border-border bg-muted/50 px-2 py-1 text-[11px] font-medium hover:bg-muted"
+                  >
+                    Reset Tahap
+                  </button>
+                )}
+                <Button size="sm" variant="ghost" onClick={onOpenInbox}>
+                  Kotak Masuk <ArrowRight className="h-3.5 w-3.5" />
+                </Button>
+              </div>
+            </div>
+            <div className="flex flex-wrap gap-1.5">
+              {(
+                [
+                  { id: "all", label: "Semua", count: recentCounts.all },
+                  { id: "need_human", label: "Butuh Admin", count: recentCounts.need_human },
+                  { id: "fb_ads", label: "Iklan FB", count: recentCounts.fb_ads },
+                  { id: "paused", label: "Dijeda", count: recentCounts.paused },
+                ] as const
+              ).map((tab) => (
+                <button
+                  key={tab.id}
+                  type="button"
+                  onClick={() => setRecentFilter(tab.id)}
+                  className={`inline-flex items-center gap-1 rounded-lg px-2.5 py-1 text-[11px] font-medium transition-colors ${
+                    recentFilter === tab.id
+                      ? "bg-primary text-primary-foreground"
+                      : "bg-muted/60 text-muted-foreground hover:bg-muted hover:text-foreground"
+                  }`}
+                >
+                  <span>{tab.label}</span>
+                  <span className="opacity-75 tabular-nums">{tab.count}</span>
+                </button>
+              ))}
+            </div>
+          </CardHeader>
+          <CardContent>
+            {recentLeads.length === 0 ? (
+              <div className="flex flex-col items-center justify-center gap-2 py-8 text-center">
+                <Users className="h-8 w-8 text-muted-foreground/40" />
+                <p className="text-sm font-medium text-muted-foreground">
+                  Tidak ada chat pada filter ini
+                </p>
+                <p className="max-w-xs text-xs text-muted-foreground">
+                  Chat baru yang masuk dari WhatsApp atau klik iklan Facebook akan tampil otomatis di sini.
                 </p>
               </div>
-            </div>
-            <Badge variant={stats?.pillars?.crmEnabled ? "default" : "secondary"}>
-              {stats?.pillars?.crmEnabled ? "AKTIF" : "NONAKTIF"}
-            </Badge>
-          </CardHeader>
-          <CardContent className="flex items-center justify-between gap-4 pt-2">
-            <div className="grid flex-1 grid-cols-3 gap-2 text-center">
-              <div className="rounded-md border border-border bg-secondary/15 p-2">
-                <div className="text-base font-bold tabular-nums">
-                  {stats?.pillars?.crmActive ?? 0}
-                </div>
-                <div className="text-[10px] text-muted-foreground">Pelanggan</div>
+            ) : (
+              <div className="divide-y divide-border">
+                {recentLeads.map((lead) => (
+                  <button
+                    key={lead.id}
+                    type="button"
+                    onClick={onOpenInbox}
+                    className="flex w-full items-center justify-between gap-3 rounded-lg px-2 py-2.5 text-left transition-colors hover:bg-muted/40"
+                  >
+                    <div className="flex min-w-0 items-center gap-3">
+                      <LeadAvatar
+                        name={lead.custom_name || lead.push_name || lead.phone}
+                        avatarUrl={lead.avatar_url}
+                        size="sm"
+                      />
+                      <div className="min-w-0">
+                        <p className="truncate text-sm font-medium">
+                          {lead.custom_name || lead.push_name || lead.phone}
+                        </p>
+                        <p className="truncate text-xs text-muted-foreground">
+                          {lead.ad_title ? (
+                            <span className="inline-flex items-center gap-1">
+                              <Flame className="h-3 w-3 text-amber-500" />
+                              {lead.ad_title}
+                            </span>
+                          ) : (
+                            lead.last_message_preview || lead.phone
+                          )}
+                        </p>
+                      </div>
+                    </div>
+                    <div className="flex shrink-0 items-center gap-1.5">
+                      <Badge variant="outline" className="text-[10px]">
+                        {LEAD_STATUS_LABELS[lead.status]}
+                      </Badge>
+                      <Badge
+                        variant={lead.is_paused ? "destructive" : "secondary"}
+                        className="inline-flex items-center gap-1 text-[10px]"
+                      >
+                        {lead.is_paused ? (
+                          <>
+                            <PauseCircle className="h-2.5 w-2.5" /> Dijeda
+                          </>
+                        ) : (
+                          <>
+                            <Bot className="h-2.5 w-2.5" /> AI
+                          </>
+                        )}
+                      </Badge>
+                    </div>
+                  </button>
+                ))}
               </div>
-              <div className="rounded-md border border-border bg-secondary/15 p-2">
-                <div className="text-base font-bold tabular-nums">
-                  {stats?.pillars?.crmSent30d ?? 0}
-                </div>
-                <div className="text-[10px] text-muted-foreground">Terkirim</div>
-              </div>
-              <div className="rounded-md border border-border bg-secondary/15 p-2">
-                <div className="text-base font-bold tabular-nums text-emerald-600 dark:text-emerald-400">
-                  {stats?.pillars?.crmConverted30d ?? 0}
-                </div>
-                <div className="text-[10px] text-muted-foreground">Repeat Order</div>
-              </div>
-            </div>
-            {onOpenCrm && (
-              <Button size="sm" variant="outline" onClick={onOpenCrm}>
-                Buka <ArrowRight className="h-3.5 w-3.5" />
-              </Button>
             )}
           </CardContent>
         </Card>
       </div>
-
-      {/* Campaign Breakdown */}
-      <Card>
-        <CardHeader className="flex flex-row items-center justify-between">
-          <div className="flex items-center gap-2">
-            <Megaphone className="h-4 w-4 text-primary" />
-            <CardTitle>Performa Sumber / Kampanye Iklan FB</CardTitle>
-          </div>
-        </CardHeader>
-        <CardContent>
-          {campaigns.length === 0 ? (
-            <div className="flex flex-col items-center justify-center gap-2 py-8 text-center">
-              <Megaphone className="h-7 w-7 text-muted-foreground/40" />
-              <p className="text-xs text-muted-foreground">
-                Data performa per kampanye iklan Facebook akan muncul setelah chat masuk.
-              </p>
-            </div>
-          ) : (
-            <div className="divide-y divide-border text-sm">
-              {campaigns.map((c) => (
-                <div key={c.ad_title} className="flex items-center justify-between py-2.5">
-                  <span className="truncate pr-4 font-medium">{c.ad_title}</span>
-                  <div className="flex shrink-0 items-center gap-2">
-                    <Badge variant="secondary" className="tabular-nums">
-                      {c.lead_count} chat
-                    </Badge>
-                    <Badge variant="default" className="tabular-nums">
-                      {c.ordered_count} pesanan
-                    </Badge>
-                  </div>
-                </div>
-              ))}
-            </div>
-          )}
-        </CardContent>
-      </Card>
-
-      {/* Funnel Percakapan CS */}
-      <Card>
-        <CardHeader className="flex flex-row items-center justify-between">
-          <div className="flex items-center gap-2">
-            <BarChart3 className="h-4 w-4 text-primary" />
-            <div>
-              <CardTitle>Funnel Tahap Percakapan CS</CardTitle>
-              <p className="text-xs text-muted-foreground">
-                Sebaran posisi obrolan chat masuk aktif saat ini (di luar Riwayat Lama)
-              </p>
-            </div>
-          </div>
-          <span className="text-xs font-medium text-muted-foreground tabular-nums">
-            {totalLeads} chat aktif &bull; {prospectsCount} prospek
-          </span>
-        </CardHeader>
-        <CardContent>
-          {(() => {
-            const f = stats?.funnel ?? {
-              newLead: 0,
-              asking: 0,
-              interested: 0,
-              closing: 0,
-              ordered: 0,
-              needHuman: 0,
-            };
-            const stages = [
-              { key: "NEW_LEAD" as const, label: LEAD_STATUS_LABELS.NEW_LEAD, count: f.newLead },
-              { key: "ASKING" as const, label: LEAD_STATUS_LABELS.ASKING, count: f.asking },
-              { key: "INTERESTED" as const, label: LEAD_STATUS_LABELS.INTERESTED, count: f.interested },
-              { key: "CLOSING" as const, label: LEAD_STATUS_LABELS.CLOSING, count: f.closing },
-              { key: "ORDERED" as const, label: LEAD_STATUS_LABELS.ORDERED, count: f.ordered },
-              { key: "NEED_HUMAN" as const, label: LEAD_STATUS_LABELS.NEED_HUMAN, count: f.needHuman },
-            ];
-            const denom = Math.max(1, totalLeads);
-            return (
-              <div className="grid gap-3 sm:grid-cols-2 lg:grid-cols-3">
-                {stages.map((st) => {
-                  const pct = Math.round((st.count / denom) * 100);
-                  return (
-                    <div
-                      key={st.key}
-                      className="space-y-1.5 rounded-lg border border-border bg-secondary/15 p-3"
-                    >
-                      <div className="flex items-center justify-between gap-2 text-xs">
-                        <span className="flex items-center gap-2 font-medium">
-                          <span
-                            className={`h-2.5 w-2.5 rounded-full ${LEAD_STATUS_DOT_COLORS[st.key]}`}
-                          />
-                          {st.label}
-                        </span>
-                        <span className="font-semibold tabular-nums">
-                          {st.count}{" "}
-                          <span className="font-normal text-muted-foreground">({pct}%)</span>
-                        </span>
-                      </div>
-                      <div className="h-1.5 w-full overflow-hidden rounded-full bg-muted">
-                        <div
-                          className={`h-full rounded-full transition-all ${LEAD_STATUS_DOT_COLORS[st.key]}`}
-                          style={{ width: `${Math.min(100, pct)}%` }}
-                        />
-                      </div>
-                    </div>
-                  );
-                })}
-              </div>
-            );
-          })()}
-        </CardContent>
-      </Card>
-
-      {/* Recent Leads */}
-      <Card>
-        <CardHeader className="flex flex-row items-center justify-between">
-          <CardTitle>Chat Masuk Terbaru</CardTitle>
-          <Button size="sm" variant="ghost" onClick={onOpenInbox}>
-            Buka Kotak Masuk <ArrowRight className="h-3.5 w-3.5" />
-          </Button>
-        </CardHeader>
-        <CardContent>
-          {recentLeads.length === 0 ? (
-            <div className="flex flex-col items-center justify-center gap-2 py-8 text-center">
-              <Users className="h-8 w-8 text-muted-foreground/40" />
-              <p className="text-sm font-medium text-muted-foreground">Belum ada chat masuk</p>
-              <p className="max-w-xs text-xs text-muted-foreground">
-                Chat baru yang masuk dari WhatsApp atau klik iklan Facebook akan tampil otomatis di sini.
-              </p>
-            </div>
-          ) : (
-            <div className="divide-y divide-border">
-              {recentLeads.map((lead) => (
-                <div key={lead.id} className="flex items-center justify-between gap-3 py-2.5">
-                  <div className="flex min-w-0 items-center gap-3">
-                    <LeadAvatar
-                      name={lead.custom_name || lead.push_name || lead.phone}
-                      avatarUrl={lead.avatar_url}
-                      size="sm"
-                    />
-                    <div className="min-w-0">
-                      <p className="truncate text-sm font-medium">
-                        {lead.custom_name || lead.push_name || lead.phone}
-                      </p>
-                      <p className="truncate text-xs text-muted-foreground">
-                        {lead.ad_title ? `Iklan FB: ${lead.ad_title}` : lead.phone}
-                      </p>
-                    </div>
-                  </div>
-                  <div className="flex shrink-0 items-center gap-2">
-                    <Badge variant="outline" className="text-[10px]">
-                      {LEAD_STATUS_LABELS[lead.status]}
-                    </Badge>
-                    <Badge variant={lead.is_paused ? "destructive" : "secondary"} className="text-[10px]">
-                      {lead.is_paused ? "Dijeda" : "AI"}
-                    </Badge>
-                  </div>
-                </div>
-              ))}
-            </div>
-          )}
-        </CardContent>
-      </Card>
     </div>
   );
 }

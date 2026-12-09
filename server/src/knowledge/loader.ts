@@ -26,17 +26,26 @@ export interface KnowledgeBundle {
   rawFiles: Record<KnowledgeFilename, string>;
 }
 
-let cachedKnowledge: KnowledgeBundle | null = null;
-let cachedMtimeSignature = "";
+const cachedByAccount = new Map<number, { bundle: KnowledgeBundle; sig: string }>();
 
-function getKnowledgeDir(): string {
+function getRootKnowledgeDir(): string {
   return path.join(env.rootDir, "knowledge");
 }
 
-function computeMtimeSignature(): string {
-  const dir = getKnowledgeDir();
+function getKnowledgeDir(accountId = 1): string {
+  if (accountId <= 1) return getRootKnowledgeDir();
+  return path.join(getRootKnowledgeDir(), "accounts", String(accountId));
+}
+
+function resolveFilePathForRead(file: KnowledgeFilename, accountId = 1): string {
+  const accountPath = path.join(getKnowledgeDir(accountId), file);
+  if (fs.existsSync(accountPath)) return accountPath;
+  return path.join(getRootKnowledgeDir(), file);
+}
+
+function computeMtimeSignature(accountId = 1): string {
   return ALLOWED_KNOWLEDGE_FILES.map((file) => {
-    const full = path.join(dir, file);
+    const full = resolveFilePathForRead(file, accountId);
     if (!fs.existsSync(full)) return "0";
     return String(fs.statSync(full).mtimeMs);
   }).join("|");
@@ -47,12 +56,11 @@ function readSafe(filePath: string): string {
   return fs.readFileSync(filePath, "utf-8");
 }
 
-export function loadKnowledge(): KnowledgeBundle {
-  const dir = getKnowledgeDir();
+export function loadKnowledge(accountId = 1): KnowledgeBundle {
   const rawFiles = {} as Record<KnowledgeFilename, string>;
 
   for (const file of ALLOWED_KNOWLEDGE_FILES) {
-    rawFiles[file] = readSafe(path.join(dir, file));
+    rawFiles[file] = readSafe(resolveFilePathForRead(file, accountId));
   }
 
   let adsMapping: AdCampaignRule[] = [];
@@ -64,10 +72,10 @@ export function loadKnowledge(): KnowledgeBundle {
       adsMapping = parsed.campaigns;
     }
   } catch (err) {
-    logger.warn({ err }, "Failed to parse ads-mapping.json, using empty list");
+    logger.warn({ err, accountId }, "Failed to parse ads-mapping.json, using empty list");
   }
 
-  cachedKnowledge = {
+  const bundle: KnowledgeBundle = {
     systemRules: rawFiles["system-rules.md"],
     products: rawFiles["products.md"],
     faq: rawFiles["faq.md"],
@@ -75,33 +83,78 @@ export function loadKnowledge(): KnowledgeBundle {
     rawFiles,
   };
 
-  cachedMtimeSignature = computeMtimeSignature();
-  logger.info("Knowledge base loaded into memory");
-  return cachedKnowledge;
+  cachedByAccount.set(accountId, { bundle, sig: computeMtimeSignature(accountId) });
+  if (accountId === 1) {
+    logger.info("Knowledge base loaded into memory");
+  }
+  return bundle;
 }
 
-export function getKnowledge(): KnowledgeBundle {
-  const sig = computeMtimeSignature();
-  if (!cachedKnowledge || sig !== cachedMtimeSignature) {
-    return loadKnowledge();
+export function getKnowledge(accountId = 1): KnowledgeBundle {
+  const sig = computeMtimeSignature(accountId);
+  const cached = cachedByAccount.get(accountId);
+  if (!cached || sig !== cached.sig) {
+    return loadKnowledge(accountId);
   }
-  return cachedKnowledge;
+  return cached.bundle;
 }
 
 export function isAllowedKnowledgeFile(name: string): name is KnowledgeFilename {
   return (ALLOWED_KNOWLEDGE_FILES as readonly string[]).includes(name);
 }
 
-export function updateKnowledgeFile(filename: KnowledgeFilename, content: string): KnowledgeBundle {
+export function updateKnowledgeFile(
+  filename: KnowledgeFilename,
+  content: string,
+  accountId = 1
+): KnowledgeBundle {
   if (filename === "ads-mapping.json") {
     JSON.parse(content);
   }
 
-  const dir = getKnowledgeDir();
+  const dir = getKnowledgeDir(accountId);
   if (!fs.existsSync(dir)) {
     fs.mkdirSync(dir, { recursive: true });
   }
 
   fs.writeFileSync(path.join(dir, filename), content, "utf-8");
-  return loadKnowledge();
+  return loadKnowledge(accountId);
+}
+
+export function initAccountKnowledge(
+  targetAccountId: number,
+  options?: { mode?: "fresh" | "copy"; copyFromAccountId?: number }
+): void {
+  if (targetAccountId <= 1) return;
+  const dir = getKnowledgeDir(targetAccountId);
+  if (!fs.existsSync(dir)) {
+    fs.mkdirSync(dir, { recursive: true });
+  }
+
+  if (options?.mode === "copy" && options.copyFromAccountId) {
+    const source = getKnowledge(options.copyFromAccountId).rawFiles;
+    for (const file of ALLOWED_KNOWLEDGE_FILES) {
+      fs.writeFileSync(path.join(dir, file), source[file] ?? "", "utf-8");
+    }
+  } else {
+    const freshTemplates: Record<KnowledgeFilename, string> = {
+      "products.md": "# Katalog Produk & Harga\n",
+      "system-rules.md": "# Aturan & Persona CS\n",
+      "faq.md": "# Tanya Jawab (FAQ)\n",
+      "ads-mapping.json": JSON.stringify({ campaigns: [] }, null, 2),
+    };
+    for (const file of ALLOWED_KNOWLEDGE_FILES) {
+      fs.writeFileSync(path.join(dir, file), freshTemplates[file], "utf-8");
+    }
+  }
+  loadKnowledge(targetAccountId);
+}
+
+export function deleteAccountKnowledge(accountId: number): void {
+  if (accountId <= 1) return;
+  cachedByAccount.delete(accountId);
+  const dir = getKnowledgeDir(accountId);
+  if (fs.existsSync(dir)) {
+    fs.rmSync(dir, { recursive: true, force: true });
+  }
 }

@@ -639,6 +639,7 @@ function DashboardShell() {
     setOrders((prev) => prev.map((o) => (o.id === updated.id ? updated : o)));
   };
 
+  const [mobileSidebarOpen, setMobileSidebarOpen] = useState(false);
   const needHumanCount =
     stats?.needHumanCount ?? leads.filter((l) => l.status === "NEED_HUMAN").length;
   const crmNeedHumanCount =
@@ -650,6 +651,8 @@ function DashboardShell() {
       <Sidebar
         activeTab={activeTab}
         onSelectTab={setActiveTab}
+        mobileOpen={mobileSidebarOpen}
+        onCloseMobile={() => setMobileSidebarOpen(false)}
         accounts={accounts}
         activeAccountId={activeAccountId}
         onSwitchAccount={handleSwitchAccount}
@@ -665,7 +668,7 @@ function DashboardShell() {
         onToggleDarkMode={setDarkMode}
       />
 
-      <div className="flex flex-1 flex-col overflow-hidden">
+      <div className="flex min-w-0 flex-1 flex-col overflow-hidden">
         <TopBar
           activeTab={activeTab}
           accounts={accounts}
@@ -675,9 +678,10 @@ function DashboardShell() {
           botEnabled={botEnabled}
           onToggleBot={handleToggleBot}
           onOpenSettings={() => setActiveTab("settings")}
+          onOpenMobileMenu={() => setMobileSidebarOpen(true)}
         />
 
-        <main className="flex-1 overflow-y-auto p-6">
+        <main className="min-w-0 flex-1 overflow-y-auto overflow-x-hidden p-3 sm:p-5 lg:p-6">
           <div key={activeAccountId} className="animate-account-switch">
           {visitedTabs.has("overview") && (
             <div className={activeTab === "overview" ? "animate-page-enter" : "hidden"}>

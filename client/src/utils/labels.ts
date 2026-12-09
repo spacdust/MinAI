@@ -89,3 +89,40 @@ export const WA_LABEL_COLORS: string[] = [
 export function getLabelColorHex(colorIndex: number): string {
   return WA_LABEL_COLORS[Math.abs(colorIndex) % WA_LABEL_COLORS.length] ?? "#6495ed";
 }
+
+function parseChatDate(raw: string): Date | null {
+  if (!raw) return null;
+  const normalized = raw.includes("T") ? raw : `${raw.replace(" ", "T")}Z`;
+  const dt = new Date(normalized);
+  return Number.isNaN(dt.getTime()) ? null : dt;
+}
+
+export function getChatDateKey(createdAt: string): string {
+  const dt = parseChatDate(createdAt);
+  if (!dt) return "";
+  const y = dt.getFullYear();
+  const m = String(dt.getMonth() + 1).padStart(2, "0");
+  const d = String(dt.getDate()).padStart(2, "0");
+  return `${y}-${m}-${d}`;
+}
+
+export function formatChatDateDivider(createdAt: string): string {
+  const dt = parseChatDate(createdAt);
+  if (!dt) return "";
+
+  const now = new Date();
+  const startOfToday = new Date(now.getFullYear(), now.getMonth(), now.getDate()).getTime();
+  const startOfMsgDay = new Date(dt.getFullYear(), dt.getMonth(), dt.getDate()).getTime();
+  const diffDays = Math.round((startOfToday - startOfMsgDay) / 86_400_000);
+
+  if (diffDays === 0) return "Hari Ini";
+  if (diffDays === 1) return "Kemarin";
+  if (diffDays > 1 && diffDays < 7) {
+    return dt.toLocaleDateString("id-ID", { weekday: "long" });
+  }
+  return dt.toLocaleDateString("id-ID", {
+    day: "numeric",
+    month: "long",
+    year: "numeric",
+  });
+}

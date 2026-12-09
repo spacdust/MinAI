@@ -20,12 +20,15 @@ import {
 } from "../database/repositories.js";
 import {
   ALLOWED_KNOWLEDGE_FILES,
+  deleteAccountKnowledge,
   getKnowledge,
+  initAccountKnowledge,
   isAllowedKnowledgeFile,
   updateKnowledgeFile,
 } from "../knowledge/loader.js";
 import {
   DEFAULT_DEEPSEEK_BASE_URL,
+  generateCrmMessage,
   generateFollowUpMessage,
   scanAvailableModels,
   testKnowledgeChat,
@@ -34,6 +37,7 @@ import {
   getAllWaStates,
   getHistorySyncState,
   getWaState,
+  isWaLabelSyncReady,
   logoutWhatsApp,
   requestPairingCode,
   resyncWaLabels,
@@ -116,6 +120,13 @@ export function createApiRouter(io: SocketIOServer): Router {
           ? copyFromAccountId
           : undefined,
     });
+    initAccountKnowledge(created.id, {
+      mode: mode === "copy" ? "copy" : "fresh",
+      copyFromAccountId:
+        typeof copyFromAccountId === "number" && copyFromAccountId > 0
+          ? copyFromAccountId
+          : undefined,
+    });
     void startWhatsApp(io, created.id);
     const account = { ...created, waState: getWaState(created.id) };
     io.emit("accounts:updated", {
@@ -175,6 +186,7 @@ export function createApiRouter(io: SocketIOServer): Router {
         res.status(404).json({ error: "Akun tidak ditemukan" });
         return;
       }
+      deleteAccountKnowledge(id);
       io.emit("accounts:updated", {
         accounts: accountRepo.list().map((acc) => ({ ...acc, waState: getWaState(acc.id) })),
       });
@@ -257,35 +269,60 @@ export function createApiRouter(io: SocketIOServer): Router {
           : "newest",
       pausedOnly: q.pausedOnly === "true",
       fbOnly: q.fbOnly === "true",
-      dateRange: (q.dateRange as "today" | "7d" | "all") ?? "all",
+      dateRange: (q.dateRange as "today" | "7d" | "30d" | "all" | "custom") ?? "all",
+      startDate: q.startDate,
+      endDate: q.endDate,
       page: q.page ? Number(q.page) : 1,
       limit: q.limit ? Number(q.limit) : 100,
     });
     res.json(result);
   });
 
-  apiRouter.get("/leads/export", (req, res) => {
+  const parseLeadExportOpts = (req: Parameters<typeof parseAccountId>[0]) => {
     const q = req.query as Record<string, string | undefined>;
-    const accountId = parseAccountId(req);
-    const csv = leadRepo.exportCsv({
-      accountId,
+    return {
+      accountId: parseAccountId(req),
       search: q.search,
       status: q.status,
       labelId: q.labelId,
-      contactSaved:
-        q.contactSaved === "saved" || q.contactSaved === "unsaved" ? q.contactSaved : "all",
-      sortBy:
+      contactSaved: (
+        q.contactSaved === "saved" || q.contactSaved === "unsaved" ? q.contactSaved : "all"
+      ) as "all" | "saved" | "unsaved",
+      sortBy: (
         q.sortBy === "oldest" || q.sortBy === "name_asc" || q.sortBy === "most_orders"
           ? q.sortBy
-          : "newest",
+          : "newest"
+      ) as "newest" | "oldest" | "name_asc" | "most_orders",
       pausedOnly: q.pausedOnly === "true",
       fbOnly: q.fbOnly === "true",
-      dateRange: (q.dateRange as "today" | "7d" | "all") ?? "all",
-    });
+      dateRange: (q.dateRange as "today" | "7d" | "30d" | "all" | "custom") ?? "all",
+      startDate: q.startDate,
+      endDate: q.endDate,
+    };
+  };
+
+  apiRouter.get("/leads/export", (req, res) => {
     const dateStr = new Date().toISOString().slice(0, 10);
     res.setHeader("Content-Type", "text/csv; charset=utf-8");
     res.setHeader("Content-Disposition", `attachment; filename="leads-${dateStr}.csv"`);
-    res.send(csv);
+    leadRepo.streamCsv(parseLeadExportOpts(req), (chunk: string) => res.write(chunk));
+    res.end();
+  });
+
+  apiRouter.get("/leads/export-chat-csv", (req, res) => {
+    const dateStr = new Date().toISOString().slice(0, 10);
+    res.setHeader("Content-Type", "text/csv; charset=utf-8");
+    res.setHeader("Content-Disposition", `attachment; filename="leads-chat-history-${dateStr}.csv"`);
+    leadRepo.streamChatHistoryCsv(parseLeadExportOpts(req), (chunk: string) => res.write(chunk));
+    res.end();
+  });
+
+  apiRouter.get("/leads/export-full", (req, res) => {
+    const dateStr = new Date().toISOString().slice(0, 10);
+    res.setHeader("Content-Type", "application/json; charset=utf-8");
+    res.setHeader("Content-Disposition", `attachment; filename="leads-full-backup-${dateStr}.json"`);
+    leadRepo.streamFullJson(parseLeadExportOpts(req), (chunk: string) => res.write(chunk));
+    res.end();
   });
 
   apiRouter.get("/leads/export-vcf", (req, res) => {
@@ -295,11 +332,17 @@ export function createApiRouter(io: SocketIOServer): Router {
       accountId,
       search: q.search,
       status: q.status,
+      labelId: q.labelId,
+      contactSaved:
+        q.contactSaved === "saved" || q.contactSaved === "unsaved" ? q.contactSaved : "all",
       pausedOnly: q.pausedOnly === "true",
       fbOnly: q.fbOnly === "true",
-      dateRange: (q.dateRange as "today" | "7d" | "all") ?? "all",
+      dateRange: (q.dateRange as "today" | "7d" | "30d" | "all" | "custom") ?? "all",
+      startDate: q.startDate,
+      endDate: q.endDate,
+      forExport: true,
       page: 1,
-      limit: 5000,
+      limit: 50000,
     });
     const vcards = result.leads
       .filter((l) => Boolean(l.phone))
@@ -663,7 +706,9 @@ export function createApiRouter(io: SocketIOServer): Router {
       accountId,
       search: q.search,
       status: q.status,
-      dateRange: (q.dateRange as "today" | "7d" | "all") ?? "all",
+      dateRange: (q.dateRange as "today" | "7d" | "30d" | "all" | "custom") ?? "all",
+      startDate: q.startDate,
+      endDate: q.endDate,
       page: q.page ? Number(q.page) : 1,
       limit: q.limit ? Number(q.limit) : 100,
     });
@@ -677,7 +722,9 @@ export function createApiRouter(io: SocketIOServer): Router {
       accountId,
       search: q.search,
       status: q.status,
-      dateRange: (q.dateRange as "today" | "7d" | "all") ?? "all",
+      dateRange: (q.dateRange as "today" | "7d" | "30d" | "all" | "custom") ?? "all",
+      startDate: q.startDate,
+      endDate: q.endDate,
     });
     const dateStr = new Date().toISOString().slice(0, 10);
     res.setHeader("Content-Type", "text/csv; charset=utf-8");
@@ -704,12 +751,17 @@ export function createApiRouter(io: SocketIOServer): Router {
   // === CRM Pelanggan (1-30 Hari) ===
   apiRouter.get("/crm/metrics", (req, res) => {
     const accountId = parseAccountId(req);
-    const rawRange = String((req.query as Record<string, string | undefined>).dateRange ?? "30d");
+    const q = req.query as Record<string, string | undefined>;
+    const rawRange = String(q.dateRange ?? "30d");
     const dateRange: MetricsDateRange =
-      rawRange === "today" || rawRange === "7d" || rawRange === "30d" || rawRange === "all"
+      rawRange === "today" ||
+      rawRange === "7d" ||
+      rawRange === "30d" ||
+      rawRange === "all" ||
+      rawRange === "custom"
         ? rawRange
         : "30d";
-    res.json(automationLogRepo.getCrmMetrics(dateRange, accountId));
+    res.json(automationLogRepo.getCrmMetrics(dateRange, accountId, q.startDate, q.endDate));
   });
 
   apiRouter.post("/followup/preview-ai", async (req, res) => {
@@ -766,12 +818,20 @@ export function createApiRouter(io: SocketIOServer): Router {
 
   apiRouter.get("/followup/metrics", (req, res) => {
     const accountId = parseAccountId(req);
-    const rawRange = String((req.query as Record<string, string | undefined>).dateRange ?? "30d");
+    const q = req.query as Record<string, string | undefined>;
+    const rawRange = String(q.dateRange ?? "30d");
     const dateRange: MetricsDateRange =
-      rawRange === "today" || rawRange === "7d" || rawRange === "30d" || rawRange === "all"
+      rawRange === "today" ||
+      rawRange === "7d" ||
+      rawRange === "30d" ||
+      rawRange === "all" ||
+      rawRange === "custom"
         ? rawRange
         : "30d";
-    res.json(automationLogRepo.getFollowUpMetrics(dateRange, accountId));
+    res.json({
+      ...automationLogRepo.getFollowUpMetrics(dateRange, accountId, q.startDate, q.endDate),
+      waLabelSyncReady: isWaLabelSyncReady(accountId),
+    });
   });
 
   apiRouter.post("/leads/:id/followup-now", async (req, res) => {
@@ -814,6 +874,43 @@ export function createApiRouter(io: SocketIOServer): Router {
       io.emit("lead:updated", { accountId: updated.account_id, lead: updated });
     }
     res.json({ ok: true, lead: updated });
+  });
+
+  apiRouter.post("/crm/preview-ai", async (req, res) => {
+    const accountId = parseAccountId(req);
+    const { dayNumber, guideline, contactId } = req.body as {
+      dayNumber?: number;
+      guideline?: string;
+      contactId?: number;
+    };
+    try {
+      const sampleContact =
+        (contactId ? crmRepo.findById(Number(contactId)) : undefined) ??
+        crmRepo.list({ accountId, filter: "all" })[0];
+      const contactName = sampleContact?.name || "Kak Budi";
+      const phone = sampleContact?.phone || "6281234567890";
+      const linkedLead =
+        (sampleContact?.lead_id ? leadRepo.findById(sampleContact.lead_id) : undefined) ??
+        leadRepo.findByPhone(phone, accountId);
+
+      const result = await generateCrmMessage(
+        contactName,
+        phone,
+        Math.max(1, Number(dayNumber ?? 1) || 1),
+        guideline,
+        linkedLead
+      );
+      res.json({
+        ok: true,
+        text: result.text,
+        tokensUsed: result.tokensUsed,
+        contactName,
+      });
+    } catch (err) {
+      res.status(400).json({
+        error: err instanceof Error ? err.message : "Gagal membuat preview AI CRM",
+      });
+    }
   });
 
   apiRouter.get("/crm/contacts", (req, res) => {
@@ -926,8 +1023,9 @@ export function createApiRouter(io: SocketIOServer): Router {
     }
   });
 
-  apiRouter.get("/knowledge", (_req, res) => {
-    const bundle = getKnowledge();
+  apiRouter.get("/knowledge", (req, res) => {
+    const accountId = parseAccountId(req);
+    const bundle = getKnowledge(accountId);
     res.json({
       files: ALLOWED_KNOWLEDGE_FILES,
       rawFiles: bundle.rawFiles,
@@ -935,6 +1033,7 @@ export function createApiRouter(io: SocketIOServer): Router {
   });
 
   apiRouter.put("/knowledge/:filename", (req, res) => {
+    const accountId = parseAccountId(req);
     const { filename } = req.params;
     if (!isAllowedKnowledgeFile(filename)) {
       res.status(400).json({ error: "Nama file knowledge tidak diizinkan" });
@@ -947,8 +1046,8 @@ export function createApiRouter(io: SocketIOServer): Router {
     }
 
     try {
-      const bundle = updateKnowledgeFile(filename, content);
-      io.emit("knowledge:updated", { filename, rawFiles: bundle.rawFiles });
+      const bundle = updateKnowledgeFile(filename, content, accountId);
+      io.emit("knowledge:updated", { accountId, filename, rawFiles: bundle.rawFiles });
       res.json({ ok: true, filename, rawFiles: bundle.rawFiles });
     } catch (err) {
       res.status(400).json({
@@ -1010,7 +1109,7 @@ export function createApiRouter(io: SocketIOServer): Router {
       version: 1,
       exportedAt: new Date().toISOString(),
       settings: settingsRepo.getAll(accountId),
-      knowledge: getKnowledge().rawFiles,
+      knowledge: getKnowledge(accountId).rawFiles,
     };
     res.setHeader("Content-Type", "application/json; charset=utf-8");
     res.setHeader(
@@ -1051,12 +1150,13 @@ export function createApiRouter(io: SocketIOServer): Router {
       let latestRawFiles: Record<string, string> | null = null;
       for (const [filename, content] of Object.entries(body.knowledge)) {
         if (!isAllowedKnowledgeFile(filename) || typeof content !== "string") continue;
-        const bundle = updateKnowledgeFile(filename, content);
+        const bundle = updateKnowledgeFile(filename, content, accountId);
         latestRawFiles = bundle.rawFiles;
         restoredKnowledgeFiles.push(filename);
       }
       if (latestRawFiles) {
         io.emit("knowledge:updated", {
+          accountId,
           filename: restoredKnowledgeFiles[restoredKnowledgeFiles.length - 1],
           rawFiles: latestRawFiles,
         });
@@ -1116,6 +1216,7 @@ export function createApiRouter(io: SocketIOServer): Router {
   });
 
   apiRouter.post("/llm/test", async (req, res) => {
+    const accountId = parseAccountId(req);
     const { message, adTitle } = req.body as {
       message?: string;
       adTitle?: string;
@@ -1127,7 +1228,7 @@ export function createApiRouter(io: SocketIOServer): Router {
     }
 
     try {
-      const result = await testKnowledgeChat(text, adTitle);
+      const result = await testKnowledgeChat(text, adTitle, accountId);
       res.json(result);
     } catch (err) {
       res.status(400).json({

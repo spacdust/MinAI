@@ -1,3 +1,4 @@
+import { env } from "../config/env.js";
 import { DEFAULT_ACCOUNT_SETTINGS, GLOBAL_SETTING_KEYS, getDb } from "./db.js";
 
 export interface Account {
@@ -123,7 +124,10 @@ export interface LeadQueryOptions {
   sortBy?: "newest" | "oldest" | "name_asc" | "most_orders";
   pausedOnly?: boolean;
   fbOnly?: boolean;
-  dateRange?: "today" | "7d" | "all";
+  dateRange?: "today" | "7d" | "30d" | "all" | "custom";
+  startDate?: string;
+  endDate?: string;
+  forExport?: boolean;
   page?: number;
   limit?: number;
 }
@@ -132,7 +136,10 @@ export interface OrderQueryOptions {
   accountId?: number;
   search?: string;
   status?: string;
-  dateRange?: "today" | "7d" | "all";
+  dateRange?: "today" | "7d" | "30d" | "all" | "custom";
+  startDate?: string;
+  endDate?: string;
+  forExport?: boolean;
   page?: number;
   limit?: number;
 }
@@ -173,12 +180,40 @@ export interface DashboardStats {
   };
 }
 
-function buildDateClause(column: string, dateRange?: string): string {
+function sanitizeIsoDate(value?: string): string | null {
+  const s = String(value ?? "").trim();
+  return /^\d{4}-\d{2}-\d{2}$/.test(s) ? s : null;
+}
+
+function formatSqlTzOffset(offsetHours: number): string {
+  const clamped = Math.max(-12, Math.min(14, Math.round(offsetHours)));
+  return clamped >= 0 ? `+${clamped} hours` : `${clamped} hours`;
+}
+
+function buildDateClause(
+  column: string,
+  dateRange?: string,
+  startDate?: string,
+  endDate?: string,
+  tzOffsetHours = 7
+): string {
+  const tzMod = formatSqlTzOffset(tzOffsetHours);
   if (dateRange === "today") {
-    return `${column} >= datetime('now', 'start of day')`;
+    return `date(${column}, '${tzMod}') = date('now', '${tzMod}')`;
   }
   if (dateRange === "7d") {
     return `${column} >= datetime('now', '-7 days')`;
+  }
+  if (dateRange === "30d") {
+    return `${column} >= datetime('now', '-30 days')`;
+  }
+  if (dateRange === "custom") {
+    const start = sanitizeIsoDate(startDate);
+    const end = sanitizeIsoDate(endDate);
+    const parts: string[] = [];
+    if (start) parts.push(`date(${column}, '${tzMod}') >= '${start}'`);
+    if (end) parts.push(`date(${column}, '${tzMod}') <= '${end}'`);
+    return parts.join(" AND ");
   }
   return "";
 }
@@ -319,6 +354,21 @@ export const accountRepo = {
     }
   },
 };
+
+export interface EnrichedExportLead extends LeadWithMeta {
+  kategori: string;
+  labelNames: string[];
+  crmInfo: {
+    lead_id: number | null;
+    phone: string;
+    crm_step: number;
+    crm_enabled: number;
+    last_order_at: string | null;
+    last_crm_at: string | null;
+    source: string;
+  } | null;
+  followUpSentCount: number;
+}
 
 export const leadRepo = {
   findByJid(jid: string, accountId = 1): Lead | undefined {
@@ -464,7 +514,8 @@ export const leadRepo = {
     if (opts.fbOnly) {
       conditions.push(`(l.ad_title IS NOT NULL OR l.ad_source IS NOT NULL)`);
     }
-    const dateSql = buildDateClause("l.created_at", opts.dateRange);
+    const tzOffset = settingsRepo.getTimezoneOffsetHours(accountId);
+    const dateSql = buildDateClause("l.created_at", opts.dateRange, opts.startDate, opts.endDate, tzOffset);
     if (dateSql) conditions.push(dateSql);
 
     const where = conditions.length > 0 ? `WHERE ${conditions.join(" AND ")}` : "";
@@ -473,7 +524,8 @@ export const leadRepo = {
       .get(...params) as { cnt: number };
     const total = countRow.cnt;
 
-    const limit = Math.min(200, Math.max(1, opts.limit ?? 50));
+    const maxLimit = opts.forExport ? 50000 : 200;
+    const limit = Math.min(maxLimit, Math.max(1, opts.limit ?? 50));
     const totalPages = Math.max(1, Math.ceil(total / limit));
     const page = Math.min(totalPages, Math.max(1, opts.page ?? 1));
     const offset = (page - 1) * limit;
@@ -504,47 +556,406 @@ export const leadRepo = {
     return { leads: attachLabelsToLeads(leads), total, page, totalPages };
   },
 
-  exportCsv(opts: LeadQueryOptions = {}): string {
-    const { leads } = this.query({ ...opts, page: 1, limit: 5000 });
+  forEachExportBatch(
+    opts: LeadQueryOptions,
+    batchSize: number,
+    onBatch: (batch: EnrichedExportLead[], totalCount: number) => void
+  ): void {
+    const accountId = opts.accountId ?? 1;
+    let page = 1;
+    while (true) {
+      const { leads, total } = this.query({
+        ...opts,
+        forExport: true,
+        page,
+        limit: batchSize,
+      });
+      if (leads.length === 0) {
+        if (page === 1) onBatch([], total);
+        break;
+      }
+      const enriched = this.enrichLeadsList(leads, accountId);
+      onBatch(enriched, total);
+      if (leads.length < batchSize || page * batchSize >= total) break;
+      page += 1;
+    }
+  },
+
+  enrichLeadsList(leads: LeadWithMeta[], accountId: number): EnrichedExportLead[] {
+    if (leads.length === 0) {
+      return [];
+    }
+    const db = getDb();
+    const leadIds = leads.map((l) => l.id);
+    const phones = Array.from(new Set(leads.map((l) => l.phone).filter(Boolean)));
+    const idPlaceholders = leadIds.map(() => "?").join(",");
+
+    const crmByLeadId = new Map<
+      number,
+      {
+        lead_id: number | null;
+        phone: string;
+        crm_step: number;
+        crm_enabled: number;
+        last_order_at: string | null;
+        last_crm_at: string | null;
+        source: string;
+      }
+    >();
+    const crmByPhone = new Map<string, (typeof crmByLeadId extends Map<number, infer V> ? V : never)>();
+
+    const crmByLeadRows = db
+      .prepare(
+        `SELECT lead_id, phone, crm_step, crm_enabled, last_order_at, last_crm_at, source
+         FROM crm_contacts
+         WHERE account_id = ? AND lead_id IN (${idPlaceholders})`
+      )
+      .all(accountId, ...leadIds) as Array<{
+      lead_id: number | null;
+      phone: string;
+      crm_step: number;
+      crm_enabled: number;
+      last_order_at: string | null;
+      last_crm_at: string | null;
+      source: string;
+    }>;
+    for (const c of crmByLeadRows) {
+      if (c.lead_id) crmByLeadId.set(c.lead_id, c);
+      if (c.phone) crmByPhone.set(c.phone, c);
+    }
+
+    if (phones.length > 0) {
+      const phonePlaceholders = phones.map(() => "?").join(",");
+      const crmByPhoneRows = db
+        .prepare(
+          `SELECT lead_id, phone, crm_step, crm_enabled, last_order_at, last_crm_at, source
+           FROM crm_contacts
+           WHERE account_id = ? AND phone IN (${phonePlaceholders})`
+        )
+        .all(accountId, ...phones) as typeof crmByLeadRows;
+      for (const c of crmByPhoneRows) {
+        if (c.lead_id && !crmByLeadId.has(c.lead_id)) crmByLeadId.set(c.lead_id, c);
+        if (c.phone && !crmByPhone.has(c.phone)) crmByPhone.set(c.phone, c);
+      }
+    }
+
+    const fuRows = db
+      .prepare(
+        `SELECT lead_id, COUNT(*) as cnt
+         FROM automation_logs
+         WHERE account_id = ? AND channel = 'followup' AND lead_id IN (${idPlaceholders})
+         GROUP BY lead_id`
+      )
+      .all(accountId, ...leadIds) as Array<{ lead_id: number; cnt: number }>;
+    const fuCountMap = new Map<number, number>(fuRows.map((r) => [r.lead_id, Number(r.cnt ?? 0)]));
+
+    return leads.map((l) => {
+      const crm = crmByLeadId.get(l.id) ?? (l.phone ? crmByPhone.get(l.phone) : undefined) ?? null;
+      const fuSentCount = fuCountMap.get(l.id) ?? 0;
+      const hasFollowUp = (l.followup_step ?? 0) > 0 || fuSentCount > 0;
+      const kategori =
+        crm || l.status === "CRM_NEED_HUMAN"
+          ? "CRM"
+          : hasFollowUp
+            ? "Follow-Up"
+            : "Lead Baru";
+      const labelNames = (l.labels ?? []).map((lbl) => lbl.name);
+      return {
+        ...l,
+        kategori,
+        labelNames,
+        crmInfo: crm,
+        followUpSentCount: fuSentCount,
+      };
+    });
+  },
+
+  enrichForExport(opts: LeadQueryOptions = {}) {
+    const accountId = opts.accountId ?? 1;
+    const { leads } = this.query({ ...opts, forExport: true, page: 1, limit: 50000 });
+    return this.enrichLeadsList(leads, accountId);
+  },
+
+  streamCsv(opts: LeadQueryOptions, writeChunk: (chunk: string) => void): void {
     const header = [
       "ID",
       "Nama WA",
       "No. HP",
+      "JID",
+      "Kategori (Lead / Follow-Up / CRM)",
+      "Label WA",
+      "Status Funnel",
+      "Step Follow-Up",
+      "Terdaftar CRM",
+      "Step CRM",
+      "Total Order",
       "Alamat",
       "Kota",
       "Email",
       "Link Sharelok",
       "Catatan",
-      "Total Order",
       "Sumber Iklan",
       "Campaign FB",
-      "Status Funnel",
-      "Mode Paused",
+      "Mode AI",
+      "Status Simpan WA",
       "Interaksi Terakhir",
       "Dibuat",
     ];
-    const rows = leads.map((l) =>
-      [
-        l.id,
-        l.custom_name ?? l.push_name ?? "",
-        formatCsvPhone(l.phone),
-        l.address ?? "",
-        l.city ?? "",
-        l.email ?? "",
-        l.shareloc_url ?? "",
-        l.notes ?? "",
-        l.order_count ?? 0,
-        l.ad_source ?? "Organik",
-        l.ad_title ?? "",
-        l.status,
-        l.is_paused ? "Paused" : "AI Aktif",
-        l.last_message_at,
-        l.created_at,
-      ]
-        .map(escapeCsvCell)
-        .join(",")
-    );
-    return "\uFEFF" + [header.join(","), ...rows].join("\r\n");
+    writeChunk("\uFEFF" + header.join(","));
+    this.forEachExportBatch(opts, 500, (batch) => {
+      if (batch.length === 0) return;
+      const lines = batch.map((l) =>
+        [
+          l.id,
+          l.custom_name ?? l.push_name ?? "",
+          formatCsvPhone(l.phone),
+          l.jid,
+          l.kategori,
+          l.labelNames.join("; "),
+          l.status,
+          l.followup_step ?? 0,
+          l.crmInfo ? (l.crmInfo.crm_enabled ? "Aktif" : "Dijeda") : "Tidak",
+          l.crmInfo ? l.crmInfo.crm_step : "",
+          l.order_count ?? 0,
+          l.address ?? "",
+          l.city ?? "",
+          l.email ?? "",
+          l.shareloc_url ?? "",
+          l.notes ?? "",
+          l.ad_source ?? "Organik",
+          l.ad_title ?? "",
+          l.is_paused ? "Dijeda" : "AI Aktif",
+          l.contact_saved_at ? `Tersimpan (${l.contact_saved_at})` : "Belum Disimpan",
+          l.last_message_at,
+          l.created_at,
+        ]
+          .map(escapeCsvCell)
+          .join(",")
+      );
+      writeChunk("\r\n" + lines.join("\r\n"));
+    });
+  },
+
+  exportCsv(opts: LeadQueryOptions = {}): string {
+    const chunks: string[] = [];
+    this.streamCsv(opts, (c) => chunks.push(c));
+    return chunks.join("");
+  },
+
+  streamChatHistoryCsv(opts: LeadQueryOptions, writeChunk: (chunk: string) => void): void {
+    const db = getDb();
+    const header = [
+      "Lead ID",
+      "Nama Pelanggan",
+      "No. HP",
+      "Kategori (Lead / Follow-Up / CRM)",
+      "Label WA",
+      "Status Funnel",
+      "Waktu Pesan",
+      "Pengirim",
+      "Tipe Pesan",
+      "Isi Pesan",
+      "URL Media",
+    ];
+    writeChunk("\uFEFF" + header.join(","));
+
+    this.forEachExportBatch(opts, 250, (batch) => {
+      if (batch.length === 0) return;
+      const ids = batch.map((l) => l.id);
+      const placeholders = ids.map(() => "?").join(",");
+      const msgRows = db
+        .prepare(
+          `SELECT lead_id, sender_type, message_type, content, media_url, created_at
+           FROM messages
+           WHERE lead_id IN (${placeholders})
+           ORDER BY lead_id ASC, created_at ASC, id ASC`
+        )
+        .all(...ids) as Array<{
+        lead_id: number;
+        sender_type: string;
+        message_type: string;
+        content: string;
+        media_url: string | null;
+        created_at: string;
+      }>;
+
+      const msgsByLead = new Map<number, typeof msgRows>();
+      for (const m of msgRows) {
+        const list = msgsByLead.get(m.lead_id) ?? [];
+        list.push(m);
+        msgsByLead.set(m.lead_id, list);
+      }
+
+      const lines: string[] = [];
+      for (const l of batch) {
+        const baseCols = [
+          l.id,
+          l.custom_name ?? l.push_name ?? l.phone,
+          formatCsvPhone(l.phone),
+          l.kategori,
+          l.labelNames.join("; "),
+          l.status,
+        ];
+        const msgs = msgsByLead.get(l.id) ?? [];
+        if (msgs.length === 0) {
+          lines.push([...baseCols, "", "", "", "(Belum ada pesan)", ""].map(escapeCsvCell).join(","));
+        } else {
+          for (const m of msgs) {
+            lines.push(
+              [...baseCols, m.created_at, m.sender_type, m.message_type, m.content, m.media_url ?? ""]
+                .map(escapeCsvCell)
+                .join(",")
+            );
+          }
+        }
+      }
+      if (lines.length > 0) {
+        writeChunk("\r\n" + lines.join("\r\n"));
+      }
+    });
+  },
+
+  exportChatHistoryCsv(opts: LeadQueryOptions = {}): string {
+    const chunks: string[] = [];
+    this.streamChatHistoryCsv(opts, (c) => chunks.push(c));
+    return chunks.join("");
+  },
+
+  streamFullJson(opts: LeadQueryOptions, writeChunk: (chunk: string) => void): void {
+    const db = getDb();
+    const accountId = opts.accountId ?? 1;
+    let headerWritten = false;
+    let firstItem = true;
+
+    this.forEachExportBatch(opts, 250, (batch, totalCount) => {
+      if (!headerWritten) {
+        headerWritten = true;
+        writeChunk(
+          `{\n  "exportedAt": ${JSON.stringify(new Date().toISOString())},\n  "accountId": ${accountId},\n  "totalCustomers": ${totalCount},\n  "customers": [`
+        );
+      }
+      if (batch.length === 0) return;
+
+      const ids = batch.map((l) => l.id);
+      const placeholders = ids.map(() => "?").join(",");
+
+      const msgRows = db
+        .prepare(
+          `SELECT id, lead_id, sender_type, message_type, content, media_url, media_mime, wa_message_id, created_at
+           FROM messages
+           WHERE lead_id IN (${placeholders})
+           ORDER BY lead_id ASC, created_at ASC, id ASC`
+        )
+        .all(...ids) as Array<{
+        id: number;
+        lead_id: number;
+        sender_type: string;
+        message_type: string;
+        content: string;
+        media_url: string | null;
+        media_mime: string | null;
+        wa_message_id: string | null;
+        created_at: string;
+      }>;
+      const msgsByLead = new Map<number, Array<Omit<(typeof msgRows)[number], "lead_id">>>();
+      for (const { lead_id, ...rest } of msgRows) {
+        const list = msgsByLead.get(lead_id) ?? [];
+        list.push(rest);
+        msgsByLead.set(lead_id, list);
+      }
+
+      const orderRows = db
+        .prepare(
+          `SELECT id, lead_id, customer_name, phone, address, items_summary, notes, status, created_at
+           FROM orders
+           WHERE lead_id IN (${placeholders})
+           ORDER BY id DESC`
+        )
+        .all(...ids) as Array<{
+        id: number;
+        lead_id: number;
+        customer_name: string;
+        phone: string;
+        address: string;
+        items_summary: string;
+        notes: string;
+        status: string;
+        created_at: string;
+      }>;
+      const ordersByLead = new Map<number, Array<Omit<(typeof orderRows)[number], "lead_id">>>();
+      for (const { lead_id, ...rest } of orderRows) {
+        const list = ordersByLead.get(lead_id) ?? [];
+        list.push(rest);
+        ordersByLead.set(lead_id, list);
+      }
+
+      for (const l of batch) {
+        const itemJson = JSON.stringify({
+          id: l.id,
+          jid: l.jid,
+          phone: l.phone,
+          name: l.custom_name ?? l.push_name ?? l.phone,
+          pushName: l.push_name,
+          customName: l.custom_name,
+          kategori: l.kategori,
+          statusFunnel: l.status,
+          labels: (l.labels ?? []).map((lbl) => ({
+            id: lbl.id,
+            name: lbl.name,
+            color: lbl.color,
+          })),
+          followUp: {
+            step: l.followup_step ?? 0,
+            lastFollowUpAt: l.last_followup_at,
+            sentCount: l.followUpSentCount,
+          },
+          crm: l.crmInfo
+            ? {
+                enabled: Boolean(l.crmInfo.crm_enabled),
+                step: l.crmInfo.crm_step,
+                source: l.crmInfo.source,
+                lastOrderAt: l.crmInfo.last_order_at,
+                lastCrmAt: l.crmInfo.last_crm_at,
+              }
+            : null,
+          profile: {
+            address: l.address,
+            city: l.city,
+            email: l.email,
+            sharelocUrl: l.shareloc_url,
+            notes: l.notes,
+            adSource: l.ad_source,
+            adTitle: l.ad_title,
+            isPaused: Boolean(l.is_paused),
+            contactSavedAt: l.contact_saved_at,
+            lastMessageAt: l.last_message_at,
+            createdAt: l.created_at,
+          },
+          orders: ordersByLead.get(l.id) ?? [],
+          messages: msgsByLead.get(l.id) ?? [],
+        });
+        writeChunk((firstItem ? "\n    " : ",\n    ") + itemJson);
+        firstItem = false;
+      }
+    });
+
+    if (!headerWritten) {
+      writeChunk(
+        `{\n  "exportedAt": ${JSON.stringify(new Date().toISOString())},\n  "accountId": ${accountId},\n  "totalCustomers": 0,\n  "customers": [`
+      );
+    }
+    writeChunk("\n  ]\n}\n");
+  },
+
+  exportFullJson(opts: LeadQueryOptions = {}) {
+    const chunks: string[] = [];
+    this.streamFullJson(opts, (c) => chunks.push(c));
+    return JSON.parse(chunks.join("")) as {
+      exportedAt: string;
+      accountId: number;
+      totalCustomers: number;
+      customers: Array<Record<string, unknown> & { messages: unknown[]; orders: unknown[] }>;
+    };
   },
 
   updateProfile(
@@ -622,12 +1033,13 @@ export const leadRepo = {
 
   getStats(accountId = 1): DashboardStats {
     const db = getDb();
+    const sqlTz = formatSqlTzOffset(settingsRepo.getTimezoneOffsetHours(accountId));
     const leadAgg = db
       .prepare(
         `SELECT
            SUM(CASE WHEN status != 'HISTORY_CHAT' THEN 1 ELSE 0 END) as totalLeads,
            SUM(CASE WHEN status IN ('ASKING', 'INTERESTED', 'CLOSING', 'ORDERED') THEN 1 ELSE 0 END) as prospectsCount,
-           SUM(CASE WHEN status != 'HISTORY_CHAT' AND date(created_at, '+7 hours') = date('now', '+7 hours') THEN 1 ELSE 0 END) as leadsToday,
+           SUM(CASE WHEN status != 'HISTORY_CHAT' AND date(created_at, ?) = date('now', ?) THEN 1 ELSE 0 END) as leadsToday,
            SUM(CASE WHEN status = 'NEED_HUMAN' THEN 1 ELSE 0 END) as needHumanCount,
            SUM(CASE WHEN status = 'CRM_NEED_HUMAN' THEN 1 ELSE 0 END) as crmNeedHumanCount,
            SUM(CASE WHEN is_paused = 1 THEN 1 ELSE 0 END) as pausedCount,
@@ -635,18 +1047,18 @@ export const leadRepo = {
          FROM leads
          WHERE account_id = ?`
       )
-      .get(accountId) as Record<string, number | null>;
+      .get(sqlTz, sqlTz, accountId) as Record<string, number | null>;
 
     const orderAgg = db
       .prepare(
         `SELECT
            COUNT(*) as totalOrders,
-           SUM(CASE WHEN date(created_at, '+7 hours') = date('now', '+7 hours') THEN 1 ELSE 0 END) as ordersToday,
+           SUM(CASE WHEN date(created_at, ?) = date('now', ?) THEN 1 ELSE 0 END) as ordersToday,
            SUM(CASE WHEN status = 'CONFIRMED' THEN 1 ELSE 0 END) as confirmedOrders
          FROM orders
          WHERE account_id = ?`
       )
-      .get(accountId) as Record<string, number | null>;
+      .get(sqlTz, sqlTz, accountId) as Record<string, number | null>;
 
     const campaigns = db
       .prepare(
@@ -1070,6 +1482,26 @@ export const orderRepo = {
     return Number(row?.cnt ?? 0);
   },
 
+  findLatestForLead(leadId: number, phone: string, accountId = 1): Order | undefined {
+    const cleanPhone = normalizeIndoPhone(phone);
+    const db = getDb();
+    if (cleanPhone) {
+      const byLeadOrPhone = db
+        .prepare(
+          `SELECT * FROM orders
+           WHERE account_id = ? AND status != 'CANCELLED' AND (lead_id = ? OR phone = ?)
+           ORDER BY id DESC LIMIT 1`
+        )
+        .get(accountId, leadId, cleanPhone) as unknown as Order | undefined;
+      if (byLeadOrPhone) return byLeadOrPhone;
+    }
+    return db
+      .prepare(
+        `SELECT * FROM orders WHERE account_id = ? AND lead_id = ? AND status != 'CANCELLED' ORDER BY id DESC LIMIT 1`
+      )
+      .get(accountId, leadId) as unknown as Order | undefined;
+  },
+
   confirmPendingForLead(leadId: number): Order[] {
     const db = getDb();
     const pending = db
@@ -1106,7 +1538,8 @@ export const orderRepo = {
       conditions.push(`status = ?`);
       params.push(opts.status);
     }
-    const dateSql = buildDateClause("created_at", opts.dateRange);
+    const tzOffset = settingsRepo.getTimezoneOffsetHours(accountId);
+    const dateSql = buildDateClause("created_at", opts.dateRange, opts.startDate, opts.endDate, tzOffset);
     if (dateSql) conditions.push(dateSql);
 
     const where = conditions.length > 0 ? `WHERE ${conditions.join(" AND ")}` : "";
@@ -1115,7 +1548,8 @@ export const orderRepo = {
       .get(...params) as { cnt: number };
     const total = countRow.cnt;
 
-    const limit = Math.min(200, Math.max(1, opts.limit ?? 50));
+    const maxLimit = opts.forExport ? 50000 : 200;
+    const limit = Math.min(maxLimit, Math.max(1, opts.limit ?? 50));
     const totalPages = Math.max(1, Math.ceil(total / limit));
     const page = Math.min(totalPages, Math.max(1, opts.page ?? 1));
     const offset = (page - 1) * limit;
@@ -1195,8 +1629,44 @@ export const settingsRepo = {
 
   getAutoPauseMinutes(accountId = 1): number | undefined {
     if (this.get("auto_pause_enabled", accountId) === "false") return undefined;
+    if (this.get("auto_pause_permanent", accountId) === "true") return undefined;
     const mins = Number(this.get("auto_pause_minutes", accountId) ?? 60);
     return Number.isFinite(mins) && mins > 0 ? mins : 60;
+  },
+
+  getTimezoneOffsetHours(accountId = 1): number {
+    const raw = Number(this.get("timezone_offset_hours", accountId) ?? 7);
+    if (!Number.isFinite(raw)) return 7;
+    return Math.max(-12, Math.min(14, Math.round(raw)));
+  },
+
+  getLlmParams(accountId = 1): {
+    temperature: number;
+    maxTokens: number;
+    followUpMaxTokens: number;
+  } {
+    const rawTemp = Number(this.get("llm_temperature", accountId) ?? 0.4);
+    const rawMax = Number(this.get("llm_max_tokens", accountId) ?? 600);
+    const rawFuMax = Number(this.get("llm_followup_max_tokens", accountId) ?? 220);
+    return {
+      temperature: Number.isFinite(rawTemp) ? Math.min(1.5, Math.max(0, rawTemp)) : 0.4,
+      maxTokens: Number.isFinite(rawMax) ? Math.min(4000, Math.max(100, Math.round(rawMax))) : 600,
+      followUpMaxTokens: Number.isFinite(rawFuMax)
+        ? Math.min(2000, Math.max(60, Math.round(rawFuMax)))
+        : 220,
+    };
+  },
+
+  getAdminNotifyPhones(accountId = 1): string[] {
+    const raw = (this.get("admin_notify_phones", accountId) ?? "").trim();
+    if (raw) {
+      const parsed = raw
+        .split(/[\n,;]+/)
+        .map((p) => normalizeIndoPhone(p))
+        .filter((p) => p.length >= 8);
+      if (parsed.length > 0) return Array.from(new Set(parsed));
+    }
+    return env.adminPhones;
   },
 
   set(key: string, value: string, accountId = 1): void {
@@ -1311,6 +1781,50 @@ export const labelRepo = {
     for (const row of rows) {
       insertStmt.run(accountId, leadId, row.label_id);
     }
+  },
+
+  hasChatLabelForKeys(accountId: number, chatKeys: string[]): boolean {
+    const cleanKeys = Array.from(new Set(chatKeys.map((k) => k.trim()).filter(Boolean)));
+    if (cleanKeys.length === 0) return false;
+    const placeholders = cleanKeys.map(() => "?").join(",");
+    const row = getDb()
+      .prepare(
+        `SELECT 1 as ok FROM wa_chat_labels
+         WHERE account_id = ? AND chat_key IN (${placeholders})
+         LIMIT 1`
+      )
+      .get(accountId, ...cleanKeys) as { ok: number } | undefined;
+    return Boolean(row?.ok);
+  },
+
+  sweepPendingChatLabelsForAccount(accountId: number): number[] {
+    const db = getDb();
+    const pendingMatches = db
+      .prepare(
+        `SELECT l.id as lead_id, w.label_id
+         FROM wa_chat_labels w
+         JOIN leads l ON l.account_id = w.account_id AND l.jid = w.chat_key
+         LEFT JOIN lead_labels ll ON ll.lead_id = l.id AND ll.label_id = w.label_id
+         WHERE w.account_id = ? AND ll.lead_id IS NULL
+         UNION
+         SELECT l.id as lead_id, w.label_id
+         FROM wa_chat_labels w
+         JOIN leads l ON l.account_id = w.account_id AND l.phone = w.chat_key
+         LEFT JOIN lead_labels ll ON ll.lead_id = l.id AND ll.label_id = w.label_id
+         WHERE w.account_id = ? AND w.chat_key != '' AND l.phone != '' AND ll.lead_id IS NULL`
+      )
+      .all(accountId, accountId) as Array<{ lead_id: number; label_id: string }>;
+
+    if (pendingMatches.length === 0) return [];
+    const insertStmt = db.prepare(
+      `INSERT OR IGNORE INTO lead_labels (account_id, lead_id, label_id) VALUES (?, ?, ?)`
+    );
+    const touchedLeadIds = new Set<number>();
+    for (const m of pendingMatches) {
+      insertStmt.run(accountId, m.lead_id, m.label_id);
+      touchedLeadIds.add(m.lead_id);
+    }
+    return Array.from(touchedLeadIds);
   },
 
   attachToLead(leadId: number, labelId: string, accountId?: number): void {
@@ -1481,9 +1995,7 @@ export const crmRepo = {
          name = CASE WHEN excluded.name != '' THEN excluded.name ELSE crm_contacts.name END,
          source = 'order',
          lead_id = COALESCE(excluded.lead_id, crm_contacts.lead_id),
-         last_order_at = excluded.last_order_at,
-         crm_step = 0,
-         last_crm_at = NULL`
+         last_order_at = excluded.last_order_at`
     ).run(accountId, phone, cleanName, input.leadId ?? null, ts);
 
     return this.findByPhone(phone, accountId);
@@ -1952,17 +2464,31 @@ export const historySyncRepo = {
   },
 };
 
-export type MetricsDateRange = "today" | "7d" | "30d" | "all";
+export type MetricsDateRange = "today" | "7d" | "30d" | "all" | "custom";
 
-function buildSentAtCondition(dateRange: MetricsDateRange): string {
+function buildSentAtCondition(
+  dateRange: MetricsDateRange,
+  startDate?: string,
+  endDate?: string,
+  tzOffsetHours = 7
+): string {
+  const tzMod = formatSqlTzOffset(tzOffsetHours);
   if (dateRange === "today") {
-    return `date(sent_at, '+7 hours') = date('now', '+7 hours')`;
+    return `date(sent_at, '${tzMod}') = date('now', '${tzMod}')`;
   }
   if (dateRange === "7d") {
     return `sent_at >= datetime('now', '-7 days')`;
   }
   if (dateRange === "30d") {
     return `sent_at >= datetime('now', '-30 days')`;
+  }
+  if (dateRange === "custom") {
+    const start = sanitizeIsoDate(startDate);
+    const end = sanitizeIsoDate(endDate);
+    const parts: string[] = [];
+    if (start) parts.push(`date(sent_at, '${tzMod}') >= '${start}'`);
+    if (end) parts.push(`date(sent_at, '${tzMod}') <= '${end}'`);
+    return parts.length > 0 ? parts.join(" AND ") : `1 = 1`;
   }
   return `1 = 1`;
 }
@@ -2065,9 +2591,15 @@ export const automationLogRepo = {
     ).run(orderId, accountId, leadId, normalizedPhone, normalizedPhone);
   },
 
-  getCrmMetrics(dateRange: MetricsDateRange = "30d", accountId = 1) {
+  getCrmMetrics(
+    dateRange: MetricsDateRange = "30d",
+    accountId = 1,
+    startDate?: string,
+    endDate?: string
+  ) {
     const db = getDb();
-    const cond = buildSentAtCondition(dateRange);
+    const tzOffset = settingsRepo.getTimezoneOffsetHours(accountId);
+    const cond = buildSentAtCondition(dateRange, startDate, endDate, tzOffset);
 
     let rulesCount = 4;
     try {
@@ -2099,7 +2631,11 @@ export const automationLogRepo = {
         `SELECT
            COUNT(*) as sentCount,
            SUM(CASE WHEN replied_at IS NOT NULL THEN 1 ELSE 0 END) as repliedCount,
-           SUM(CASE WHEN converted_order_id IS NOT NULL THEN 1 ELSE 0 END) as convertedCount
+           SUM(CASE WHEN converted_order_id IS NOT NULL THEN 1 ELSE 0 END) as convertedCount,
+           COUNT(DISTINCT COALESCE(CAST(crm_contact_id AS TEXT), phone)) as customersTargeted,
+           COUNT(DISTINCT CASE WHEN replied_at IS NOT NULL THEN COALESCE(CAST(crm_contact_id AS TEXT), phone) END) as customersReplied,
+           COUNT(DISTINCT CASE WHEN converted_order_id IS NOT NULL THEN COALESCE(CAST(crm_contact_id AS TEXT), phone) END) as customersConverted,
+           AVG(CASE WHEN replied_at IS NOT NULL THEN MAX(0, (julianday(replied_at) - julianday(sent_at)) * 1440.0) END) as avgReplyMinutes
          FROM automation_logs
          WHERE account_id = ? AND channel = 'crm' AND ${cond}`
       )
@@ -2107,6 +2643,10 @@ export const automationLogRepo = {
       sentCount: number;
       repliedCount: number | null;
       convertedCount: number | null;
+      customersTargeted: number | null;
+      customersReplied: number | null;
+      customersConverted: number | null;
+      avgReplyMinutes: number | null;
     };
 
     const byLayer = db
@@ -2158,6 +2698,13 @@ export const automationLogRepo = {
     const sentCount = Number(summary.sentCount ?? 0);
     const repliedCount = Number(summary.repliedCount ?? 0);
     const convertedCount = Number(summary.convertedCount ?? 0);
+    const customersTargeted = Number(summary.customersTargeted ?? 0);
+    const customersReplied = Number(summary.customersReplied ?? 0);
+    const customersConverted = Number(summary.customersConverted ?? 0);
+    const avgReplyMinutes =
+      summary.avgReplyMinutes !== null && summary.avgReplyMinutes !== undefined
+        ? Math.round(Number(summary.avgReplyMinutes))
+        : null;
 
     return {
       totalContacts: Number(contactStats.totalContacts ?? 0),
@@ -2169,6 +2716,14 @@ export const automationLogRepo = {
       convertedCount,
       replyRate: sentCount > 0 ? Math.round((repliedCount / sentCount) * 100) : 0,
       conversionRate: sentCount > 0 ? Math.round((convertedCount / sentCount) * 100) : 0,
+      customersTargeted,
+      customersReplied,
+      customersConverted,
+      customerResponseRate:
+        customersTargeted > 0 ? Math.round((customersReplied / customersTargeted) * 100) : 0,
+      customerConversionRate:
+        customersTargeted > 0 ? Math.round((customersConverted / customersTargeted) * 100) : 0,
+      avgReplyMinutes,
       byLayer: byLayer.map((r) => ({
         layer: Number(r.layer),
         sentCount: Number(r.sentCount ?? 0),
@@ -2179,9 +2734,15 @@ export const automationLogRepo = {
     };
   },
 
-  getFollowUpMetrics(dateRange: MetricsDateRange = "30d", accountId = 1) {
+  getFollowUpMetrics(
+    dateRange: MetricsDateRange = "30d",
+    accountId = 1,
+    startDate?: string,
+    endDate?: string
+  ) {
     const db = getDb();
-    const cond = buildSentAtCondition(dateRange);
+    const tzOffset = settingsRepo.getTimezoneOffsetHours(accountId);
+    const cond = buildSentAtCondition(dateRange, startDate, endDate, tzOffset);
 
     let rulesCount = 3;
     try {
@@ -2199,6 +2760,7 @@ export const automationLogRepo = {
            SUM(CASE WHEN converted_order_id IS NOT NULL THEN 1 ELSE 0 END) as convertedCount,
            COUNT(DISTINCT COALESCE(CAST(lead_id AS TEXT), phone)) as customersFollowedUp,
            COUNT(DISTINCT CASE WHEN replied_at IS NOT NULL THEN COALESCE(CAST(lead_id AS TEXT), phone) END) as customersReplied,
+           COUNT(DISTINCT CASE WHEN converted_order_id IS NOT NULL THEN COALESCE(CAST(lead_id AS TEXT), phone) END) as customersConverted,
            AVG(CASE WHEN replied_at IS NOT NULL THEN MAX(0, (julianday(replied_at) - julianday(sent_at)) * 1440.0) END) as avgReplyMinutes
          FROM automation_logs
          WHERE account_id = ? AND channel = 'followup' AND ${cond}`
@@ -2209,6 +2771,7 @@ export const automationLogRepo = {
       convertedCount: number | null;
       customersFollowedUp: number | null;
       customersReplied: number | null;
+      customersConverted: number | null;
       avgReplyMinutes: number | null;
     };
 
@@ -2289,6 +2852,7 @@ export const automationLogRepo = {
     const convertedCount = Number(summary.convertedCount ?? 0);
     const customersFollowedUp = Number(summary.customersFollowedUp ?? 0);
     const customersReplied = Number(summary.customersReplied ?? 0);
+    const customersConverted = Number(summary.customersConverted ?? 0);
     const avgReplyMinutes =
       summary.avgReplyMinutes !== null && summary.avgReplyMinutes !== undefined
         ? Math.round(Number(summary.avgReplyMinutes))
@@ -2310,8 +2874,11 @@ export const automationLogRepo = {
       conversionRate: sentCount > 0 ? Math.round((convertedCount / sentCount) * 100) : 0,
       customersFollowedUp,
       customersReplied,
+      customersConverted,
       customerResponseRate:
         customersFollowedUp > 0 ? Math.round((customersReplied / customersFollowedUp) * 100) : 0,
+      customerConversionRate:
+        customersFollowedUp > 0 ? Math.round((customersConverted / customersFollowedUp) * 100) : 0,
       avgReplyMinutes,
       byMode: {
         manual: {

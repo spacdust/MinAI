@@ -25,6 +25,15 @@ Setiap bug yang sudah diperbaiki wajib dicatat menggunakan format berikut:
 
 ## Daftar Bug Teratasi
 
+### [BUG-024] Infinite Loop Generate QR & Reconnect Error 408 pada Akun yang Belum Pernah Login
+- **Tanggal Ditemukan / Diperbaiki**: 2026-12-08
+- **Komponen**: `server/whatsapp/client.ts`
+- **Tingkat Keparahan**: Medium
+- **Gejala (Symptom)**: Ketika akun baru ditambahkan tetapi belum di-scan QR-nya, terminal terus-menerus mencetak `WhatsApp QR code generated` dan `WhatsApp connection closed (statusCode: 408, errorMessage: "QR refs attempts ended")` setiap ~2 menit tanpa henti.
+- **Akar Masalah (Root Cause)**: Pada handler `connection === "close"` di `client.ts`, `shouldReconnect` hanya mengecek `!isLoggedOut && !tooMany405`, sehingga disconnect akibat timeout QR (`statusCode === 408` + `"QR refs attempts ended"`) tetap memicu `startWhatsApp()` ulang terus-menerus.
+- **Perbaikan (Fix)**: Menambahkan deteksi `isQrTimeout = statusCode === 408 && /qr refs/i.test(errorMessage)` dan menghentikan `shouldReconnect` saat QR timeout agar akun kembali ke status `disconnected` dengan tenang sampai user mengklik Hubungkan / Scan QR lagi.
+- **Status**: Resolved / Verified
+
 ### [BUG-023] Truncation Batas 200/500 Data pada Antrean Follow-Up & CRM + Dangling `crm_contacts.lead_id` Saat Hapus Lead
 - **Tanggal Ditemukan / Diperbaiki**: 2026-12-07
 - **Komponen**: `server/database/repositories.ts` (`leadRepo.deleteById`, `crmRepo.list`, `automationLogRepo.getFollowUpMetrics`)

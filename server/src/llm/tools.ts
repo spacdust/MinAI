@@ -2,8 +2,8 @@ import fs from "node:fs";
 import path from "node:path";
 import type { ChatCompletionTool } from "openai/resources/chat/completions";
 import type { Server as SocketIOServer } from "socket.io";
-import { env } from "../config/env.js";
 import {
+  crmRepo,
   labelRepo,
   leadRepo,
   messageRepo,
@@ -13,6 +13,7 @@ import {
   type LeadStatus,
 } from "../database/repositories.js";
 import { logger } from "../utils/logger.js";
+import { notifyAccountAdmins } from "../whatsapp/adminNotify.js";
 import {
   getWaState,
   sendWhatsAppImage,
@@ -199,13 +200,17 @@ export async function executeToolCall(
         phone: ctx.lead.phone,
         reason: `Order baru lengkap (${itemsSummary}) — dialihkan ke admin`,
       });
-      if (env.adminPhones.length > 0 && getWaState(accountId).status === "connected") {
-        const adminJid = `${env.adminPhones[0]}@s.whatsapp.net`;
-        const notifText = `*[Order Masuk — Dialihkan ke Admin]*\nPemesan: ${customerName} (${phone})\nPesanan: ${itemsSummary}\nAlamat: ${address}`;
-        void sendWhatsAppText(adminJid, notifText, false, accountId).catch((err) =>
-          logger.warn({ err, accountId }, "Failed to notify admin WhatsApp on order")
-        );
-      }
+      notifyAccountAdmins(
+        accountId,
+        "admin_notify_template_order",
+        {
+          nama: customerName,
+          phone,
+          pesanan: itemsSummary,
+          alamat: address,
+        },
+        "order"
+      );
     }
 
     const updatedLead = leadRepo.findById(ctx.lead.id);
@@ -275,9 +280,11 @@ export async function executeToolCall(
   if (toolName === "escalate_to_human") {
     const reason = String(args.reason ?? "Permintaan eskalasi customer");
     const pauseMinutes = settingsRepo.getAutoPauseMinutes(accountId);
+    const isCrm = crmRepo.isCrmLead(ctx.lead.id, ctx.lead.phone, accountId);
+    const nextStatus: LeadStatus = isCrm ? "CRM_NEED_HUMAN" : "NEED_HUMAN";
 
-    leadRepo.updateStatus(ctx.lead.id, "NEED_HUMAN");
-    void applyAutoLabelRules(ctx.lead.id, "on_status", { status: "NEED_HUMAN" });
+    leadRepo.updateStatus(ctx.lead.id, nextStatus);
+    void applyAutoLabelRules(ctx.lead.id, "on_status", { status: nextStatus });
     const updatedLead = leadRepo.setPaused(ctx.lead.id, true, pauseMinutes);
     if (updatedLead) {
       ctx.io.emit("lead:updated", { accountId, lead: updatedLead });
@@ -289,13 +296,16 @@ export async function executeToolCall(
       reason,
     });
 
-    if (env.adminPhones.length > 0 && getWaState(accountId).status === "connected") {
-      const adminJid = `${env.adminPhones[0]}@s.whatsapp.net`;
-      const notifText = `*[Eskalasi CS Bot]*\nCustomer: ${ctx.lead.push_name ?? ctx.lead.phone} (${ctx.lead.phone})\nAlasan: ${reason}\nBot otomatis di-pause untuk nomor ini.`;
-      void sendWhatsAppText(adminJid, notifText, false, accountId).catch((err) =>
-        logger.warn({ err, accountId }, "Failed to notify admin WhatsApp")
-      );
-    }
+    notifyAccountAdmins(
+      accountId,
+      "admin_notify_template_escalation",
+      {
+        nama: ctx.lead.push_name ?? ctx.lead.phone,
+        phone: ctx.lead.phone,
+        alasan: reason,
+      },
+      "escalation"
+    );
 
     logger.info({ leadId: ctx.lead.id, reason }, "Lead escalated to human");
     return JSON.stringify({ ok: true, paused: true, reason });

@@ -3,6 +3,7 @@ import { createPortal } from "react-dom";
 import {
   ArrowUpDown,
   Check,
+  ChevronDown,
   ChevronLeft,
   ChevronRight,
   Download,
@@ -21,6 +22,8 @@ import {
 import { LeadAvatar } from "@/components/LeadAvatar";
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
+import { CustomSelect } from "@/components/ui/custom-select";
+import { DateRangeInlineInputs, defaultCustomDateRange } from "@/components/ui/date-range-control";
 import { Input } from "@/components/ui/input";
 import { SegmentedControl } from "@/components/ui/segmented-control";
 import { useToast } from "@/components/ui/toast";
@@ -36,7 +39,9 @@ interface LeadsOrdersPageProps {
 export function LeadsOrdersPage(_props: LeadsOrdersPageProps) {
   const { toast } = useToast();
   const [search, setSearch] = useState("");
-  const [dateRange, setDateRange] = useState<"today" | "7d" | "all">("all");
+  const [dateRange, setDateRange] = useState<"today" | "7d" | "30d" | "all" | "custom">("all");
+  const [customStartDate, setCustomStartDate] = useState(() => defaultCustomDateRange().startDate);
+  const [customEndDate, setCustomEndDate] = useState(() => defaultCustomDateRange().endDate);
   const [statusFilter, setStatusFilter] = useState("ALL");
   const [labelFilter, setLabelFilter] = useState("ALL");
   const [contactSavedFilter, setContactSavedFilter] = useState<"all" | "saved" | "unsaved">("all");
@@ -57,11 +62,21 @@ export function LeadsOrdersPage(_props: LeadsOrdersPageProps) {
   const [confirmBulkSaveOpen, setConfirmBulkSaveOpen] = useState(false);
   const [confirmSingleSaveLead, setConfirmSingleSaveLead] = useState<Lead | null>(null);
   const [syncingLabels, setSyncingLabels] = useState(false);
+  const [exportMenuOpen, setExportMenuOpen] = useState(false);
 
   // Customer Detail Modal state
   const [selectedLead, setSelectedLead] = useState<Lead | null>(null);
   const selectedLeadIdRef = useRef<number | null>(null);
   selectedLeadIdRef.current = selectedLead?.id ?? null;
+
+  useEffect(() => {
+    if (!selectedLead) return;
+    const onKeyDown = (e: KeyboardEvent) => {
+      if (e.key === "Escape") setSelectedLead(null);
+    };
+    window.addEventListener("keydown", onKeyDown);
+    return () => window.removeEventListener("keydown", onKeyDown);
+  }, [selectedLead]);
   const [detailOrders, setDetailOrders] = useState<Order[]>([]);
   const [detailMsgCount, setDetailMsgCount] = useState(0);
   const [loadingDetail, setLoadingDetail] = useState(false);
@@ -82,13 +97,26 @@ export function LeadsOrdersPage(_props: LeadsOrdersPageProps) {
       contactSaved: contactSavedFilter,
       sortBy,
       dateRange,
+      startDate: dateRange === "custom" ? customStartDate : undefined,
+      endDate: dateRange === "custom" ? customEndDate : undefined,
       page,
       limit: pageSize,
     });
     setLeads(res.leads);
     setTotal(res.total);
     setTotalPages(Math.max(1, res.totalPages));
-  }, [search, statusFilter, labelFilter, contactSavedFilter, sortBy, dateRange, page, pageSize]);
+  }, [
+    search,
+    statusFilter,
+    labelFilter,
+    contactSavedFilter,
+    sortBy,
+    dateRange,
+    customStartDate,
+    customEndDate,
+    page,
+    pageSize,
+  ]);
 
   useEffect(() => {
     void fetchData();
@@ -152,7 +180,7 @@ export function LeadsOrdersPage(_props: LeadsOrdersPageProps) {
     };
   }, [fetchData]);
 
-  const exportUrl = (() => {
+  const exportQueryString = (() => {
     const qs = new URLSearchParams();
     qs.set("accountId", String(getActiveAccountId()));
     if (search) qs.set("search", search);
@@ -161,20 +189,15 @@ export function LeadsOrdersPage(_props: LeadsOrdersPageProps) {
     if (contactSavedFilter !== "all") qs.set("contactSaved", contactSavedFilter);
     qs.set("sortBy", sortBy);
     qs.set("dateRange", dateRange);
-    return `/api/leads/export?${qs.toString()}`;
+    if (dateRange === "custom" && customStartDate) qs.set("startDate", customStartDate);
+    if (dateRange === "custom" && customEndDate) qs.set("endDate", customEndDate);
+    return qs.toString();
   })();
 
-  const vcfExportUrl = (() => {
-    const qs = new URLSearchParams();
-    qs.set("accountId", String(getActiveAccountId()));
-    if (search) qs.set("search", search);
-    if (statusFilter !== "ALL") qs.set("status", statusFilter);
-    if (labelFilter !== "ALL") qs.set("labelId", labelFilter);
-    if (contactSavedFilter !== "all") qs.set("contactSaved", contactSavedFilter);
-    qs.set("sortBy", sortBy);
-    qs.set("dateRange", dateRange);
-    return `/api/leads/export-vcf?${qs.toString()}`;
-  })();
+  const exportUrl = `/api/leads/export?${exportQueryString}`;
+  const exportChatCsvUrl = `/api/leads/export-chat-csv?${exportQueryString}`;
+  const exportFullJsonUrl = `/api/leads/export-full?${exportQueryString}`;
+  const vcfExportUrl = `/api/leads/export-vcf?${exportQueryString}`;
 
   const handleSaveContact = async (leadId: number) => {
     setSavingLeadId(leadId);
@@ -375,18 +398,67 @@ export function LeadsOrdersPage(_props: LeadsOrdersPageProps) {
             <RefreshCw className={`h-4 w-4 ${syncingLabels ? "animate-spin" : ""}`} />
             {syncingLabels ? "Menyinkronkan..." : "Sinkron Label WA"}
           </Button>
-          <a href={vcfExportUrl} download>
-            <Button variant="outline" size="sm">
-              <UserPlus className="h-4 w-4" />
-              Unduh Kontak (.vcf)
-            </Button>
-          </a>
-          <a href={exportUrl} download>
-            <Button variant="outline" size="sm">
+          <div className="relative">
+            <Button
+              type="button"
+              variant="outline"
+              size="sm"
+              onClick={() => setExportMenuOpen((v) => !v)}
+            >
               <Download className="h-4 w-4" />
-              Unduh CSV
+              Export
+              <ChevronDown
+                className={`h-3.5 w-3.5 transition-transform ${exportMenuOpen ? "rotate-180" : ""}`}
+              />
             </Button>
-          </a>
+            {exportMenuOpen && (
+              <>
+                <div
+                  className="fixed inset-0 z-20"
+                  onClick={() => setExportMenuOpen(false)}
+                />
+                <div className="absolute right-0 top-10 z-30 w-60 rounded-xl border border-border bg-card p-1.5 text-card-foreground shadow-xl">
+                  <a
+                    href={exportUrl}
+                    download
+                    onClick={() => setExportMenuOpen(false)}
+                    className="flex items-center gap-2 rounded-lg px-3 py-2 text-xs font-medium hover:bg-accent"
+                  >
+                    <Download className="h-3.5 w-3.5 text-primary" />
+                    <span>Data Pelanggan (.csv)</span>
+                  </a>
+                  <a
+                    href={exportChatCsvUrl}
+                    download
+                    onClick={() => setExportMenuOpen(false)}
+                    className="flex items-center gap-2 rounded-lg px-3 py-2 text-xs font-medium hover:bg-accent"
+                  >
+                    <Download className="h-3.5 w-3.5 text-sky-600" />
+                    <span>Riwayat Chat Lengkap (.csv)</span>
+                  </a>
+                  <a
+                    href={exportFullJsonUrl}
+                    download
+                    onClick={() => setExportMenuOpen(false)}
+                    className="flex items-center gap-2 rounded-lg px-3 py-2 text-xs font-medium hover:bg-accent"
+                  >
+                    <Download className="h-3.5 w-3.5 text-violet-600" />
+                    <span>Backup Lengkap + Chat (.json)</span>
+                  </a>
+                  <div className="my-1 border-t border-border/60" />
+                  <a
+                    href={vcfExportUrl}
+                    download
+                    onClick={() => setExportMenuOpen(false)}
+                    className="flex items-center gap-2 rounded-lg px-3 py-2 text-xs font-medium hover:bg-accent"
+                  >
+                    <UserPlus className="h-3.5 w-3.5 text-emerald-600" />
+                    <span>Kontak WhatsApp (.vcf)</span>
+                  </a>
+                </div>
+              </>
+            )}
+          </div>
         </div>
       </div>
 
@@ -407,86 +479,106 @@ export function LeadsOrdersPage(_props: LeadsOrdersPageProps) {
             />
           </div>
 
-          <SegmentedControl
-            value={dateRange}
-            onChange={(val) => {
-              setDateRange(val);
-              setPage(1);
-            }}
-            options={[
-              { value: "today", label: "Hari Ini" },
-              { value: "7d", label: "7 Hari" },
-              { value: "all", label: "Semua" },
-            ]}
-          />
+          <div className="flex flex-wrap items-center gap-2">
+            <SegmentedControl
+              value={dateRange}
+              onChange={(val) => {
+                setDateRange(val);
+                setPage(1);
+              }}
+              options={[
+                { value: "today", label: "Hari Ini" },
+                { value: "7d", label: "7 Hari" },
+                { value: "30d", label: "30 Hari" },
+                { value: "all", label: "Semua" },
+                { value: "custom", label: "Custom" },
+              ]}
+            />
+            {dateRange === "custom" && (
+              <DateRangeInlineInputs
+                startDate={customStartDate}
+                endDate={customEndDate}
+                onChangeStart={(val) => {
+                  setCustomStartDate(val);
+                  setPage(1);
+                }}
+                onChangeEnd={(val) => {
+                  setCustomEndDate(val);
+                  setPage(1);
+                }}
+              />
+            )}
+          </div>
         </div>
 
         <div className="flex flex-wrap items-center gap-2 border-t border-border/60 pt-3 text-xs">
           <div className="inline-flex items-center gap-1.5 text-muted-foreground">
             <ArrowUpDown className="h-3.5 w-3.5" />
             <span className="font-medium">Urut:</span>
-            <select
+            <CustomSelect
               value={sortBy}
-              onChange={(e) => {
-                setSortBy(e.target.value as "newest" | "oldest" | "name_asc" | "most_orders");
+              onChange={(val) => {
+                setSortBy(val as "newest" | "oldest" | "name_asc" | "most_orders");
                 setPage(1);
               }}
-              className="rounded-lg border border-input bg-muted/40 px-2.5 py-1.5 text-xs font-medium text-foreground focus:border-emerald-600 focus:outline-none"
-            >
-              <option value="newest">Terbaru</option>
-              <option value="oldest">Terlama</option>
-              <option value="name_asc">Nama A–Z</option>
-              <option value="most_orders">Order Terbanyak</option>
-            </select>
+              className="bg-muted/40"
+              options={[
+                { value: "newest", label: "Terbaru" },
+                { value: "oldest", label: "Terlama" },
+                { value: "name_asc", label: "Nama A–Z" },
+                { value: "most_orders", label: "Order Terbanyak" },
+              ]}
+            />
           </div>
 
           <div className="inline-flex items-center gap-1.5 text-muted-foreground">
             <Filter className="h-3.5 w-3.5" />
-            <select
+            <CustomSelect
               value={statusFilter}
-              onChange={(e) => {
-                setStatusFilter(e.target.value);
+              onChange={(val) => {
+                setStatusFilter(val);
                 setPage(1);
               }}
-              className="rounded-lg border border-input bg-muted/40 px-2.5 py-1.5 text-xs font-medium text-foreground focus:border-emerald-600 focus:outline-none"
-            >
-              <option value="ALL">Semua Status</option>
-              {(Object.keys(LEAD_STATUS_LABELS) as LeadStatus[]).map((s) => (
-                <option key={s} value={s}>
-                  {LEAD_STATUS_LABELS[s]}
-                </option>
-              ))}
-            </select>
+              className="bg-muted/40"
+              options={[
+                { value: "ALL", label: "Semua Status" },
+                ...(Object.keys(LEAD_STATUS_LABELS) as LeadStatus[]).map((s) => ({
+                  value: s,
+                  label: LEAD_STATUS_LABELS[s],
+                })),
+              ]}
+            />
           </div>
 
-          <select
+          <CustomSelect
             value={labelFilter}
-            onChange={(e) => {
-              setLabelFilter(e.target.value);
+            onChange={(val) => {
+              setLabelFilter(val);
               setPage(1);
             }}
-            className="rounded-lg border border-input bg-muted/40 px-2.5 py-1.5 text-xs font-medium text-foreground focus:border-emerald-600 focus:outline-none"
-          >
-            <option value="ALL">Semua Label WA</option>
-            {waLabels.map((lb) => (
-              <option key={lb.id} value={lb.id}>
-                Label: {lb.name}
-              </option>
-            ))}
-          </select>
+            className="bg-muted/40"
+            options={[
+              { value: "ALL", label: "Semua Label WA" },
+              ...waLabels.map((lb) => ({
+                value: lb.id,
+                label: `Label: ${lb.name}`,
+              })),
+            ]}
+          />
 
-          <select
+          <CustomSelect
             value={contactSavedFilter}
-            onChange={(e) => {
-              setContactSavedFilter(e.target.value as "all" | "saved" | "unsaved");
+            onChange={(val) => {
+              setContactSavedFilter(val as "all" | "saved" | "unsaved");
               setPage(1);
             }}
-            className="rounded-lg border border-input bg-muted/40 px-2.5 py-1.5 text-xs font-medium text-foreground focus:border-emerald-600 focus:outline-none"
-          >
-            <option value="all">Semua Status Simpan WA</option>
-            <option value="unsaved">Belum Disimpan WA</option>
-            <option value="saved">Sudah Tersimpan WA</option>
-          </select>
+            className="bg-muted/40"
+            options={[
+              { value: "all", label: "Semua Status Simpan WA" },
+              { value: "unsaved", label: "Belum Disimpan WA" },
+              { value: "saved", label: "Sudah Tersimpan WA" },
+            ]}
+          />
 
           {(search ||
             dateRange !== "all" ||
@@ -541,7 +633,7 @@ export function LeadsOrdersPage(_props: LeadsOrdersPageProps) {
                 <th className="px-4 py-3">Label WA</th>
                 <th className="px-4 py-3">Tahap</th>
                 <th className="px-4 py-3">Mode</th>
-                <th className="px-4 py-3">Status Simpan WA</th>
+                <th className="whitespace-nowrap px-4 py-3">Status Simpan WA</th>
                 <th className="px-4 py-3 text-right">Aksi</th>
               </tr>
             </thead>
@@ -687,25 +779,26 @@ export function LeadsOrdersPage(_props: LeadsOrdersPageProps) {
           <span>
             Halaman {page} dari {totalPages} &bull; Total {total} data
           </span>
-          <label className="inline-flex items-center gap-1.5">
+          <div className="inline-flex items-center gap-1.5">
             <span>Tampilkan:</span>
-            <select
-              value={pageSize}
-              onChange={(e) => {
-                const next = Number(e.target.value) || 15;
+            <CustomSelect
+              value={String(pageSize)}
+              onChange={(val) => {
+                const next = Number(val) || 15;
                 setPageSize(next);
                 setPage(1);
                 localStorage.setItem("minai_contacts_page_size", String(next));
               }}
-              className="h-7 rounded-md border border-input bg-background px-2 text-xs font-medium text-foreground focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring"
-            >
-              <option value={15}>15</option>
-              <option value={25}>25</option>
-              <option value={50}>50</option>
-              <option value={100}>100</option>
-              <option value={5000}>Semua</option>
-            </select>
-          </label>
+              className="h-7 px-2"
+              options={[
+                { value: "15", label: "15" },
+                { value: "25", label: "25" },
+                { value: "50", label: "50" },
+                { value: "100", label: "100" },
+                { value: "5000", label: "Semua" },
+              ]}
+            />
+          </div>
         </div>
         <div className="flex items-center gap-2">
           <Button
@@ -749,9 +842,8 @@ export function LeadsOrdersPage(_props: LeadsOrdersPageProps) {
                   <h3 className="text-base font-semibold">
                     {selectedLead.custom_name || selectedLead.push_name || selectedLead.phone}
                   </h3>
-                  <div className="mt-0.5 flex flex-wrap items-center gap-2 text-xs text-muted-foreground">
+                  <div className="mt-0.5 flex flex-wrap items-center gap-1.5 text-xs text-muted-foreground">
                     <span className="font-mono">{selectedLead.phone}</span>
-                    <span>&bull;</span>
                     <Badge variant="outline" className="text-[10px]">
                       {LEAD_STATUS_LABELS[selectedLead.status]}
                     </Badge>
@@ -788,6 +880,7 @@ export function LeadsOrdersPage(_props: LeadsOrdersPageProps) {
                 </Button>
                 <button
                   type="button"
+                  aria-label="Tutup modal"
                   onClick={() => setSelectedLead(null)}
                   className="rounded-md p-1.5 text-muted-foreground hover:bg-secondary hover:text-foreground"
                 >

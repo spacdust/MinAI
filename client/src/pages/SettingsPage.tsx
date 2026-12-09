@@ -27,6 +27,7 @@ import {
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
 import { Card, CardContent, CardHeader, CardTitle } from "@/components/ui/card";
+import { CustomSelect } from "@/components/ui/custom-select";
 import { Input } from "@/components/ui/input";
 import { SegmentedControl } from "@/components/ui/segmented-control";
 import { Switch } from "@/components/ui/switch";
@@ -93,13 +94,24 @@ export function SettingsPage({ waState, onConnectWa, onLogoutWa }: SettingsPageP
   const [sendCooldownEnabled, setSendCooldownEnabled] = useState(true);
   const [sendCooldownSeconds, setSendCooldownSeconds] = useState("3");
   const [followUpCooldownSeconds, setFollowUpCooldownSeconds] = useState("8");
+  const [timezoneOffsetHours, setTimezoneOffsetHours] = useState("7");
+  const [adminNotifyPhones, setAdminNotifyPhones] = useState("");
+  const [adminNotifyTemplateOrder, setAdminNotifyTemplateOrder] = useState(
+    "*[Order Masuk — Dialihkan ke Admin]*\nPemesan: {nama} ({phone})\nPesanan: {pesanan}\nAlamat: {alamat}"
+  );
+  const [adminNotifyTemplateEscalation, setAdminNotifyTemplateEscalation] = useState(
+    "*[Eskalasi CS Bot]*\nCustomer: {nama} ({phone})\nAlasan: {alasan}\nBot otomatis dijeda untuk nomor ini."
+  );
+  const [adminNotifyTemplateNontext, setAdminNotifyTemplateNontext] = useState(
+    "*[Eskalasi Pesan Non-Teks]*\nCustomer: {nama} ({phone})\nPesan: {pesan}\nBot otomatis dijeda untuk nomor ini."
+  );
 
   // Simpan Kontak WA
   const [autoSaveContactEnabled, setAutoSaveContactEnabled] = useState(false);
   const [autoSaveContactTrigger, setAutoSaveContactTrigger] = useState<
     "on_order" | "on_name_known" | "on_new_chat"
   >("on_order");
-  const [autoSaveContactFormat, setAutoSaveContactFormat] = useState("SD - {nama}");
+  const [autoSaveContactFormat, setAutoSaveContactFormat] = useState("CS - {nama}");
   const [autoSaveContactAddressbook, setAutoSaveContactAddressbook] = useState(true);
   const [waLabels, setWaLabels] = useState<WaLabel[]>([]);
   const [autoLabelRules, setAutoLabelRules] = useState<AutoLabelRule[]>([]);
@@ -115,6 +127,12 @@ export function SettingsPage({ waState, onConnectWa, onLogoutWa }: SettingsPageP
   const [endpointMode, setEndpointMode] = useState<"default" | "manual">("default");
   const [baseUrl, setBaseUrl] = useState(DEFAULT_BASE_URL);
   const [model, setModel] = useState("deepseek-chat");
+  const [llmTemperature, setLlmTemperature] = useState("0.4");
+  const [llmMaxTokens, setLlmMaxTokens] = useState("600");
+  const [llmFollowUpMaxTokens, setLlmFollowUpMaxTokens] = useState("220");
+  const [orderCompletionLabels, setOrderCompletionLabels] = useState(
+    "Order Selesai, RO 1, RO 2, RO 3"
+  );
   const [scannedModels, setScannedModels] = useState<string[]>([]);
   const [scanning, setScanning] = useState(false);
   const [scanError, setScanError] = useState<string | null>(null);
@@ -197,6 +215,21 @@ export function SettingsPage({ waState, onConnectWa, onLogoutWa }: SettingsPageP
       if (settings.followup_cooldown_seconds) {
         setFollowUpCooldownSeconds(settings.followup_cooldown_seconds);
       }
+      if (settings.timezone_offset_hours !== undefined) {
+        setTimezoneOffsetHours(settings.timezone_offset_hours);
+      }
+      if (settings.admin_notify_phones !== undefined) {
+        setAdminNotifyPhones(settings.admin_notify_phones);
+      }
+      if (settings.admin_notify_template_order !== undefined) {
+        setAdminNotifyTemplateOrder(settings.admin_notify_template_order);
+      }
+      if (settings.admin_notify_template_escalation !== undefined) {
+        setAdminNotifyTemplateEscalation(settings.admin_notify_template_escalation);
+      }
+      if (settings.admin_notify_template_nontext !== undefined) {
+        setAdminNotifyTemplateNontext(settings.admin_notify_template_nontext);
+      }
 
       setHasEnvDefaultKey(Boolean(meta?.hasEnvDefaultKey));
       setApiKey(settings.llm_api_key ?? "");
@@ -206,6 +239,14 @@ export function SettingsPage({ waState, onConnectWa, onLogoutWa }: SettingsPageP
       setEndpointMode(savedUrl !== DEFAULT_BASE_URL ? "manual" : "default");
 
       if (settings.llm_model) setModel(settings.llm_model);
+      if (settings.llm_temperature !== undefined) setLlmTemperature(settings.llm_temperature);
+      if (settings.llm_max_tokens !== undefined) setLlmMaxTokens(settings.llm_max_tokens);
+      if (settings.llm_followup_max_tokens !== undefined) {
+        setLlmFollowUpMaxTokens(settings.llm_followup_max_tokens);
+      }
+      if (settings.order_completion_labels !== undefined) {
+        setOrderCompletionLabels(settings.order_completion_labels);
+      }
       if (settings.auto_labeling_rules) {
         try {
           const parsed = JSON.parse(settings.auto_labeling_rules) as Array<Partial<AutoLabelRule>>;
@@ -315,18 +356,28 @@ export function SettingsPage({ waState, onConnectWa, onLogoutWa }: SettingsPageP
         fb_auto_detect: String(fbAutoDetect),
         auto_save_contact_enabled: String(autoSaveContactEnabled),
         auto_save_contact_trigger: autoSaveContactTrigger,
-        auto_save_contact_format: autoSaveContactFormat.trim() || "SD - {nama}",
+        auto_save_contact_format: autoSaveContactFormat.trim() || "CS - {nama}",
         auto_save_contact_addressbook: String(autoSaveContactAddressbook),
         debounce_ms: debounceMs,
         auto_pause_enabled: String(autoPauseEnabled),
+        auto_pause_permanent: String(!autoPauseEnabled),
         auto_pause_minutes: autoPauseMinutes,
         send_cooldown_enabled: String(sendCooldownEnabled),
         send_cooldown_seconds: sendCooldownSeconds,
         followup_cooldown_seconds: followUpCooldownSeconds,
+        timezone_offset_hours: timezoneOffsetHours,
+        admin_notify_phones: adminNotifyPhones.trim(),
+        admin_notify_template_order: adminNotifyTemplateOrder,
+        admin_notify_template_escalation: adminNotifyTemplateEscalation,
+        admin_notify_template_nontext: adminNotifyTemplateNontext,
         llm_api_key: apiKey.trim(),
         llm_base_url:
           endpointMode === "manual" ? baseUrl.trim() || DEFAULT_BASE_URL : DEFAULT_BASE_URL,
         llm_model: model.trim() || "deepseek-chat",
+        llm_temperature: llmTemperature.trim() || "0.4",
+        llm_max_tokens: llmMaxTokens.trim() || "600",
+        llm_followup_max_tokens: llmFollowUpMaxTokens.trim() || "220",
+        order_completion_labels: orderCompletionLabels.trim() || "Order Selesai, RO 1, RO 2, RO 3",
         auto_labeling_rules: JSON.stringify(
           autoLabelRules
             .map((r) => ({
@@ -565,17 +616,55 @@ export function SettingsPage({ waState, onConnectWa, onLogoutWa }: SettingsPageP
                         </span>
                       )}
                     </div>
-                    <select
+                    <CustomSelect
                       value={model}
-                      onChange={(e) => setModel(e.target.value)}
-                      className="flex h-9 w-full rounded-md border border-input bg-background px-3 py-1 text-sm focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring"
-                    >
-                      {modelOptions.map((m) => (
-                        <option key={m} value={m}>
-                          {m}
-                        </option>
-                      ))}
-                    </select>
+                      onChange={setModel}
+                      className="h-9 w-full px-3 text-sm"
+                      options={modelOptions.map((m) => ({ value: m, label: m }))}
+                    />
+                  </div>
+
+                  <div className="grid gap-3 border-t border-border pt-3 sm:grid-cols-3">
+                    <div className="space-y-1">
+                      <label className="text-xs font-medium">Temperature (0–1.5)</label>
+                      <Input
+                        type="number"
+                        step="0.1"
+                        min={0}
+                        max={1.5}
+                        value={llmTemperature}
+                        onChange={(e) => setLlmTemperature(e.target.value)}
+                      />
+                      <p className="text-[11px] text-muted-foreground">
+                        Kreativitas jawaban (default 0.4).
+                      </p>
+                    </div>
+                    <div className="space-y-1">
+                      <label className="text-xs font-medium">Max Tokens CS Utama</label>
+                      <Input
+                        type="number"
+                        min={100}
+                        max={4000}
+                        value={llmMaxTokens}
+                        onChange={(e) => setLlmMaxTokens(e.target.value)}
+                      />
+                      <p className="text-[11px] text-muted-foreground">
+                        Panjang maks balasan CS (default 600).
+                      </p>
+                    </div>
+                    <div className="space-y-1">
+                      <label className="text-xs font-medium">Max Tokens Follow-Up/CRM</label>
+                      <Input
+                        type="number"
+                        min={60}
+                        max={2000}
+                        value={llmFollowUpMaxTokens}
+                        onChange={(e) => setLlmFollowUpMaxTokens(e.target.value)}
+                      />
+                      <p className="text-[11px] text-muted-foreground">
+                        Panjang maks pesan terjadwal (default 220).
+                      </p>
+                    </div>
                   </div>
                 </CardContent>
               </Card>
@@ -861,20 +950,17 @@ export function SettingsPage({ waState, onConnectWa, onLogoutWa }: SettingsPageP
                     </p>
                   </CardHeader>
                   <CardContent className="flex flex-wrap items-center gap-2">
-                    <select
-                      value={copySourceId}
-                      onChange={(e) => setCopySourceId(Number(e.target.value))}
-                      className="h-9 min-w-0 flex-1 rounded-md border border-input bg-background px-2.5 text-xs"
-                    >
-                      {accountsList
+                    <CustomSelect
+                      value={String(copySourceId)}
+                      onChange={(val) => setCopySourceId(Number(val))}
+                      className="h-9 min-w-0 flex-1"
+                      options={accountsList
                         .filter((a) => a.id !== getActiveAccountId())
-                        .map((a) => (
-                          <option key={a.id} value={a.id}>
-                            {a.name}
-                            {a.waState?.phone ? ` (+${a.waState.phone})` : ""}
-                          </option>
-                        ))}
-                    </select>
+                        .map((a) => ({
+                          value: String(a.id),
+                          label: `${a.name}${a.waState?.phone ? ` (+${a.waState.phone})` : ""}`,
+                        }))}
+                    />
                     <Button
                       type="button"
                       size="sm"
@@ -1036,6 +1122,98 @@ export function SettingsPage({ waState, onConnectWa, onLogoutWa }: SettingsPageP
                     </div>
                   </div>
                 </div>
+
+                <div className="space-y-3 border-t border-border pt-4">
+                  <div>
+                    <p className="text-sm font-medium">Zona Waktu Akun (Scheduler &amp; Filter Tanggal)</p>
+                    <p className="text-xs text-muted-foreground">
+                      Menentukan jam aktif Follow-Up, CRM, dan pengelompokan tanggal dashboard untuk akun ini.
+                    </p>
+                  </div>
+                  <div className="max-w-xs">
+                    <CustomSelect
+                      value={timezoneOffsetHours}
+                      onChange={setTimezoneOffsetHours}
+                      className="w-full"
+                      options={[
+                        { value: "7", label: "WIB (UTC+7 — Jakarta/Sumatra/Jawa)" },
+                        { value: "8", label: "WITA (UTC+8 — Bali/Kalimantan/Sulawesi)" },
+                        { value: "9", label: "WIT (UTC+9 — Maluku/Papua)" },
+                        { value: "0", label: "UTC (UTC+0)" },
+                        { value: "6", label: "UTC+6" },
+                        { value: "10", label: "UTC+10" },
+                      ]}
+                    />
+                  </div>
+                </div>
+
+                <div className="space-y-3 border-t border-border pt-4">
+                  <div>
+                    <p className="text-sm font-medium">Nomor Admin &amp; Template Notifikasi WhatsApp</p>
+                    <p className="text-xs text-muted-foreground">
+                      Jika diisi, notifikasi order, eskalasi AI, dan pesan non-teks akan dikirim ke semua nomor di bawah (pisahkan dengan koma). Jika kosong, memakai daftar default dari server.
+                    </p>
+                  </div>
+
+                  <div className="space-y-1.5">
+                    <label className="text-xs font-medium">Nomor WA Admin (pisahkan dengan koma)</label>
+                    <Input
+                      value={adminNotifyPhones}
+                      onChange={(e) => setAdminNotifyPhones(e.target.value)}
+                      placeholder="Contoh: 6281234567890, 6289876543210"
+                    />
+                  </div>
+
+                  <div className="grid gap-3 sm:grid-cols-3">
+                    <div className="space-y-1.5">
+                      <label className="text-xs font-medium">Template Order Masuk</label>
+                      <Textarea
+                        rows={4}
+                        value={adminNotifyTemplateOrder}
+                        onChange={(e) => setAdminNotifyTemplateOrder(e.target.value)}
+                      />
+                      <p className="text-[11px] text-muted-foreground">
+                        Variabel: <code>{"{nama}"}</code>, <code>{"{phone}"}</code>, <code>{"{pesanan}"}</code>, <code>{"{alamat}"}</code>
+                      </p>
+                    </div>
+
+                    <div className="space-y-1.5">
+                      <label className="text-xs font-medium">Template Eskalasi AI</label>
+                      <Textarea
+                        rows={4}
+                        value={adminNotifyTemplateEscalation}
+                        onChange={(e) => setAdminNotifyTemplateEscalation(e.target.value)}
+                      />
+                      <p className="text-[11px] text-muted-foreground">
+                        Variabel: <code>{"{nama}"}</code>, <code>{"{phone}"}</code>, <code>{"{alasan}"}</code>
+                      </p>
+                    </div>
+
+                    <div className="space-y-1.5">
+                      <label className="text-xs font-medium">Template Pesan Non-Teks</label>
+                      <Textarea
+                        rows={4}
+                        value={adminNotifyTemplateNontext}
+                        onChange={(e) => setAdminNotifyTemplateNontext(e.target.value)}
+                      />
+                      <p className="text-[11px] text-muted-foreground">
+                        Variabel: <code>{"{nama}"}</code>, <code>{"{phone}"}</code>, <code>{"{pesan}"}</code>
+                      </p>
+                    </div>
+                  </div>
+                </div>
+
+                <div className="space-y-1.5 border-t border-border pt-4">
+                  <label className="text-sm font-medium">Label Penyelesaian Order (pisahkan dengan koma)</label>
+                  <Input
+                    value={orderCompletionLabels}
+                    onChange={(e) => setOrderCompletionLabels(e.target.value)}
+                    placeholder="Order Selesai, RO 1, RO 2, RO 3"
+                  />
+                  <p className="text-xs text-muted-foreground">
+                    Daftar nama label WA yang otomatis dianggap menandai transaksi selesai (selain label pemicu CRM).
+                  </p>
+                </div>
               </CardContent>
             </Card>
           </div>
@@ -1124,11 +1302,11 @@ export function SettingsPage({ waState, onConnectWa, onLogoutWa }: SettingsPageP
                     <Input
                       value={autoSaveContactFormat}
                       onChange={(e) => setAutoSaveContactFormat(e.target.value)}
-                      placeholder="SD - {nama}"
+                      placeholder="CS - {nama}"
                     />
                     <p className="text-[11px] text-muted-foreground">
                       Gunakan <code>{"{nama}"}</code> atau <code>{"{nomor}"}</code>. Contoh:{" "}
-                      <code>SD - {"{nama}"}</code>
+                      <code>CS - {"{nama}"}</code>
                     </p>
                   </div>
 
@@ -1296,15 +1474,15 @@ export function SettingsPage({ waState, onConnectWa, onLogoutWa }: SettingsPageP
                         </div>
                       </div>
 
-                      <div className="grid gap-3 sm:grid-cols-2 lg:grid-cols-4">
+                      <div className="grid gap-3 md:grid-cols-2">
                         <div className="space-y-1">
                           <label className="text-[11px] font-medium text-muted-foreground">
                             Trigger Pemicu
                           </label>
-                          <select
+                          <CustomSelect
                             value={rule.trigger}
-                            onChange={(e) => {
-                              const nextTrig = e.target.value as AutoLabelTrigger;
+                            onChange={(val) => {
+                              const nextTrig = val as AutoLabelTrigger;
                               setAutoLabelRules((prev) =>
                                 prev.map((r) =>
                                   r.id === rule.id
@@ -1323,16 +1501,17 @@ export function SettingsPage({ waState, onConnectWa, onLogoutWa }: SettingsPageP
                                 )
                               );
                             }}
-                            className="flex h-8 w-full rounded-md border border-input bg-background px-2 text-xs"
-                          >
-                            <option value="on_new_chat">Chat Baru Masuk</option>
-                            <option value="on_keyword">Kata Kunci Pesan</option>
-                            <option value="on_status">Perubahan Status Funnel</option>
-                            <option value="on_order">Order Masuk (save_order)</option>
-                            <option value="on_followup_layer">Auto Follow-Up Layer #</option>
-                            <option value="on_crm_layer">CRM Layer # Terkirim</option>
-                            <option value="on_label_assigned">Saat Label WA Dipasang</option>
-                          </select>
+                            className="w-full"
+                            options={[
+                              { value: "on_new_chat", label: "Chat Baru Masuk" },
+                              { value: "on_keyword", label: "Kata Kunci Pesan" },
+                              { value: "on_status", label: "Perubahan Status Funnel" },
+                              { value: "on_order", label: "Order Masuk (save_order)" },
+                              { value: "on_followup_layer", label: "Auto Follow-Up Layer #" },
+                              { value: "on_crm_layer", label: "CRM Layer # Terkirim" },
+                              { value: "on_label_assigned", label: "Saat Label WA Dipasang" },
+                            ]}
+                          />
                         </div>
 
                         <div className="space-y-1">
@@ -1351,42 +1530,37 @@ export function SettingsPage({ waState, onConnectWa, onLogoutWa }: SettingsPageP
                                       : "Kondisi"}
                           </label>
                           {rule.trigger === "on_status" ? (
-                            <select
+                            <CustomSelect
                               value={rule.triggerValue}
-                              onChange={(e) =>
+                              onChange={(val) =>
                                 setAutoLabelRules((prev) =>
                                   prev.map((r) =>
-                                    r.id === rule.id ? { ...r, triggerValue: e.target.value } : r
+                                    r.id === rule.id ? { ...r, triggerValue: val } : r
                                   )
                                 )
                               }
-                              className="flex h-8 w-full rounded-md border border-input bg-background px-2 text-xs"
-                            >
-                              {(Object.keys(LEAD_STATUS_LABELS) as LeadStatus[]).map((s) => (
-                                <option key={s} value={s}>
-                                  {LEAD_STATUS_LABELS[s]}
-                                </option>
-                              ))}
-                            </select>
+                              className="w-full"
+                              options={(Object.keys(LEAD_STATUS_LABELS) as LeadStatus[]).map((s) => ({
+                                value: s,
+                                label: LEAD_STATUS_LABELS[s],
+                              }))}
+                            />
                           ) : rule.trigger === "on_label_assigned" ? (
-                            <select
+                            <CustomSelect
                               value={rule.triggerValue}
-                              onChange={(e) =>
+                              onChange={(val) =>
                                 setAutoLabelRules((prev) =>
                                   prev.map((r) =>
-                                    r.id === rule.id ? { ...r, triggerValue: e.target.value } : r
+                                    r.id === rule.id ? { ...r, triggerValue: val } : r
                                   )
                                 )
                               }
-                              className="flex h-8 w-full rounded-md border border-input bg-background px-2 text-xs"
-                            >
-                              <option value="">-- Pilih Label Pemicu --</option>
-                              {waLabels.map((lb) => (
-                                <option key={lb.id} value={lb.name}>
-                                  {lb.name}
-                                </option>
-                              ))}
-                            </select>
+                              className="w-full"
+                              options={[
+                                { value: "", label: "-- Pilih Label Pemicu --" },
+                                ...waLabels.map((lb) => ({ value: lb.name, label: lb.name })),
+                              ]}
+                            />
                           ) : rule.trigger === "on_new_chat" ? (
                             <Input
                               disabled
@@ -1419,50 +1593,44 @@ export function SettingsPage({ waState, onConnectWa, onLogoutWa }: SettingsPageP
                           <label className="text-[11px] font-medium text-muted-foreground">
                             Pasang Label WA
                           </label>
-                          <select
+                          <CustomSelect
                             value={rule.labelName}
-                            onChange={(e) =>
+                            onChange={(val) =>
                               setAutoLabelRules((prev) =>
                                 prev.map((r) =>
-                                  r.id === rule.id ? { ...r, labelName: e.target.value } : r
+                                  r.id === rule.id ? { ...r, labelName: val } : r
                                 )
                               )
                             }
-                            className="flex h-8 w-full rounded-md border border-input bg-background px-2 text-xs"
-                          >
-                            <option value="">Tidak ada (hanya lepas label)</option>
-                            {waLabels.map((lb) => (
-                              <option key={lb.id} value={lb.name}>
-                                {lb.name}
-                              </option>
-                            ))}
-                          </select>
+                            className="w-full"
+                            options={[
+                              { value: "", label: "Tidak ada (hanya lepas label)" },
+                              ...waLabels.map((lb) => ({ value: lb.name, label: lb.name })),
+                            ]}
+                          />
                         </div>
 
                         <div className="space-y-1">
                           <label className="text-[11px] font-medium text-muted-foreground">
                             Lepas Label (opsional)
                           </label>
-                          <select
+                          <CustomSelect
                             value={rule.removeLabelName}
-                            onChange={(e) =>
+                            onChange={(val) =>
                               setAutoLabelRules((prev) =>
                                 prev.map((r) =>
                                   r.id === rule.id
-                                    ? { ...r, removeLabelName: e.target.value }
+                                    ? { ...r, removeLabelName: val }
                                     : r
                                 )
                               )
                             }
-                            className="flex h-8 w-full rounded-md border border-input bg-background px-2 text-xs"
-                          >
-                            <option value="">Tidak ada</option>
-                            {waLabels.map((lb) => (
-                              <option key={lb.id} value={lb.name}>
-                                {lb.name}
-                              </option>
-                            ))}
-                          </select>
+                            className="w-full"
+                            options={[
+                              { value: "", label: "Tidak ada" },
+                              ...waLabels.map((lb) => ({ value: lb.name, label: lb.name })),
+                            ]}
+                          />
                         </div>
                       </div>
                     </div>

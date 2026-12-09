@@ -32,7 +32,7 @@ export function parseCrmRules(raw: string | undefined): CrmLayerRule[] {
     return parsed
       .map((item, idx) => {
         const obj = item as Partial<CrmLayerRule>;
-        const delayDays = Math.min(30, Math.max(1, Number(obj.delayDays ?? 1) || 1));
+        const delayDays = Math.min(365, Math.max(1, Number(obj.delayDays ?? 1) || 1));
         const mode: "manual" | "ai" = obj.mode === "ai" ? "ai" : "manual";
         const message = String(obj.message ?? "").trim();
         const imageUrl = typeof obj.imageUrl === "string" ? obj.imageUrl.trim() : "";
@@ -94,13 +94,19 @@ export async function sendCrmLayerToContact(
         cleanPhone,
         rule.delayDays,
         rule.message,
-        linkedLead
+        linkedLead,
+        accountId
       );
       text = generated.text;
       tokensUsed = generated.tokensUsed;
     } catch (aiErr) {
       logger.warn({ aiErr, contactId: fresh.id, day: rule.delayDays }, "AI CRM message failed, using fallback");
-      text = `Halo Kak ${displayName} 😊 Apa kabar? Kalau lagi ingin durian kupas Super Montong, kabari aja ya Kak 🍈`;
+      const fallbackTpl = settingsRepo.get("crm_ai_fallback_message", accountId);
+      text = (
+        fallbackTpl || "Halo Kak {nama} 😊 Apa kabar? Ada yang bisa kami bantu hari ini?"
+      )
+        .replace(/\{nama\}/gi, displayName)
+        .trim();
     }
   } else {
     text = rule.message.replace(/\{nama\}/gi, displayName).trim();
@@ -172,6 +178,16 @@ export async function sendCrmLayerToContact(
   }
 
   if (linkedLead) {
+    if (
+      settingsRepo.get("auto_crm_resume_ai", accountId) === "true" &&
+      linkedLead.status !== "NEED_HUMAN" &&
+      linkedLead.status !== "CRM_NEED_HUMAN"
+    ) {
+      const resumedLead = leadRepo.setPaused(linkedLead.id, false);
+      if (resumedLead) {
+        io.emit("lead:updated", { accountId, lead: resumedLead });
+      }
+    }
     void applyAutoLabelRules(linkedLead.id, "on_crm_layer", { layerNumber: layerIndex + 1 });
   }
 
@@ -207,37 +223,19 @@ function parseTimeMinutes(hhmm: string | undefined, fallbackMinutes: number): nu
   return h * 60 + m;
 }
 
-function getCurrentWibMinutes(): number {
-  const parts = new Intl.DateTimeFormat("en-GB", {
-    timeZone: "Asia/Jakarta",
-    hour: "2-digit",
-    minute: "2-digit",
-    hour12: false,
-  }).formatToParts(new Date());
-  const hour = Number(parts.find((p) => p.type === "hour")?.value ?? 0) % 24;
-  const minute = Number(parts.find((p) => p.type === "minute")?.value ?? 0);
-  return hour * 60 + minute;
+function getCurrentLocalMinutes(accountId = 1): number {
+  const offsetHours = settingsRepo.getTimezoneOffsetHours(accountId);
+  const local = new Date(Date.now() + offsetHours * 3_600_000);
+  return local.getUTCHours() * 60 + local.getUTCMinutes();
 }
 
-function getWibDayEpoch(ms: number): number {
-  const parts = new Intl.DateTimeFormat("en-CA", {
-    timeZone: "Asia/Jakarta",
-    year: "numeric",
-    month: "2-digit",
-    day: "2-digit",
-  }).formatToParts(new Date(ms));
-  const year = Number(parts.find((p) => p.type === "year")?.value ?? 1970);
-  const month = Number(parts.find((p) => p.type === "month")?.value ?? 1);
-  const day = Number(parts.find((p) => p.type === "day")?.value ?? 1);
-  return Math.floor(Date.UTC(year, month - 1, day) / 86_400_000);
+function getLocalDayEpoch(ms: number, offsetHours: number): number {
+  return Math.floor((ms + offsetHours * 3_600_000) / 86_400_000);
 }
 
-function isSundayWib(ms: number): boolean {
-  const weekday = new Intl.DateTimeFormat("en-US", {
-    timeZone: "Asia/Jakarta",
-    weekday: "short",
-  }).format(new Date(ms));
-  return weekday === "Sun";
+function isSundayLocal(ms: number, offsetHours: number): boolean {
+  const local = new Date(ms + offsetHours * 3_600_000);
+  return local.getUTCDay() === 0;
 }
 
 function isWithinCrmWibWindow(accountId = 1): boolean {
@@ -246,7 +244,7 @@ function isWithinCrmWibWindow(accountId = 1): boolean {
   }
   const startMin = parseTimeMinutes(settingsRepo.get("auto_crm_start_time", accountId), 8 * 60);
   const endMin = parseTimeMinutes(settingsRepo.get("auto_crm_end_time", accountId), 21 * 60);
-  const nowMin = getCurrentWibMinutes();
+  const nowMin = getCurrentLocalMinutes(accountId);
 
   if (startMin === endMin) return true;
   if (startMin < endMin) {
@@ -263,19 +261,30 @@ async function runCrmTick(io: SocketIOServer): Promise<void> {
   try {
     const accounts = accountRepo.list();
     const nowMs = Date.now();
-    const todayWibDay = getWibDayEpoch(nowMs);
 
     for (const account of accounts) {
       const accountId = account.id;
       if (settingsRepo.get("auto_crm_enabled", accountId) !== "true") continue;
       if (getWaState(accountId).status !== "connected") continue;
-      if (settingsRepo.get("auto_crm_skip_sunday", accountId) === "true" && isSundayWib(nowMs)) {
+      const offsetHours = settingsRepo.getTimezoneOffsetHours(accountId);
+      const todayLocalDay = getLocalDayEpoch(nowMs, offsetHours);
+      if (settingsRepo.get("auto_crm_skip_sunday", accountId) === "true" && isSundayLocal(nowMs, offsetHours)) {
         continue;
       }
       if (!isWithinCrmWibWindow(accountId)) continue;
 
       const rules = parseCrmRules(settingsRepo.get("auto_crm_rules", accountId));
       if (rules.length === 0) continue;
+
+      const maxRuleDay = rules.reduce((mx, r) => Math.max(mx, r.delayDays), 0);
+      const rawMaxAge = Number(settingsRepo.get("auto_crm_max_days_age", accountId) ?? 35);
+      const maxDaysAge =
+        rawMaxAge === 0
+          ? Infinity
+          : Math.max(
+              Number.isFinite(rawMaxAge) && rawMaxAge > 0 ? rawMaxAge : 35,
+              maxRuleDay + 5
+            );
 
       const contacts = crmRepo.listActiveForScheduler(accountId);
 
@@ -288,17 +297,17 @@ async function runCrmTick(io: SocketIOServer): Promise<void> {
         const baseMs = parseSqliteUtcMs(contact.last_order_at);
         if (baseMs === null) continue;
 
-        const daysElapsedWib = todayWibDay - getWibDayEpoch(baseMs);
-        if (daysElapsedWib < rule.delayDays) continue;
+        const daysElapsedLocal = todayLocalDay - getLocalDayEpoch(baseMs, offsetHours);
+        if (daysElapsedLocal < rule.delayDays) continue;
 
-        // Skip contacts older than 35 days since last_order_at to avoid blasting ancient imports
-        if (daysElapsedWib > 35) continue;
+        // Skip contacts older than configured maxDaysAge since last_order_at
+        if (daysElapsedLocal > maxDaysAge) continue;
 
         inFlightCrmIds.add(contact.id);
         void enqueueCrm(async () => {
           if (settingsRepo.get("auto_crm_enabled", accountId) !== "true") return;
           if (getWaState(accountId).status !== "connected") return;
-          if (settingsRepo.get("auto_crm_skip_sunday", accountId) === "true" && isSundayWib(Date.now())) {
+          if (settingsRepo.get("auto_crm_skip_sunday", accountId) === "true" && isSundayLocal(Date.now(), offsetHours)) {
             return;
           }
           if (!isWithinCrmWibWindow(accountId)) return;

@@ -161,7 +161,7 @@ export interface CrmContact {
   created_at: string;
 }
 
-export type MetricsDateRange = "today" | "7d" | "30d" | "all";
+export type MetricsDateRange = "today" | "7d" | "30d" | "all" | "custom";
 
 export interface AutomationLayerMetric {
   layer: number;
@@ -180,6 +180,12 @@ export interface CrmMetrics {
   convertedCount: number;
   replyRate: number;
   conversionRate: number;
+  customersTargeted?: number;
+  customersReplied?: number;
+  customersConverted?: number;
+  customerResponseRate?: number;
+  customerConversionRate?: number;
+  avgReplyMinutes?: number | null;
   byLayer: AutomationLayerMetric[];
   recentLogs: Array<{
     id: number;
@@ -194,6 +200,7 @@ export interface CrmMetrics {
 
 export interface FollowUpMetrics {
   eligibleQueueCount: number;
+  waLabelSyncReady?: boolean;
   sentCount: number;
   repliedCount: number;
   convertedCount: number;
@@ -201,7 +208,9 @@ export interface FollowUpMetrics {
   conversionRate: number;
   customersFollowedUp?: number;
   customersReplied?: number;
+  customersConverted?: number;
   customerResponseRate?: number;
+  customerConversionRate?: number;
   avgReplyMinutes?: number | null;
   byMode?: {
     manual: { sentCount: number; repliedCount: number; responseRate: number };

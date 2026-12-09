@@ -1,4 +1,5 @@
 import { useLayoutEffect, useRef, useState } from "react";
+import { Menu } from "lucide-react";
 import { Badge } from "@/components/ui/badge";
 import { Switch } from "@/components/ui/switch";
 import { cn } from "@/lib/utils";
@@ -14,6 +15,7 @@ interface TopBarProps {
   botEnabled: boolean;
   onToggleBot: (enabled: boolean) => void;
   onOpenSettings: () => void;
+  onOpenMobileMenu?: () => void;
 }
 
 const TAB_TITLES: Record<NavTab, { title: string; subtitle: string }> = {
@@ -56,6 +58,7 @@ export function TopBar({
   botEnabled,
   onToggleBot,
   onOpenSettings,
+  onOpenMobileMenu,
 }: TopBarProps) {
   const info = TAB_TITLES[activeTab];
   const switcherRef = useRef<HTMLDivElement | null>(null);
@@ -86,10 +89,22 @@ export function TopBar({
   }, [activeAccountId, accounts]);
 
   return (
-    <header className="flex shrink-0 flex-wrap items-center justify-between gap-4 border-b border-border bg-card px-6 py-3.5">
-      <div>
-        <h2 className="text-base font-semibold leading-tight">{info.title}</h2>
-        <p className="text-xs text-muted-foreground">{info.subtitle}</p>
+    <header className="flex shrink-0 flex-wrap items-center justify-between gap-3 border-b border-border bg-card px-3 py-3 sm:px-6 sm:py-3.5">
+      <div className="flex min-w-0 items-center gap-2.5">
+        {onOpenMobileMenu && (
+          <button
+            type="button"
+            onClick={onOpenMobileMenu}
+            aria-label="Buka menu navigasi"
+            className="rounded-lg border border-border bg-secondary/40 p-2 text-foreground hover:bg-accent lg:hidden"
+          >
+            <Menu className="h-4 w-4" />
+          </button>
+        )}
+        <div className="min-w-0">
+          <h2 className="truncate text-base font-semibold leading-tight">{info.title}</h2>
+          <p className="truncate text-xs text-muted-foreground">{info.subtitle}</p>
+        </div>
       </div>
 
       <div className="flex flex-wrap items-center gap-2.5">

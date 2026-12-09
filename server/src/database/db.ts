@@ -23,7 +23,7 @@ export const DEFAULT_ACCOUNT_SETTINGS: Record<string, string> = {
   auto_escalate_non_text: "true",
   auto_save_contact_enabled: "false",
   auto_save_contact_trigger: "on_order",
-  auto_save_contact_format: "SD - {nama}",
+  auto_save_contact_format: "CS - {nama}",
   auto_save_contact_addressbook: "true",
   auto_followup_enabled: "false",
   auto_followup_hours_enabled: "true",
@@ -48,11 +48,35 @@ export const DEFAULT_ACCOUNT_SETTINGS: Record<string, string> = {
   debounce_ms: String(env.debounceMs),
   auto_pause_enabled: "true",
   auto_pause_minutes: String(env.autoPauseMinutes),
+  auto_pause_permanent: "false",
+  timezone_offset_hours: "7",
+  admin_notify_phones: "",
+  admin_notify_template_order:
+    "*[Order Masuk — Dialihkan ke Admin]*\nPemesan: {nama} ({phone})\nPesanan: {pesanan}\nAlamat: {alamat}",
+  admin_notify_template_escalation:
+    "*[Eskalasi CS Bot]*\nCustomer: {nama} ({phone})\nAlasan: {alasan}\nBot otomatis dijeda untuk nomor ini.",
+  admin_notify_template_nontext:
+    "*[Eskalasi Pesan Non-Teks]*\nCustomer: {nama} ({phone})\nPesan: {pesan}\nBot otomatis dijeda untuk nomor ini.",
+  followup_pending_hold_seconds: "10",
+  followup_ai_fallback_message:
+    "Halo Kak {nama} 😊 Ada yang masih ingin ditanyakan atau mau lanjut pesan?",
+  crm_ai_fallback_message:
+    "Halo Kak {nama} 😊 Apa kabar? Ada yang bisa kami bantu atau ingin pesan lagi hari ini?",
+  llm_temperature: "0.4",
+  llm_max_tokens: "600",
+  llm_followup_max_tokens: "220",
+  order_completion_labels: "Order Selesai, RO 1, RO 2, RO 3",
+  auto_crm_max_days_age: "35",
   send_cooldown_enabled: "true",
   send_cooldown_seconds: "3",
   followup_cooldown_seconds: "8",
   auto_crm_enabled: "false",
   auto_crm_escalate_on_reply: "true",
+  auto_crm_resume_ai: "false",
+  auto_crm_repeat_order_mode: "confirm_existing",
+  auto_crm_ai_guideline: "",
+  auto_crm_custom_catalog_enabled: "false",
+  auto_crm_custom_catalog: "",
   auto_crm_cooldown_seconds: "12",
   auto_crm_hours_enabled: "true",
   auto_crm_skip_sunday: "false",
@@ -67,25 +91,25 @@ export const DEFAULT_ACCOUNT_SETTINGS: Record<string, string> = {
       id: "crm-1",
       delayDays: 1,
       mode: "manual",
-      message: "Halo Kak {nama} 😊 Paket duriannya sudah sampai dengan baik? Semoga suka ya Kak! 🙏🏻",
+      message: "Halo Kak {nama} 😊 Pesanannya sudah sampai dengan baik? Semoga suka ya Kak! 🙏🏻",
     },
     {
       id: "crm-2",
       delayDays: 5,
       mode: "manual",
-      message: "Halo Kak {nama}, stok durian kupas hari ini lagi bagus banget loh 🍈 Kalau mau repeat order kabari aja ya Kak!",
+      message: "Halo Kak {nama}, stok produk kami hari ini lagi ready & bagus banget loh ✨ Kalau mau repeat order kabari aja ya Kak!",
     },
     {
       id: "crm-3",
       delayDays: 15,
       mode: "manual",
-      message: "Halo Kak {nama} 😊 Sudah 2 mingguan nih sejak order terakhir, ada rencana mau order durian lagi untuk keluarga?",
+      message: "Halo Kak {nama} 😊 Sudah 2 mingguan nih sejak order terakhir, ada rencana mau order lagi?",
     },
     {
       id: "crm-4",
       delayDays: 30,
       mode: "manual",
-      message: "Halo Kak {nama}, kangen durian kupas Super Montong? Hari ini ready kirim Same Day & masih free ongkir Jabodetabek ya Kak 🚚✨",
+      message: "Halo Kak {nama}, kangen order produk kami? Hari ini ready kirim & ada promo menarik untuk pelanggan setia ya Kak 🚚✨",
     },
   ]),
 };
@@ -105,11 +129,13 @@ export function initDatabase(): DatabaseSync {
     fs.mkdirSync(dataDir, { recursive: true });
   }
 
-  const dbPath = path.join(dataDir, "bot.db");
+  const dbPath = process.env.DB_PATH?.trim() || path.join(dataDir, "bot.db");
   const db = new DatabaseSync(dbPath);
 
   db.exec(`
     PRAGMA journal_mode = WAL;
+    PRAGMA synchronous = NORMAL;
+    PRAGMA busy_timeout = 5000;
     PRAGMA foreign_keys = ON;
 
     CREATE TABLE IF NOT EXISTS accounts (
@@ -461,6 +487,26 @@ export function initDatabase(): DatabaseSync {
       db.exec("PRAGMA foreign_keys = ON;");
     }
   }
+
+  db.exec(`
+    CREATE INDEX IF NOT EXISTS idx_leads_account_last ON leads(account_id, last_message_at DESC);
+    CREATE INDEX IF NOT EXISTS idx_leads_account_jid ON leads(account_id, jid);
+    CREATE INDEX IF NOT EXISTS idx_leads_account_phone ON leads(account_id, phone);
+    CREATE INDEX IF NOT EXISTS idx_leads_account_status ON leads(account_id, status);
+    CREATE INDEX IF NOT EXISTS idx_leads_account_status_msg ON leads(account_id, status, last_message_at DESC);
+    CREATE INDEX IF NOT EXISTS idx_messages_lead_created ON messages(lead_id, created_at ASC, id ASC);
+    CREATE INDEX IF NOT EXISTS idx_orders_account_created ON orders(account_id, id DESC);
+    CREATE INDEX IF NOT EXISTS idx_orders_lead_id ON orders(lead_id);
+    CREATE INDEX IF NOT EXISTS idx_orders_lead_status ON orders(lead_id, status);
+    CREATE INDEX IF NOT EXISTS idx_orders_account_phone ON orders(account_id, phone);
+    CREATE INDEX IF NOT EXISTS idx_lead_labels_lead ON lead_labels(lead_id, label_id);
+    CREATE INDEX IF NOT EXISTS idx_lead_labels_account_lead ON lead_labels(account_id, lead_id, label_id);
+    CREATE INDEX IF NOT EXISTS idx_crm_account_order ON crm_contacts(account_id, last_order_at DESC);
+    CREATE INDEX IF NOT EXISTS idx_crm_account_phone ON crm_contacts(account_id, phone);
+    CREATE INDEX IF NOT EXISTS idx_crm_lead_id ON crm_contacts(lead_id);
+    CREATE INDEX IF NOT EXISTS idx_automation_logs_account_channel ON automation_logs(account_id, channel, sent_at);
+    PRAGMA optimize;
+  `);
 
   // Salin pengaturan non-global dari bot_settings ke account_settings untuk semua akun yang belum terisi
   const allAccounts = db.prepare(`SELECT id FROM accounts`).all() as Array<{ id: number }>;

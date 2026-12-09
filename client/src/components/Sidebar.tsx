@@ -23,6 +23,7 @@ import {
 } from "lucide-react";
 import { MinAiLogo } from "@/components/MinAiLogo";
 import { Badge } from "@/components/ui/badge";
+import { CustomSelect } from "@/components/ui/custom-select";
 import { Switch } from "@/components/ui/switch";
 import { cn } from "@/lib/utils";
 import { WA_STATUS_LABELS } from "@/utils/labels";
@@ -47,6 +48,8 @@ interface SidebarProps {
   crmNeedHumanCount?: number;
   darkMode: boolean;
   onToggleDarkMode: (enabled: boolean) => void;
+  mobileOpen?: boolean;
+  onCloseMobile?: () => void;
 }
 
 const NAV_SECTIONS: Array<{
@@ -93,6 +96,8 @@ export function Sidebar({
   crmNeedHumanCount = 0,
   darkMode,
   onToggleDarkMode,
+  mobileOpen = false,
+  onCloseMobile,
 }: SidebarProps) {
   const [accountMenuOpen, setAccountMenuOpen] = useState(false);
   const [addingAccount, setAddingAccount] = useState(false);
@@ -107,26 +112,51 @@ export function Sidebar({
     accounts.find((a) => a.id === activeAccountId) ?? accounts[0] ?? null;
 
   return (
-    <aside className="flex w-64 shrink-0 flex-col border-r border-border bg-card">
-      <div className="flex items-center gap-3 border-b border-border px-5 py-4">
-        <MinAiLogo className="h-9 w-9 shrink-0 shadow-xs" />
-        <div className="min-w-0">
-          <h1 className="truncate text-sm font-semibold">MinAI</h1>
-          <div className="mt-0.5 flex items-center gap-1.5 text-xs text-muted-foreground">
-            <span
-              className={cn(
-                "h-2 w-2 rounded-full",
-                waStatus === "connected"
-                  ? "bg-emerald-500"
-                  : waStatus === "qr" || waStatus === "connecting"
-                    ? "bg-amber-500"
-                    : "bg-rose-500"
-              )}
-            />
-            <span>{WA_STATUS_LABELS[waStatus]}</span>
+    <>
+      {mobileOpen && (
+        <div
+          onClick={onCloseMobile}
+          aria-hidden="true"
+          className="fixed inset-0 z-40 bg-black/50 backdrop-blur-xs lg:hidden"
+        />
+      )}
+      <aside
+        className={cn(
+          "fixed inset-y-0 left-0 z-50 flex w-64 shrink-0 flex-col border-r border-border bg-card transition-transform duration-200 lg:static lg:translate-x-0",
+          mobileOpen ? "translate-x-0 shadow-2xl" : "-translate-x-full"
+        )}
+      >
+        <div className="flex items-center justify-between gap-2 border-b border-border px-5 py-4">
+          <div className="flex min-w-0 items-center gap-3">
+            <MinAiLogo className="h-9 w-9 shrink-0 shadow-xs" />
+            <div className="min-w-0">
+              <h1 className="truncate text-sm font-semibold">MinAI</h1>
+              <div className="mt-0.5 flex items-center gap-1.5 text-xs text-muted-foreground">
+                <span
+                  className={cn(
+                    "h-2 w-2 rounded-full",
+                    waStatus === "connected"
+                      ? "bg-emerald-500"
+                      : waStatus === "qr" || waStatus === "connecting"
+                        ? "bg-amber-500"
+                        : "bg-rose-500"
+                  )}
+                />
+                <span>{WA_STATUS_LABELS[waStatus]}</span>
+              </div>
+            </div>
           </div>
+          {onCloseMobile && (
+            <button
+              type="button"
+              onClick={onCloseMobile}
+              aria-label="Tutup menu navigasi"
+              className="rounded-md p-1.5 text-muted-foreground hover:bg-accent hover:text-foreground lg:hidden"
+            >
+              <X className="h-4 w-4" />
+            </button>
+          )}
         </div>
-      </div>
 
       {/* Multi-Account WhatsApp Switcher */}
       <div className="border-b border-border px-3 py-2.5">
@@ -440,18 +470,15 @@ export function Sidebar({
                     <label className="text-xs font-medium text-foreground">
                       Salin Pengaturan Dari
                     </label>
-                    <select
-                      value={copyFromId}
-                      onChange={(e) => setCopyFromId(Number(e.target.value))}
-                      className="h-9 w-full rounded-lg border border-input bg-background px-3 text-sm outline-none focus:border-primary focus:ring-2 focus:ring-primary/20"
-                    >
-                      {accounts.map((a) => (
-                        <option key={a.id} value={a.id}>
-                          {a.name}
-                          {a.waState?.phone ? ` (+${a.waState.phone})` : ""}
-                        </option>
-                      ))}
-                    </select>
+                    <CustomSelect
+                      value={String(copyFromId)}
+                      onChange={(val) => setCopyFromId(Number(val))}
+                      className="h-9 w-full px-3 text-sm"
+                      options={accounts.map((a) => ({
+                        value: String(a.id),
+                        label: `${a.name}${a.waState?.phone ? ` (+${a.waState.phone})` : ""}`,
+                      }))}
+                    />
                   </div>
                 )}
 
@@ -495,7 +522,10 @@ export function Sidebar({
                 <button
                   key={item.id}
                   type="button"
-                  onClick={() => onSelectTab(item.id)}
+                  onClick={() => {
+                    onSelectTab(item.id);
+                    onCloseMobile?.();
+                  }}
                   className={cn(
                     "flex w-full items-center justify-between rounded-md px-3 py-2 text-sm font-medium transition-colors",
                     active
@@ -512,16 +542,16 @@ export function Sidebar({
                       {needHumanCount > 0 && (
                         <Badge
                           variant="destructive"
-                          className="h-5 px-1.5 text-[10px]"
-                          title="Butuh Admin"
+                          className="h-5 px-1.5 text-[10px] tabular-nums"
+                          title={`Butuh Admin (Lead): ${needHumanCount}`}
                         >
                           {needHumanCount}
                         </Badge>
                       )}
                       {crmNeedHumanCount > 0 && (
                         <Badge
-                          className="h-5 border-transparent bg-orange-500 px-1.5 text-[10px] text-white hover:bg-orange-500/90"
-                          title="CRM Butuh Admin"
+                          className="h-5 border-transparent bg-orange-500 px-1.5 text-[10px] text-white tabular-nums hover:bg-orange-500/90"
+                          title={`CRM Butuh Admin: ${crmNeedHumanCount}`}
                         >
                           {crmNeedHumanCount}
                         </Badge>
@@ -599,6 +629,7 @@ export function Sidebar({
           />
         </div>
       </div>
-    </aside>
+      </aside>
+    </>
   );
 }

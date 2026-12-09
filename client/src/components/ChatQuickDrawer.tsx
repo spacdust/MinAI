@@ -8,7 +8,7 @@ import { getSocket } from "@/lib/socket";
 import { cn } from "@/lib/utils";
 import { api } from "@/services/api";
 import type { Lead, Message } from "@/types";
-import { SENDER_LABELS } from "@/utils/labels";
+import { formatChatDateDivider, getChatDateKey, SENDER_LABELS } from "@/utils/labels";
 
 interface ChatQuickDrawerProps {
   leadId: number | null;
@@ -142,13 +142,23 @@ export function ChatQuickDrawer({ leadId, onClose, onOpenInInbox }: ChatQuickDra
               <p className="text-xs text-muted-foreground">Belum ada riwayat pesan.</p>
             </div>
           ) : (
-            messages.map((m) => {
+            messages.map((m, idx) => {
               const isCustomer = m.sender_type === "customer";
+              const dateKey = getChatDateKey(m.created_at);
+              const prevDateKey = idx > 0 ? getChatDateKey(messages[idx - 1].created_at) : "";
+              const showDateDivider = Boolean(dateKey) && dateKey !== prevDateKey;
               return (
-                <div
-                  key={m.id}
-                  className={cn("flex", isCustomer ? "justify-start" : "justify-end")}
-                >
+                <div key={m.id} className="space-y-2">
+                  {showDateDivider && (
+                    <div className="my-1.5 flex justify-center">
+                      <span className="rounded-full border border-border/70 bg-muted/85 px-3 py-0.5 text-[10px] font-medium text-muted-foreground shadow-2xs">
+                        {formatChatDateDivider(m.created_at)}
+                      </span>
+                    </div>
+                  )}
+                  <div
+                    className={cn("flex", isCustomer ? "justify-start" : "justify-end")}
+                  >
                   <div
                     className={cn(
                       "max-w-[85%] rounded-lg px-3 py-2 text-xs shadow-xs",
@@ -176,6 +186,7 @@ export function ChatQuickDrawer({ leadId, onClose, onOpenInInbox }: ChatQuickDra
                       />
                     )}
                     <p className="whitespace-pre-wrap break-words leading-relaxed">{m.content}</p>
+                  </div>
                   </div>
                 </div>
               );

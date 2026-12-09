@@ -1,9 +1,27 @@
 import type { ChatCompletionMessageParam } from "openai/resources/chat/completions";
-import { labelRepo, settingsRepo, type Lead, type Message } from "../database/repositories.js";
+import {
+  crmRepo,
+  labelRepo,
+  orderRepo,
+  settingsRepo,
+  type Lead,
+  type Message,
+} from "../database/repositories.js";
 import { getKnowledge } from "../knowledge/loader.js";
 
-export function buildStaticSystemPrompt(): string {
-  const { systemRules, products, faq } = getKnowledge();
+export function buildStaticSystemPrompt(options?: {
+  accountId?: number;
+  useCustomProducts?: boolean;
+  customProductsMarkdown?: string | null;
+}): string {
+  const { systemRules, products, faq } = getKnowledge(options?.accountId ?? 1);
+  const productSectionTitle = options?.useCustomProducts
+    ? "=== PRODUCT KNOWLEDGE (KHUSUS CRM) ==="
+    : "=== PRODUCT KNOWLEDGE ===";
+  const productContent = options?.useCustomProducts
+    ? options.customProductsMarkdown?.trim() ||
+      "(Katalog khusus CRM aktif, namun daftar produk CRM belum diisi.)"
+    : products;
 
   return [
     "=== ATURAN FORMAT WHATSAPP (WAJIB) ===",
@@ -17,16 +35,31 @@ export function buildStaticSystemPrompt(): string {
     "=== ATURAN & PERSONA CS ===",
     systemRules,
     "",
-    "=== PRODUCT KNOWLEDGE ===",
-    products,
+    productSectionTitle,
+    productContent,
     "",
     "=== FAQ ===",
     faq,
   ].join("\n");
 }
 
+export function resolveCrmCatalogPromptOptions(
+  accountId: number,
+  isCrmCustomer: boolean
+): { accountId: number; useCustomProducts: boolean; customProductsMarkdown?: string } {
+  if (!isCrmCustomer) return { accountId, useCustomProducts: false };
+  const enabled = settingsRepo.get("auto_crm_custom_catalog_enabled", accountId) === "true";
+  if (!enabled) return { accountId, useCustomProducts: false };
+  return {
+    accountId,
+    useCustomProducts: true,
+    customProductsMarkdown: settingsRepo.get("auto_crm_custom_catalog", accountId) ?? "",
+  };
+}
+
 export function buildDynamicLeadContext(lead: Lead, latestText: string): string {
-  const { adsMapping } = getKnowledge();
+  const accountId = lead.account_id ?? 1;
+  const { adsMapping } = getKnowledge(accountId);
   const matchedCampaign = adsMapping.find(
     (c) =>
       (lead.ad_title && lead.ad_title.toLowerCase().includes(c.adName.toLowerCase())) ||
@@ -47,10 +80,43 @@ export function buildDynamicLeadContext(lead: Lead, latestText: string): string 
     lines.push(`Konteks Promo Iklan: ${matchedCampaign.context}`);
   }
 
-  const accountId = lead.account_id ?? 1;
   const availableLabels = labelRepo.listActive(accountId);
   if (availableLabels.length > 0) {
     lines.push(`Daftar WA Tersedia: ${availableLabels.map((l) => l.name).join(", ")}`);
+  }
+
+  if (crmRepo.isCrmLead(lead.id, lead.phone, accountId)) {
+    const latestOrder = orderRepo.findLatestForLead(lead.id, lead.phone, accountId);
+    const repeatMode = settingsRepo.get("auto_crm_repeat_order_mode", accountId) || "confirm_existing";
+    const crmGuideline = settingsRepo.get("auto_crm_ai_guideline", accountId)?.trim();
+    const savedName = lead.custom_name?.trim() || latestOrder?.customer_name?.trim() || lead.push_name?.trim() || "Belum ada";
+    const savedAddress = lead.address?.trim() || latestOrder?.address?.trim() || "Belum ada";
+    const savedCity = lead.city?.trim();
+    const savedShareloc = lead.shareloc_url?.trim();
+    const savedNotes = lead.notes?.trim() || latestOrder?.notes?.trim();
+
+    lines.push("", "=== KONTEKS PELANGGAN CRM / REPEAT ORDER ===");
+    lines.push(
+      `Customer ini adalah pelanggan lama (CRM) yang baru saja dihubungi oleh pesan follow-up repeat order.`
+    );
+    lines.push(
+      `Data Tersimpan: Nama=${savedName} | No.WA=${lead.phone} | Alamat=${savedAddress}${savedCity ? ` | Kota=${savedCity}` : ""}${savedShareloc ? ` | Sharelok=${savedShareloc}` : ""}${savedNotes ? ` | Catatan=${savedNotes}` : ""}`
+    );
+    if (latestOrder?.items_summary) {
+      lines.push(`Pesanan Terakhir: ${latestOrder.items_summary}`);
+    }
+    if (repeatMode === "ask_full") {
+      lines.push(
+        `Aturan Repeat Order CRM: Jika pelanggan ingin memesan ulang, tetap tanyakan ulang data lengkap penerima, produk/jumlah, dan alamat pengirimannya.`
+      );
+    } else {
+      lines.push(
+        `Aturan Repeat Order CRM: Karena data pelanggan sudah tersimpan, JANGAN meminta pelanggan mengisi form data dari awal. Jika pelanggan berniat repeat order, kirimkan ulang ringkasan data alamat/penerima terakhir di atas untuk dikonfirmasi (apakah masih sama atau ada perubahan) serta tanyakan varian/jumlah pesanan baru, lalu segera panggil save_order setelah pelanggan mengonfirmasi.`
+      );
+    }
+    if (crmGuideline) {
+      lines.push(`Panduan Tambahan AI CRM: ${crmGuideline}`);
+    }
   }
 
   if (settingsRepo.get("auto_use_customer_phone", accountId) !== "false") {
@@ -87,8 +153,11 @@ export function buildDeepSeekMessages(
   recentMessages: Message[],
   latestText: string
 ): ChatCompletionMessageParam[] {
+  const accountId = lead.account_id ?? 1;
+  const isCrm = crmRepo.isCrmLead(lead.id, lead.phone, accountId);
+  const catalogOptions = resolveCrmCatalogPromptOptions(accountId, isCrm);
   const result: ChatCompletionMessageParam[] = [
-    { role: "system", content: buildStaticSystemPrompt() },
+    { role: "system", content: buildStaticSystemPrompt(catalogOptions) },
     { role: "system", content: buildDynamicLeadContext(lead, latestText) },
   ];
 

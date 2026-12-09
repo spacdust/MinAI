@@ -6,8 +6,21 @@ import { accountRepo, automationLogRepo, labelRepo, leadRepo, messageRepo, setti
 import { generateFollowUpMessage } from "../llm/deepseek.js";
 import { logger } from "../utils/logger.js";
 import { applyAutoLabelRules } from "./autoLabeler.js";
-import { getWaState, sendWhatsAppImage, sendWhatsAppText } from "./client.js";
+import {
+  getWaState,
+  isWaLabelSyncReady,
+  resolveLeadChatKeys,
+  resyncWaLabels,
+  sendWhatsAppImage,
+  sendWhatsAppText,
+} from "./client.js";
 import { enqueueFollowUp } from "./sendQueue.js";
+
+function getPendingHoldMs(accountId = 1): number {
+  const raw = Number(settingsRepo.get("followup_pending_hold_seconds", accountId));
+  const sec = Number.isFinite(raw) ? Math.min(300, Math.max(0, Math.round(raw))) : 10;
+  return sec * 1_000;
+}
 
 export interface FollowUpLayerRule {
   id: string;
@@ -60,16 +73,10 @@ function parseFollowUpTimeMinutes(hhmm: string | undefined, fallbackMinutes: num
   return h * 60 + m;
 }
 
-function getCurrentWibMinutes(): number {
-  const parts = new Intl.DateTimeFormat("en-GB", {
-    timeZone: "Asia/Jakarta",
-    hour: "2-digit",
-    minute: "2-digit",
-    hour12: false,
-  }).formatToParts(new Date());
-  const hour = Number(parts.find((p) => p.type === "hour")?.value ?? 0) % 24;
-  const minute = Number(parts.find((p) => p.type === "minute")?.value ?? 0);
-  return hour * 60 + minute;
+function getCurrentLocalMinutes(accountId = 1): number {
+  const offsetHours = settingsRepo.getTimezoneOffsetHours(accountId);
+  const local = new Date(Date.now() + offsetHours * 3_600_000);
+  return local.getUTCHours() * 60 + local.getUTCMinutes();
 }
 
 function isWithinFollowUpWibWindow(accountId = 1): boolean {
@@ -84,7 +91,7 @@ function isWithinFollowUpWibWindow(accountId = 1): boolean {
     settingsRepo.get("auto_followup_end_time", accountId),
     21 * 60
   );
-  const nowMin = getCurrentWibMinutes();
+  const nowMin = getCurrentLocalMinutes(accountId);
   if (startMin === endMin) return true;
   if (startMin < endMin) return nowMin >= startMin && nowMin < endMin;
   return nowMin >= startMin || nowMin < endMin;
@@ -112,7 +119,13 @@ export async function sendFollowUpToLead(
         { aiErr, accountId, leadId: freshLead.id, layer: step + 1 },
         "AI follow-up failed, using fallback"
       );
-      text = `Halo Kak ${customerName} 😊 Ada yang masih ingin ditanyakan atau mau lanjut pesan?`;
+      const fallbackTpl = settingsRepo.get("followup_ai_fallback_message", accountId);
+      text = (
+        fallbackTpl ||
+        "Halo Kak {nama} 😊 Ada yang masih ingin ditanyakan atau mau lanjut pesan?"
+      )
+        .replace(/\{nama\}/gi, customerName)
+        .trim();
     }
   } else {
     text = rule.message.replace(/\{nama\}/gi, customerName).trim();
@@ -210,17 +223,40 @@ async function runFollowUpTick(io: SocketIOServer): Promise<void> {
       if (!isWithinFollowUpWibWindow(accountId)) continue;
 
       const skipLabeled = settingsRepo.get("followup_skip_labeled_leads", accountId) === "true";
+      if (skipLabeled) {
+        if (!isWaLabelSyncReady(accountId)) continue;
+        const newlyLabeledIds = labelRepo.sweepPendingChatLabelsForAccount(accountId);
+        for (const leadId of newlyLabeledIds) {
+          const updated = leadRepo.findById(leadId);
+          if (updated) {
+            io.emit("lead:updated", { accountId, lead: { ...updated, labels: labelRepo.getForLead(updated.id) } });
+          }
+        }
+      }
       const rules = parseFollowUpRules(settingsRepo.get("auto_followup_rules", accountId));
       if (rules.length === 0) continue;
 
+      const pendingHoldMs = getPendingHoldMs(accountId);
       const candidates = leadRepo.listFollowUpCandidates(accountId);
 
       for (const lead of candidates) {
         if (inFlightLeadIds.has(lead.id)) continue;
         if (leadRepo.isCurrentlyPaused(lead)) continue;
-        if (skipLabeled && labelRepo.getForLead(lead.id).length > 0) continue;
+        if (skipLabeled) {
+          const chatKeys = [lead.jid, lead.phone].filter(Boolean);
+          if (
+            labelRepo.getForLead(lead.id).length > 0 ||
+            labelRepo.hasChatLabelForKeys(accountId, chatKeys)
+          ) {
+            labelRepo.syncLabelsForLead(accountId, lead.id, chatKeys);
+            continue;
+          }
+        }
         const step = lead.followup_step ?? 0;
         if (step < 0 || step >= rules.length) continue;
+
+        const createdMs = parseSqliteUtcMs(lead.created_at);
+        if (createdMs !== null && nowMs - createdMs < pendingHoldMs) continue;
 
         const rule = rules[step];
         const lastMsgMs = parseSqliteUtcMs(lead.last_message_at);
@@ -234,7 +270,7 @@ async function runFollowUpTick(io: SocketIOServer): Promise<void> {
         if (refMs === null) continue;
 
         const elapsedMs = nowMs - refMs;
-        if (elapsedMs < rule.delayMinutes * 60_000) continue;
+        if (elapsedMs < Math.max(pendingHoldMs, rule.delayMinutes * 60_000)) continue;
 
         inFlightLeadIds.add(lead.id);
         void enqueueFollowUp(async () => {
@@ -243,11 +279,45 @@ async function runFollowUpTick(io: SocketIOServer): Promise<void> {
           if (getWaState(accountId).status !== "connected") return;
           if (!isWithinFollowUpWibWindow(accountId)) return;
 
+          if (skipLabeled && !isWaLabelSyncReady(accountId)) return;
           const freshLead = leadRepo.findById(lead.id);
           if (!freshLead || leadRepo.isCurrentlyPaused(freshLead)) return;
-          if (skipLabeled && labelRepo.getForLead(freshLead.id).length > 0) return;
           if (freshLead.status === "ORDERED" || freshLead.status === "NEED_HUMAN" || freshLead.status === "CRM_NEED_HUMAN") return;
           if ((freshLead.followup_step ?? 0) !== step) return;
+
+          if (skipLabeled) {
+            const chatKeys = await resolveLeadChatKeys(accountId, freshLead.jid, freshLead.phone);
+            if (
+              labelRepo.getForLead(freshLead.id).length > 0 ||
+              labelRepo.hasChatLabelForKeys(accountId, chatKeys)
+            ) {
+              labelRepo.syncLabelsForLead(accountId, freshLead.id, chatKeys);
+              io.emit("lead:updated", {
+                accountId,
+                lead: { ...freshLead, labels: labelRepo.getForLead(freshLead.id) },
+              });
+              return;
+            }
+
+            // Force live verification against WhatsApp app-state right before sending
+            await resyncWaLabels(accountId, true).catch(() => {});
+            const refreshedKeys = await resolveLeadChatKeys(accountId, freshLead.jid, freshLead.phone);
+            labelRepo.syncLabelsForLead(accountId, freshLead.id, refreshedKeys);
+            if (
+              labelRepo.getForLead(freshLead.id).length > 0 ||
+              labelRepo.hasChatLabelForKeys(accountId, refreshedKeys)
+            ) {
+              io.emit("lead:updated", {
+                accountId,
+                lead: { ...freshLead, labels: labelRepo.getForLead(freshLead.id) },
+              });
+              logger.info(
+                { accountId, leadId: freshLead.id, phone: freshLead.phone },
+                "Aborted follow-up after pre-send forced WA label verification"
+              );
+              return;
+            }
+          }
 
           try {
             await sendFollowUpToLead(freshLead, step, rule, io);

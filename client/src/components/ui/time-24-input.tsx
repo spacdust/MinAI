@@ -1,3 +1,4 @@
+import { CustomSelect } from "@/components/ui/custom-select";
 import { cn } from "@/lib/utils";
 
 interface Time24InputProps {
@@ -6,8 +7,15 @@ interface Time24InputProps {
   className?: string;
 }
 
-const HOURS = Array.from({ length: 24 }, (_, i) => String(i).padStart(2, "0"));
-const MINUTES = Array.from({ length: 60 }, (_, i) => String(i).padStart(2, "0"));
+const HOUR_OPTIONS = Array.from({ length: 24 }, (_, i) => {
+  const val = String(i).padStart(2, "0");
+  return { value: val, label: val };
+});
+
+const MINUTE_OPTIONS = Array.from({ length: 60 }, (_, i) => {
+  const val = String(i).padStart(2, "0");
+  return { value: val, label: val };
+});
 
 function parseTime24(value: string): [string, string] {
   const match = value.trim().match(/^(\d{1,2}):(\d{1,2})$/);
@@ -21,37 +29,24 @@ export function Time24Input({ value, onChange, className }: Time24InputProps) {
   const [hour, minute] = parseTime24(value);
 
   return (
-    <div
-      className={cn(
-        "flex h-8 w-full items-center gap-1 rounded-md border border-input bg-background px-2 text-xs tabular-nums focus-within:ring-1 focus-within:ring-ring",
-        className
-      )}
-    >
-      <select
-        aria-label="Jam (24 jam)"
+    <div className={cn("flex items-center gap-1.5 tabular-nums", className)}>
+      <CustomSelect
+        ariaLabel="Jam (24 jam)"
         value={hour}
-        onChange={(e) => onChange(`${e.target.value}:${minute}`)}
-        className="w-full cursor-pointer bg-transparent text-center font-medium outline-none"
-      >
-        {HOURS.map((h) => (
-          <option key={h} value={h} className="bg-popover text-popover-foreground">
-            {h}
-          </option>
-        ))}
-      </select>
-      <span className="text-muted-foreground">:</span>
-      <select
-        aria-label="Menit"
+        onChange={(h) => onChange(`${h}:${minute}`)}
+        options={HOUR_OPTIONS}
+        className="w-16 justify-center font-medium tabular-nums"
+        menuClassName="min-w-[72px]"
+      />
+      <span className="text-xs font-semibold text-muted-foreground">:</span>
+      <CustomSelect
+        ariaLabel="Menit"
         value={minute}
-        onChange={(e) => onChange(`${hour}:${e.target.value}`)}
-        className="w-full cursor-pointer bg-transparent text-center font-medium outline-none"
-      >
-        {MINUTES.map((m) => (
-          <option key={m} value={m} className="bg-popover text-popover-foreground">
-            {m}
-          </option>
-        ))}
-      </select>
+        onChange={(m) => onChange(`${hour}:${m}`)}
+        options={MINUTE_OPTIONS}
+        className="w-16 justify-center font-medium tabular-nums"
+        menuClassName="min-w-[72px]"
+      />
     </div>
   );
 }

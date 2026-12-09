@@ -68,6 +68,9 @@ interface AccountRuntime {
   pendingLabelAssocs: Map<string, Array<{ labelId: string; type: "add" | "remove" }>>;
   requestedSyncKeys: Map<string, number>;
   hasSyncedLabelsSinceConnect: boolean;
+  inFlightLabelSync: Promise<WaLabel[]> | null;
+  pendingForcedLabelResync: boolean;
+  connectedAtMs: number;
   rateLimitUntilMs: number;
   state: WaStateSnapshot;
   historySyncState: HistorySyncState;
@@ -107,6 +110,9 @@ function getRuntime(accountId = 1): AccountRuntime {
       pendingLabelAssocs: new Map<string, Array<{ labelId: string; type: "add" | "remove" }>>(),
       requestedSyncKeys: new Map<string, number>(),
       hasSyncedLabelsSinceConnect: false,
+      inFlightLabelSync: null,
+      pendingForcedLabelResync: false,
+      connectedAtMs: 0,
       rateLimitUntilMs: 0,
       state: {
         accountId,
@@ -176,6 +182,13 @@ function emitState(rt: AccountRuntime): void {
 
 export function getWaState(accountId = 1): WaStateSnapshot {
   return { ...getRuntime(accountId).state };
+}
+
+export function isWaLabelSyncReady(accountId = 1): boolean {
+  const rt = getRuntime(accountId);
+  if (rt.state.status !== "connected") return false;
+  if (rt.hasSyncedLabelsSinceConnect) return true;
+  return rt.connectedAtMs > 0 && Date.now() - rt.connectedAtMs >= 45_000;
 }
 
 export function getAllWaStates(): WaStateSnapshot[] {
@@ -484,6 +497,7 @@ export async function startWhatsApp(
         rt.reconnectAttempts = 0;
         rt.consecutive405Count = 0;
         rt.hasSyncedLabelsSinceConnect = false;
+        rt.connectedAtMs = Date.now();
         rt.rateLimitUntilMs = 0;
         rt.state.status = "connected";
         rt.state.qr = null;
@@ -547,10 +561,12 @@ export async function startWhatsApp(
 
         const isLoggedOut = statusCode === DisconnectReason.loggedOut;
         const tooMany405 = rt.consecutive405Count >= 3;
-        const shouldReconnect = !isLoggedOut && !tooMany405;
+        const isQrTimeout = statusCode === 408 && /qr refs/i.test(errorMessage);
+        const shouldReconnect = !isLoggedOut && !tooMany405 && !isQrTimeout;
 
         rt.sock = null;
         rt.hasSyncedLabelsSinceConnect = false;
+        rt.connectedAtMs = 0;
         rt.state.status = "disconnected";
         rt.state.qr = null;
         rt.state.pairingCode = null;
@@ -572,6 +588,11 @@ export async function startWhatsApp(
         } else if (isLoggedOut) {
           fs.rmSync(authDir, { recursive: true, force: true });
           logger.warn({ accountId }, "WhatsApp logged out, auth folder cleared");
+        } else if (isQrTimeout) {
+          logger.info(
+            { accountId },
+            "Waktu scan QR habis (belum ada yang scan). Auto-reconnect dihentikan agar terminal bersih — klik Hubungkan / Scan QR lagi saat siap."
+          );
         } else if (tooMany405) {
           logger.error(
             { accountId },
@@ -975,6 +996,27 @@ export async function startWhatsApp(
       io.emit("lead:updated", { accountId, lead: { ...lead, labels } });
     });
 
+    socket.ev.on("lid-mapping.update", async (mappings) => {
+      if (rt.sock !== socket || !Array.isArray(mappings)) return;
+      for (const item of mappings) {
+        const lid = item?.lid ? normalizeDeviceJid(item.lid) : "";
+        const pn = item?.pn ? normalizeDeviceJid(item.pn) : "";
+        if (!lid || !pn) continue;
+        const phone = (pn.split("@")[0] ?? "").replace(/\D/g, "");
+        const keys = Array.from(new Set([lid, pn, phone].filter(Boolean)));
+        const lead =
+          leadRepo.findByJid(pn, accountId) ??
+          leadRepo.findByJid(lid, accountId) ??
+          (phone.length >= 7 ? leadRepo.findByPhone(phone, accountId) : undefined);
+        if (!lead) continue;
+        labelRepo.syncLabelsForLead(accountId, lead.id, keys);
+        const labels = labelRepo.getForLead(lead.id);
+        if (labels.length > 0) {
+          io.emit("lead:updated", { accountId, lead: { ...lead, labels } });
+        }
+      }
+    });
+
     socket.ev.on("call", async (calls) => {
       if (rt.sock !== socket) return;
       for (const call of calls) {
@@ -1191,7 +1233,13 @@ export function isOrderCompletionLabel(labelName: string, accountId = 1): boolea
   if (!clean) return false;
   const crmTrigger = settingsRepo.get("auto_crm_require_label", accountId)?.trim().toLowerCase();
   if (crmTrigger && clean === crmTrigger) return true;
-  return clean === "order selesai" || clean === "ro 1" || clean === "ro 2" || clean === "ro 3";
+  const rawList =
+    settingsRepo.get("order_completion_labels", accountId) ?? "Order Selesai, RO 1, RO 2, RO 3";
+  const configured = rawList
+    .split(",")
+    .map((s) => s.trim().toLowerCase())
+    .filter(Boolean);
+  return configured.includes(clean);
 }
 
 export const STANDARD_WA_LABELS: Array<{ name: string; color: number }> = [
@@ -1365,8 +1413,7 @@ export async function syncAssignChatLabel(
   return labels;
 }
 
-export async function resyncWaLabels(accountId = 1): Promise<WaLabel[]> {
-  const rt = getRuntime(accountId);
+async function executeWaLabelResync(rt: AccountRuntime, accountId: number): Promise<WaLabel[]> {
   if (!rt.sock || rt.state.status !== "connected") {
     throw new Error("WhatsApp belum terhubung");
   }
@@ -1379,6 +1426,16 @@ export async function resyncWaLabels(accountId = 1): Promise<WaLabel[]> {
     }
     await rt.sock.resyncAppState(["regular"], true);
     rt.hasSyncedLabelsSinceConnect = true;
+
+    const newlyLabeledIds = labelRepo.sweepPendingChatLabelsForAccount(accountId);
+    for (const leadId of newlyLabeledIds) {
+      const lead = leadRepo.findById(leadId);
+      if (lead) {
+        const labels = labelRepo.getForLead(lead.id);
+        ioRef?.emit("lead:updated", { accountId, lead: { ...lead, labels } });
+      }
+    }
+
     const labels = labelRepo.listActive(accountId);
     ioRef?.emit("labels:updated", { accountId, labels });
     return labels;
@@ -1391,6 +1448,29 @@ export async function resyncWaLabels(accountId = 1): Promise<WaLabel[]> {
     }
     throw err;
   }
+}
+
+export async function resyncWaLabels(accountId = 1, force = false): Promise<WaLabel[]> {
+  const rt = getRuntime(accountId);
+  if (rt.inFlightLabelSync) {
+    if (force) {
+      rt.pendingForcedLabelResync = true;
+    }
+    const existingLabels = await rt.inFlightLabelSync;
+    if (force && rt.pendingForcedLabelResync) {
+      rt.pendingForcedLabelResync = false;
+      return resyncWaLabels(accountId, false);
+    }
+    return existingLabels;
+  }
+
+  const run = executeWaLabelResync(rt, accountId).finally(() => {
+    if (rt.inFlightLabelSync === run) {
+      rt.inFlightLabelSync = null;
+    }
+  });
+  rt.inFlightLabelSync = run;
+  return run;
 }
 
 export async function saveWhatsAppContact(

@@ -119,7 +119,9 @@ export const api = {
     sortBy?: "newest" | "oldest" | "name_asc" | "most_orders";
     pausedOnly?: boolean;
     fbOnly?: boolean;
-    dateRange?: "today" | "7d" | "all";
+    dateRange?: "today" | "7d" | "30d" | "all" | "custom";
+    startDate?: string;
+    endDate?: string;
     page?: number;
     limit?: number;
   }) => {
@@ -133,6 +135,8 @@ export const api = {
     if (params?.pausedOnly) qs.set("pausedOnly", "true");
     if (params?.fbOnly) qs.set("fbOnly", "true");
     if (params?.dateRange) qs.set("dateRange", params.dateRange);
+    if (params?.dateRange === "custom" && params.startDate) qs.set("startDate", params.startDate);
+    if (params?.dateRange === "custom" && params.endDate) qs.set("endDate", params.endDate);
     if (params?.page) qs.set("page", String(params.page));
     if (params?.limit) qs.set("limit", String(params.limit));
     const q = qs.toString();
@@ -235,7 +239,9 @@ export const api = {
   getOrders: (params?: {
     search?: string;
     status?: string;
-    dateRange?: "today" | "7d" | "all";
+    dateRange?: "today" | "7d" | "30d" | "all" | "custom";
+    startDate?: string;
+    endDate?: string;
     page?: number;
     limit?: number;
   }) => {
@@ -244,6 +250,8 @@ export const api = {
     if (params?.search) qs.set("search", params.search);
     if (params?.status) qs.set("status", params.status);
     if (params?.dateRange) qs.set("dateRange", params.dateRange);
+    if (params?.dateRange === "custom" && params.startDate) qs.set("startDate", params.startDate);
+    if (params?.dateRange === "custom" && params.endDate) qs.set("endDate", params.endDate);
     if (params?.page) qs.set("page", String(params.page));
     if (params?.limit) qs.set("limit", String(params.limit));
     const q = qs.toString();
@@ -261,10 +269,12 @@ export const api = {
     }),
 
   getKnowledge: () =>
-    requestJson<{ files: string[]; rawFiles: Record<string, string> }>("/api/knowledge"),
+    requestJson<{ files: string[]; rawFiles: Record<string, string> }>(
+      withAccountQuery("/api/knowledge")
+    ),
   updateKnowledge: (filename: string, content: string) =>
     requestJson<{ ok: boolean; rawFiles: Record<string, string> }>(
-      `/api/knowledge/${encodeURIComponent(filename)}`,
+      withAccountQuery(`/api/knowledge/${encodeURIComponent(filename)}`),
       {
         method: "PUT",
         body: JSON.stringify({ content }),
@@ -316,14 +326,26 @@ export const api = {
     }>("/api/backup/info"),
 
   // CRM Pelanggan & Metrik
-  getCrmMetrics: (dateRange: MetricsDateRange = "30d") =>
-    requestJson<CrmMetrics>(
-      withAccountQuery(`/api/crm/metrics?dateRange=${encodeURIComponent(dateRange)}`)
-    ),
-  getFollowUpMetrics: (dateRange: MetricsDateRange = "30d") =>
-    requestJson<FollowUpMetrics>(
-      withAccountQuery(`/api/followup/metrics?dateRange=${encodeURIComponent(dateRange)}`)
-    ),
+  getCrmMetrics: (
+    dateRange: MetricsDateRange = "30d",
+    startDate?: string,
+    endDate?: string
+  ) => {
+    const qs = new URLSearchParams({ dateRange });
+    if (dateRange === "custom" && startDate) qs.set("startDate", startDate);
+    if (dateRange === "custom" && endDate) qs.set("endDate", endDate);
+    return requestJson<CrmMetrics>(withAccountQuery(`/api/crm/metrics?${qs.toString()}`));
+  },
+  getFollowUpMetrics: (
+    dateRange: MetricsDateRange = "30d",
+    startDate?: string,
+    endDate?: string
+  ) => {
+    const qs = new URLSearchParams({ dateRange });
+    if (dateRange === "custom" && startDate) qs.set("startDate", startDate);
+    if (dateRange === "custom" && endDate) qs.set("endDate", endDate);
+    return requestJson<FollowUpMetrics>(withAccountQuery(`/api/followup/metrics?${qs.toString()}`));
+  },
   sendFollowUpNow: (leadId: number) =>
     requestJson<{ ok: boolean; lead: Lead }>(`/api/leads/${leadId}/followup-now`, {
       method: "POST",
@@ -335,6 +357,14 @@ export const api = {
   previewFollowUpAi: (payload: { layerIndex?: number; guideline?: string; leadId?: number }) =>
     requestJson<{ ok: boolean; text: string; tokensUsed: number; leadName: string }>(
       "/api/followup/preview-ai",
+      {
+        method: "POST",
+        body: JSON.stringify({ accountId: activeAccountId, ...payload }),
+      }
+    ),
+  previewCrmAi: (payload: { dayNumber?: number; guideline?: string; contactId?: number }) =>
+    requestJson<{ ok: boolean; text: string; tokensUsed: number; contactName: string }>(
+      "/api/crm/preview-ai",
       {
         method: "POST",
         body: JSON.stringify({ accountId: activeAccountId, ...payload }),
@@ -384,10 +414,13 @@ export const api = {
       method: "POST",
     }),
   testLlmChat: (payload: { message: string; adTitle?: string }) =>
-    requestJson<{ reply: string; tokensUsed: number; model: string }>("/api/llm/test", {
-      method: "POST",
-      body: JSON.stringify(payload),
-    }),
+    requestJson<{ reply: string; tokensUsed: number; model: string }>(
+      withAccountQuery("/api/llm/test"),
+      {
+        method: "POST",
+        body: JSON.stringify(payload),
+      }
+    ),
   clearContactsAndChats: () =>
     requestJson<{ ok: boolean; leadsDeleted: number; messagesDeleted: number }>(
       "/api/data/clear-contacts-chats",

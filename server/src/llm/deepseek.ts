@@ -14,6 +14,7 @@ import {
   buildDeepSeekMessages,
   buildDynamicLeadContext,
   buildStaticSystemPrompt,
+  resolveCrmCatalogPromptOptions,
 } from "./promptBuilder.js";
 import { DEEPSEEK_TOOLS, executeToolCall, type PendingProductImage } from "./tools.js";
 
@@ -192,7 +193,8 @@ export async function scanAvailableModels(override?: {
 
 export async function testKnowledgeChat(
   userMessage: string,
-  adTitle?: string
+  adTitle?: string,
+  accountId = 1
 ): Promise<{ reply: string; tokensUsed: number; model: string }> {
   const { apiKey, baseURL, model } = resolveLlmConfig();
   if (!apiKey) {
@@ -200,7 +202,8 @@ export async function testKnowledgeChat(
   }
 
   const client = createLlmClient(apiKey, baseURL);
-  const systemPrompt = buildStaticSystemPrompt();
+  const llmParams = settingsRepo.getLlmParams(accountId);
+  const systemPrompt = buildStaticSystemPrompt({ accountId });
   const contextLine = adTitle?.trim()
     ? `Customer ini masuk dari iklan Facebook: "${adTitle.trim()}".`
     : "Customer ini masuk via chat langsung.";
@@ -214,8 +217,8 @@ export async function testKnowledgeChat(
         { role: "system", content: `=== SIMULASI TEST ===\n${contextLine}` },
         { role: "user", content: userMessage },
       ],
-      temperature: 0.4,
-      max_tokens: 600,
+      temperature: llmParams.temperature,
+      max_tokens: llmParams.maxTokens,
     },
     "high"
   );
@@ -257,6 +260,7 @@ export async function processCustomerMessage(
   let totalTokens = 0;
   let finalReply = "";
   const pendingImages: PendingProductImage[] = [];
+  const llmParams = settingsRepo.getLlmParams(accountId);
 
   try {
     for (let round = 0; round < 3; round++) {
@@ -266,8 +270,8 @@ export async function processCustomerMessage(
           model,
           messages,
           tools: DEEPSEEK_TOOLS,
-          temperature: 0.4,
-          max_tokens: 600,
+          temperature: llmParams.temperature,
+          max_tokens: llmParams.maxTokens,
         },
         "high"
       );
@@ -415,7 +419,7 @@ export async function generateFollowUpMessage(
   }));
 
   const messages: ChatCompletionMessageParam[] = [
-    { role: "system", content: buildStaticSystemPrompt() },
+    { role: "system", content: buildStaticSystemPrompt({ accountId: lead.account_id ?? 1 }) },
     { role: "system", content: buildDynamicLeadContext(lead, "") },
     ...history,
     {
@@ -432,13 +436,14 @@ export async function generateFollowUpMessage(
     },
   ];
 
+  const llmParams = settingsRepo.getLlmParams(lead.account_id ?? 1);
   const response = await createCompletionWithGuard(
     client,
     {
       model,
       messages,
-      temperature: 0.5,
-      max_tokens: 220,
+      temperature: llmParams.temperature,
+      max_tokens: llmParams.followUpMaxTokens,
     },
     "normal"
   );
@@ -455,7 +460,8 @@ export async function generateCrmMessage(
   phone: string,
   dayNumber: number,
   guideline?: string,
-  lead?: Lead
+  lead?: Lead,
+  accountIdOverride?: number
 ): Promise<{ text: string; tokensUsed: number }> {
   const { apiKey, baseURL, model } = resolveLlmConfig();
   if (!apiKey) {
@@ -463,6 +469,8 @@ export async function generateCrmMessage(
   }
 
   const client = createLlmClient(apiKey, baseURL);
+  const resolvedAccountId = accountIdOverride ?? lead?.account_id ?? 1;
+  const catalogOptions = resolveCrmCatalogPromptOptions(resolvedAccountId, true);
   const recentMessages = lead ? messageRepo.getRecentForContext(lead.id, 10) : [];
   const history: ChatCompletionMessageParam[] = recentMessages.map((m) => ({
     role: m.sender_type === "customer" ? "user" : "assistant",
@@ -470,7 +478,7 @@ export async function generateCrmMessage(
   }));
 
   const messages: ChatCompletionMessageParam[] = [
-    { role: "system", content: buildStaticSystemPrompt() },
+    { role: "system", content: buildStaticSystemPrompt(catalogOptions) },
     ...(lead
       ? [{ role: "system" as const, content: buildDynamicLeadContext(lead, "") }]
       : []),
@@ -489,13 +497,14 @@ export async function generateCrmMessage(
     },
   ];
 
+  const llmParams = settingsRepo.getLlmParams(resolvedAccountId);
   const response = await createCompletionWithGuard(
     client,
     {
       model,
       messages,
-      temperature: 0.6,
-      max_tokens: 220,
+      temperature: llmParams.temperature,
+      max_tokens: llmParams.followUpMaxTokens,
     },
     "normal"
   );

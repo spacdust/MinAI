@@ -20,7 +20,7 @@ function hasMeaningfulName(name: string | null | undefined, phone: string): bool
 
 export function formatWhatsAppContactName(lead: Lead, overrideName?: string): string {
   const accountId = lead.account_id ?? 1;
-  const template = settingsRepo.get("auto_save_contact_format", accountId)?.trim() || "SD - {nama}";
+  const template = settingsRepo.get("auto_save_contact_format", accountId)?.trim() || "CS - {nama}";
   const rawName =
     overrideName?.trim() ||
     lead.custom_name?.trim() ||

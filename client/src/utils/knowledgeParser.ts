@@ -142,9 +142,9 @@ export function parseProductsMarkdown(md: string): ProductsData {
 
   return {
     products,
-    shippingArea: areaMatch?.[1]?.trim() ?? "Jabodetabek (Instant / Same Day)",
+    shippingArea: areaMatch?.[1]?.trim() ?? "Area pengiriman Anda",
     paymentMethods: payMatch?.[1]?.trim() ?? "Transfer Bank (BCA / Mandiri) atau COD",
-    operatingHours: hoursMatch?.[1]?.trim() ?? "Setiap hari pukul 09.00 – 17.00 WIB",
+    operatingHours: hoursMatch?.[1]?.trim() ?? "Setiap hari pukul 09.00 – 17.00",
   };
 }
 
@@ -210,8 +210,8 @@ export function parseRulesMarkdown(md: string): RulesData {
   const parsedOrderFormat = orderBodyMatch?.[1]?.trim() ?? "";
 
   return {
-    storeName: storeMatch?.[1]?.trim() ?? "Super Durian",
-    csName: nameMatch?.[1]?.trim() ?? "Anin",
+    storeName: storeMatch?.[1]?.trim() ?? "Toko Anda",
+    csName: nameMatch?.[1]?.trim() ?? "Asisten CS",
     tone: (toneMatch?.[1] as RulesData["tone"]) ?? "ramah-santai",
     greeting: greetMatch?.[1]?.trim() ?? "Kak",
     strictNoHallucination: /DILARANG MENGARANG/i.test(md),
@@ -237,7 +237,7 @@ export function serializeRulesMarkdown(data: RulesData): string {
     "# Persona & Aturan CS Bot",
     "",
     "## 1. Identitas & Gaya Bahasa",
-    `- Kamu adalah **${data.csName || "Anin"}**, Customer Service resmi dari **${data.storeName || "Super Durian"}**.`,
+    `- Kamu adalah **${data.csName || "Asisten CS"}**, Customer Service resmi dari **${data.storeName || "Toko Anda"}**.`,
     `- Gaya Bahasa: ${data.tone}. ${toneDesc} Sapa customer dengan "${data.greeting || "Kak"}".`,
     "- Jawaban harus ringkas, jelas, dan mudah dibaca di layar HP.",
     "",
