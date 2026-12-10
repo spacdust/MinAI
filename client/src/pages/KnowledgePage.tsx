@@ -24,7 +24,7 @@ import { Switch } from "@/components/ui/switch";
 import { Textarea } from "@/components/ui/textarea";
 import { useToast } from "@/components/ui/toast";
 import { getSocket } from "@/lib/socket";
-import { api } from "@/services/api";
+import { api, getActiveAccountId } from "@/services/api";
 import {
   parseAdsMappingJson,
   parseFaqMarkdown,
@@ -124,10 +124,18 @@ export function KnowledgePage() {
     loadAll();
 
     const socket = getSocket();
-    const onKnowledgeUpdated = (payload: { rawFiles: Record<string, string> }) => {
+    const onKnowledgeUpdated = (payload: { accountId?: number; rawFiles: Record<string, string> }) => {
+      if (payload.accountId !== undefined && payload.accountId !== getActiveAccountId()) return;
       setRawFiles(payload.rawFiles);
     };
-    const onSettingsUpdated = ({ settings }: { settings: Record<string, string> }) => {
+    const onSettingsUpdated = ({
+      accountId,
+      settings,
+    }: {
+      accountId?: number;
+      settings: Record<string, string>;
+    }) => {
+      if (accountId !== undefined && accountId !== getActiveAccountId()) return;
       applySettings(settings);
     };
 

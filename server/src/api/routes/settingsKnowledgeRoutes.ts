@@ -3,7 +3,7 @@ import type { Server as SocketIOServer } from "socket.io";
 import { env } from "../../config/env.js";
 import { historySyncRepo, settingsRepo } from "../../database/repositories.js";
 import { ALLOWED_KNOWLEDGE_FILES, getKnowledge, isAllowedKnowledgeFile, updateKnowledgeFile } from "../../knowledge/loader.js";
-import { DEFAULT_DEEPSEEK_BASE_URL, scanAvailableModels, testKnowledgeChat } from "../../llm/deepseek.js";
+import { DEFAULT_DEEPSEEK_BASE_URL, fetchLlmBalance, scanAvailableModels, testKnowledgeChat } from "../../llm/deepseek.js";
 import { createBackupZipBuffer, getBackupInfo } from "../../utils/backup.js";
 import { saveOutgoingMediaBuffer } from "../../whatsapp/media.js";
 import { parseAccountId, uploadImage } from "./helpers.js";
@@ -178,8 +178,37 @@ export function registerSettingsKnowledgeRoutes(apiRouter: Router, io: SocketIOS
     }
   });
 
+  apiRouter.get("/llm/balance", async (req, res) => {
+    const accountId = parseAccountId(req);
+    try {
+      const balance = await fetchLlmBalance({ accountId });
+      res.json(balance);
+    } catch (err) {
+      res.status(400).json({
+        error: err instanceof Error ? err.message : "Gagal memeriksa saldo API Key AI",
+      });
+    }
+  });
+
+  apiRouter.post("/llm/balance", async (req, res) => {
+    const accountId = parseAccountId(req);
+    const { apiKey, baseUrl } = req.body as {
+      apiKey?: string;
+      baseUrl?: string;
+    };
+    try {
+      const balance = await fetchLlmBalance({ apiKey, baseUrl, accountId });
+      res.json(balance);
+    } catch (err) {
+      res.status(400).json({
+        error: err instanceof Error ? err.message : "Gagal memeriksa saldo API Key AI",
+      });
+    }
+  });
+
   apiRouter.post("/llm/models", async (req, res) => {
-    const { apiKey, baseUrl, useDefaultKey } = req.body as {
+    const accountId = parseAccountId(req);
+    const { apiKey, baseUrl } = req.body as {
       apiKey?: string;
       baseUrl?: string;
       useDefaultKey?: boolean;
@@ -189,6 +218,7 @@ export function registerSettingsKnowledgeRoutes(apiRouter: Router, io: SocketIOS
       const models = await scanAvailableModels({
         apiKey,
         baseUrl,
+        accountId,
       });
       res.json({ models });
     } catch (err) {

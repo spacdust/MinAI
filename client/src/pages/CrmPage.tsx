@@ -59,6 +59,8 @@ import {
   type CrmLayer,
 } from "@/components/crm/crmUtils";
 
+import { WaLabelPills } from "@/components/ui/wa-label-pills";
+import { formatLayerSentAt } from "@/utils/labels";
 import type { CrmContact, CrmMetrics, MetricsDateRange, WaLabel } from "@/types";
 
 function CrmStepDropdown({
@@ -1063,6 +1065,8 @@ export function CrmPage({ onOpenInInbox }: { onOpenInInbox?: (leadId: number) =>
                         const isChecked = selectedIds.includes(c.id);
                         const displayName = c.name || "Tanpa Nama";
                         const currentStep = Math.min(c.crm_step ?? 0, crmLayers.length);
+                        const lastCrmSentLabel =
+                          currentStep > 0 ? formatLayerSentAt(c.last_crm_at) : null;
                         const cd = formatCrmCountdown(
                           c,
                           crmLayers,
@@ -1114,6 +1118,7 @@ export function CrmPage({ onOpenInInbox }: { onOpenInInbox?: (leadId: number) =>
                                   <div className="font-mono text-[11px] text-muted-foreground">
                                     +{c.phone}
                                   </div>
+                                  <WaLabelPills labels={c.labels} maxVisible={2} className="mt-1" />
                                 </div>
                               </div>
                             </td>
@@ -1190,6 +1195,11 @@ export function CrmPage({ onOpenInInbox }: { onOpenInInbox?: (leadId: number) =>
                                   <Clock className="h-3 w-3 shrink-0 opacity-75" />
                                   <span>{cd.text}</span>
                                 </div>
+                                {lastCrmSentLabel && (
+                                  <div className="pl-1 text-[10px] text-muted-foreground/85">
+                                    Terakhir kirim: {lastCrmSentLabel}
+                                  </div>
+                                )}
                               </div>
                             </td>
                             <td className="px-4 py-3 text-right align-middle whitespace-nowrap">

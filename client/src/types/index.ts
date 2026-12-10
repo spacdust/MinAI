@@ -160,6 +160,7 @@ export interface CrmContact {
   last_crm_at: string | null;
   crm_enabled: number;
   created_at: string;
+  labels?: WaLabel[];
 }
 
 export type MetricsDateRange = "today" | "7d" | "30d" | "all" | "custom";

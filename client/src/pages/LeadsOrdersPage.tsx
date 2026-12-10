@@ -130,7 +130,8 @@ export function LeadsOrdersPage(_props: LeadsOrdersPageProps) {
   useEffect(() => {
     const socket = getSocket();
     let timer: ReturnType<typeof setTimeout> | null = null;
-    const scheduleRefresh = () => {
+    const scheduleRefresh = (payload?: { accountId?: number }) => {
+      if (payload?.accountId !== undefined && payload.accountId !== getActiveAccountId()) return;
       if (timer) clearTimeout(timer);
       timer = setTimeout(() => {
         void fetchData();
@@ -147,15 +148,18 @@ export function LeadsOrdersPage(_props: LeadsOrdersPageProps) {
         }
       }, 200);
     };
-    const onLabelsUpdated = ({ labels }: { labels: WaLabel[] }) => {
+    const onLabelsUpdated = ({ accountId, labels }: { accountId?: number; labels: WaLabel[] }) => {
+      if (accountId !== undefined && accountId !== getActiveAccountId()) return;
       setWaLabels(labels);
-      scheduleRefresh();
+      scheduleRefresh({ accountId });
     };
-    const onDataCleared = () => {
+    const onDataCleared = (payload?: { accountId?: number }) => {
+      if (payload?.accountId !== undefined && payload.accountId !== getActiveAccountId()) return;
       setSelectedLead(null);
       setSelectedIds([]);
-      scheduleRefresh();
+      scheduleRefresh(payload);
     };
+    const onConnect = () => scheduleRefresh();
 
     socket.on("lead:updated", scheduleRefresh);
     socket.on("lead:deleted", scheduleRefresh);
@@ -165,7 +169,7 @@ export function LeadsOrdersPage(_props: LeadsOrdersPageProps) {
     socket.on("labels:updated", onLabelsUpdated);
     socket.on("history:synced", scheduleRefresh);
     socket.on("data:cleared", onDataCleared);
-    socket.on("connect", scheduleRefresh);
+    socket.on("connect", onConnect);
 
     return () => {
       if (timer) clearTimeout(timer);
@@ -177,7 +181,7 @@ export function LeadsOrdersPage(_props: LeadsOrdersPageProps) {
       socket.off("labels:updated", onLabelsUpdated);
       socket.off("history:synced", scheduleRefresh);
       socket.off("data:cleared", onDataCleared);
-      socket.off("connect", scheduleRefresh);
+      socket.off("connect", onConnect);
     };
   }, [fetchData]);
 

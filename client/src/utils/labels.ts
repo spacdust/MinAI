@@ -126,3 +126,15 @@ export function formatChatDateDivider(createdAt: string): string {
     year: "numeric",
   });
 }
+
+export function formatLayerSentAt(ts?: string | null): string | null {
+  if (!ts) return null;
+  const dt = parseChatDate(ts);
+  if (!dt) return null;
+  return dt.toLocaleString("id-ID", {
+    day: "2-digit",
+    month: "short",
+    hour: "2-digit",
+    minute: "2-digit",
+  });
+}

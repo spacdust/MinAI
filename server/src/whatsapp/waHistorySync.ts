@@ -46,7 +46,7 @@ export function registerWaHistorySyncHandlers(
       try {
         const resolved: HistorySyncContactInput[] = [];
         for (const c of contacts) {
-          const item = await resolveContactInput(c, { markSaved: false });
+          const item = await resolveContactInput(c, { markSaved: true });
           if (item) resolved.push(item);
         }
         if (resolved.length === 0) return;
@@ -73,7 +73,7 @@ export function registerWaHistorySyncHandlers(
               notify: c.notify ?? undefined,
               verifiedName: c.verifiedName ?? undefined,
             },
-            { markSaved: false }
+            { markSaved: true }
           );
           if (item) resolved.push(item);
         }
@@ -141,7 +141,7 @@ export function registerWaHistorySyncHandlers(
 
         const resolvedContacts: HistorySyncContactInput[] = [];
         for (const c of contacts) {
-          const item = await resolveContactInput(c, { markSaved: false, localLidMap });
+          const item = await resolveContactInput(c, { markSaved: true, localLidMap });
           if (item) resolvedContacts.push(item);
         }
 

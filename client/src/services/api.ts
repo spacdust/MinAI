@@ -317,6 +317,20 @@ export const api = {
       method: "POST",
       body: JSON.stringify(payload),
     }),
+  checkLlmBalance: (payload?: { apiKey?: string; baseUrl?: string }) =>
+    requestJson<{
+      supported: boolean;
+      provider: string;
+      isAvailable?: boolean;
+      currency?: string;
+      totalBalance?: string;
+      grantedBalance?: string;
+      toppedUpBalance?: string;
+      message?: string;
+    }>("/api/llm/balance", {
+      method: payload ? "POST" : "GET",
+      ...(payload ? { body: JSON.stringify(payload) } : {}),
+    }),
   getBackupInfo: () =>
     requestJson<{
       dbSizeBytes: number;

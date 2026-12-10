@@ -201,11 +201,144 @@ describe("MinAI Enterprise Consistency & QA Suite", () => {
     assert.equal(crmList.length, 1);
     assert.equal(crmList[0].phone, recentPhone);
     assert.equal(crmList[0].last_order_at, fiveDaysAgo);
+    assert.ok(Array.isArray(crmList[0].labels));
+    assert.equal(crmList[0].labels.length, 1);
+    assert.equal(crmList[0].labels[0].name, "Order selesai");
 
     // Reconcile with empty snapshot prunes label & unenrolls from CRM
     const reconciled = labelRepo.reconcileAccountChatLabels(tempAccountId, new Set());
     assert.equal(reconciled.removedChatLabels, 2);
     assert.equal(reconciled.crmUnenrolled, true);
     assert.equal(crmRepo.list({ accountId: tempAccountId }).length, 0);
+  });
+
+  it("preserves contact_saved_at on history sync, avoids overwriting bot messages, and cleans dangling CRM/label refs on clear", () => {
+    const savedPhone = "6281111119101";
+    const unsavedPhone = "6281111119102";
+
+    // Pre-existing bot message for savedPhone before history sync
+    const preLead = leadRepo.upsertFromIncoming({
+      accountId: tempAccountId,
+      jid: `${savedPhone}@s.whatsapp.net`,
+      phone: savedPhone,
+      pushName: "Budi",
+    });
+    messageRepo.create({
+      accountId: tempAccountId,
+      leadId: preLead.id,
+      waMessageId: "msg-bot-dedup-1",
+      senderType: "bot",
+      messageType: "text",
+      content: "Balasan bot awal",
+      tokensUsed: 12,
+    });
+
+    const syncRes = historySyncRepo.ingestChunk(
+      {
+        contacts: [
+          {
+            jid: `${savedPhone}@s.whatsapp.net`,
+            phone: savedPhone,
+            pushName: "Budi",
+            customName: "Budi Saved",
+            contactSaved: true,
+            lastMessageAt: "2026-12-01 10:00:00",
+          },
+          {
+            jid: `${unsavedPhone}@s.whatsapp.net`,
+            phone: unsavedPhone,
+            pushName: "Ani Unsaved",
+            customName: null,
+            contactSaved: false,
+            lastMessageAt: "2026-12-01 10:05:00",
+          },
+        ],
+        messages: [
+          {
+            jid: `${savedPhone}@s.whatsapp.net`,
+            phone: savedPhone,
+            waMessageId: "msg-bot-dedup-1",
+            senderType: "admin",
+            messageType: "text",
+            content: "Balasan bot awal",
+            createdAt: "2026-12-01 10:00:00",
+          },
+          {
+            jid: `${unsavedPhone}@s.whatsapp.net`,
+            phone: unsavedPhone,
+            waMessageId: "msg-hist-unsaved-1",
+            senderType: "customer",
+            messageType: "text",
+            content: "Halo kak",
+            createdAt: "2026-12-01 10:05:00",
+          },
+        ],
+      },
+      tempAccountId
+    );
+
+    assert.equal(syncRes.contactsSynced, 2);
+    assert.equal(syncRes.messagesInserted, 1);
+
+    const savedLead = leadRepo.findByPhone(savedPhone, tempAccountId);
+    const unsavedLead = leadRepo.findByPhone(unsavedPhone, tempAccountId);
+    assert.ok(savedLead);
+    assert.ok(unsavedLead);
+    assert.equal(savedLead.custom_name, "Budi Saved");
+    assert.ok(savedLead.contact_saved_at, "contact_saved_at must be populated for saved phonebook contacts");
+    assert.equal(unsavedLead.custom_name, null);
+    assert.equal(unsavedLead.contact_saved_at, null);
+
+    // Existing bot message must remain sender_type='bot'
+    const db = dbMod.getDb();
+    const existingBotMsg = db
+      .prepare(`SELECT sender_type FROM messages WHERE account_id = ? AND wa_message_id = ?`)
+      .get(tempAccountId, "msg-bot-dedup-1");
+    assert.equal(existingBotMsg.sender_type, "bot");
+
+    // Seed CRM contact & wa_chat_labels linked to savedLead, then clear contacts & chats
+    crmRepo.upsertFromOrder({
+      accountId: tempAccountId,
+      phone: savedPhone,
+      name: "Budi Saved",
+      leadId: savedLead.id,
+    });
+    labelRepo.upsertChatLabelMapping(tempAccountId, [savedLead.jid, savedPhone], "5");
+
+    const cleared = historySyncRepo.clearContactsAndChats(tempAccountId);
+    assert.ok(cleared.leadsDeleted >= 2);
+    assert.ok(cleared.messagesDeleted >= 2);
+
+    const remainingChatLabels = db
+      .prepare(`SELECT COUNT(*) as cnt FROM wa_chat_labels WHERE account_id = ?`)
+      .get(tempAccountId);
+    assert.equal(remainingChatLabels.cnt, 0);
+
+    const crmRowAfterClear = db
+      .prepare(`SELECT id, lead_id FROM crm_contacts WHERE account_id = ? AND phone = ?`)
+      .get(tempAccountId, savedPhone);
+    assert.ok(crmRowAfterClear, "crm_contacts entry is preserved");
+    assert.equal(crmRowAfterClear.lead_id, null, "dangling lead_id must be nullified on clear");
+  });
+
+  it("keeps app-level LLM credentials shared while isolating per-account LLM params and bot settings", () => {
+    const { resolveLlmConfig } = deepseekMod;
+    settingsRepo.set("llm_temperature", "0.9", tempAccountId);
+    settingsRepo.set("llm_max_tokens", "900", tempAccountId);
+    settingsRepo.set("bot_enabled", "false", tempAccountId);
+
+    const tempParams = settingsRepo.getLlmParams(tempAccountId);
+    const mainParams = settingsRepo.getLlmParams(1);
+    assert.equal(tempParams.temperature, 0.9);
+    assert.equal(tempParams.maxTokens, 900);
+    assert.notEqual(mainParams.temperature, 0.9);
+    assert.equal(settingsRepo.get("bot_enabled", tempAccountId), "false");
+
+    // Global LLM credentials/model remain consistent at app level across accounts
+    const cfg1 = resolveLlmConfig(undefined, 1);
+    const cfg2 = resolveLlmConfig(undefined, tempAccountId);
+    assert.equal(cfg2.apiKey, cfg1.apiKey);
+    assert.equal(cfg2.baseURL, cfg1.baseURL);
+    assert.equal(cfg2.model, cfg1.model);
   });
 });

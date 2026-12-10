@@ -105,6 +105,7 @@ export interface CrmContact {
   crm_enabled: number;
   created_at: string;
   lead_status?: LeadStatus | null;
+  labels?: WaLabel[];
 }
 
 export interface LeadWithMeta extends Lead {

@@ -35,11 +35,16 @@ export interface ResolvedLlmConfig {
   model: string;
 }
 
-export function resolveLlmConfig(override?: {
-  apiKey?: string;
-  baseUrl?: string;
-}): ResolvedLlmConfig {
-  const settings = settingsRepo.getAll();
+export function resolveLlmConfig(
+  override?: {
+    apiKey?: string;
+    baseUrl?: string;
+    accountId?: number;
+  },
+  accountId = 1
+): ResolvedLlmConfig {
+  const targetAccountId = override?.accountId ?? accountId;
+  const settings = settingsRepo.getAll(targetAccountId);
   const manualKey = (override?.apiKey ?? settings.llm_api_key ?? "").trim();
   const envKey = env.deepseekApiKey.includes("your-deepseek-api-key")
     ? ""
@@ -180,6 +185,7 @@ export async function scanAvailableModels(override?: {
   apiKey?: string;
   baseUrl?: string;
   useDefaultKey?: boolean;
+  accountId?: number;
 }): Promise<string[]> {
   const { apiKey, baseURL } = resolveLlmConfig(override);
   if (!apiKey) {
@@ -190,6 +196,164 @@ export async function scanAvailableModels(override?: {
   const page = await client.models.list();
   const models = page.data.map((m) => m.id).filter(Boolean);
   return Array.from(new Set(models)).sort();
+}
+
+export interface LlmBalanceResult {
+  supported: boolean;
+  provider: string;
+  isAvailable?: boolean;
+  currency?: string;
+  totalBalance?: string;
+  grantedBalance?: string;
+  toppedUpBalance?: string;
+  message?: string;
+}
+
+export async function fetchLlmBalance(override?: {
+  apiKey?: string;
+  baseUrl?: string;
+  accountId?: number;
+}): Promise<LlmBalanceResult> {
+  const { apiKey, baseURL } = resolveLlmConfig(override);
+  if (!apiKey) {
+    throw new Error("API Key belum diisi (baik di Pengaturan maupun .env)");
+  }
+
+  let parsedUrl: URL;
+  try {
+    parsedUrl = new URL(baseURL);
+  } catch {
+    return {
+      supported: false,
+      provider: "Custom",
+      message: "Format Base URL tidak valid.",
+    };
+  }
+
+  const host = parsedUrl.hostname.toLowerCase();
+  const headers = {
+    Authorization: `Bearer ${apiKey}`,
+    Accept: "application/json",
+  };
+
+  if (host.includes("deepseek.com")) {
+    const res = await fetch(`${parsedUrl.origin}/user/balance`, {
+      headers,
+      signal: AbortSignal.timeout(10_000),
+    });
+    if (!res.ok) {
+      throw new Error(`DeepSeek balance API error (${res.status})`);
+    }
+    const data = (await res.json()) as {
+      is_available?: boolean;
+      balance_infos?: Array<{
+        currency?: string;
+        total_balance?: string;
+        granted_balance?: string;
+        topped_up_balance?: string;
+      }>;
+    };
+    const info =
+      data.balance_infos?.find((b) => b.currency === "USD") ?? data.balance_infos?.[0];
+    return {
+      supported: true,
+      provider: "DeepSeek",
+      isAvailable: Boolean(data.is_available),
+      currency: info?.currency ?? "USD",
+      totalBalance: info?.total_balance ?? "0.00",
+      grantedBalance: info?.granted_balance ?? "0.00",
+      toppedUpBalance: info?.topped_up_balance ?? "0.00",
+    };
+  }
+
+  if (host.includes("deepinfra.com")) {
+    const meRes = await fetch("https://api.deepinfra.com/v1/me?checklist=true", {
+      headers,
+      signal: AbortSignal.timeout(10_000),
+    });
+    if (meRes.status === 401 || meRes.status === 403) {
+      throw new Error(`API Key DeepInfra tidak valid (${meRes.status})`);
+    }
+    const tryExtractBalance = (obj: Record<string, unknown> | null | undefined): number | null => {
+      if (!obj || typeof obj !== "object") return null;
+      if (obj.stripe_balance !== undefined && Number.isFinite(Number(obj.stripe_balance))) {
+        // Stripe customer balance uses negative values for prepaid credit (-7.44 => +7.44 USD credit)
+        const recentUsage = Number.isFinite(Number(obj.recent)) ? Number(obj.recent) : 0;
+        return -Number(obj.stripe_balance) - recentUsage;
+      }
+      for (const key of ["balance", "credit_balance", "remaining_balance", "credits"]) {
+        const val = Number(obj[key]);
+        if (Number.isFinite(val)) return val;
+      }
+      return null;
+    };
+
+    let foundBal: number | null = null;
+    if (meRes.ok) {
+      const meData = (await meRes.json()) as Record<string, unknown>;
+      foundBal =
+        tryExtractBalance(meData) ??
+        tryExtractBalance(meData.checklist as Record<string, unknown> | undefined);
+    }
+    if (foundBal === null) {
+      const chkRes = await fetch("https://api.deepinfra.com/payment/checklist", {
+        headers,
+        signal: AbortSignal.timeout(10_000),
+      }).catch(() => null);
+      if (chkRes?.ok) {
+        const chkData = (await chkRes.json()) as Record<string, unknown>;
+        foundBal = tryExtractBalance(chkData);
+      }
+    }
+
+    if (foundBal !== null) {
+      return {
+        supported: true,
+        provider: "DeepInfra",
+        isAvailable: foundBal > 0,
+        currency: "USD",
+        totalBalance: foundBal.toFixed(2),
+      };
+    }
+
+    return {
+      supported: false,
+      provider: "DeepInfra",
+      isAvailable: meRes.ok,
+      message: meRes.ok
+        ? "API Key DeepInfra aktif, namun token ini tidak mengekspos saldo billing (cek di dashboard DeepInfra)."
+        : `Gagal memeriksa akun DeepInfra (${meRes.status}).`,
+    };
+  }
+
+  if (host.includes("openrouter.ai")) {
+    const res = await fetch("https://openrouter.ai/api/v1/credits", {
+      headers,
+      signal: AbortSignal.timeout(10_000),
+    });
+    if (!res.ok) {
+      throw new Error(`OpenRouter credits API error (${res.status})`);
+    }
+    const payload = (await res.json()) as {
+      data?: { total_credits?: number; total_usage?: number };
+    };
+    const totalCredits = Number(payload.data?.total_credits ?? 0);
+    const totalUsage = Number(payload.data?.total_usage ?? 0);
+    const remaining = Math.max(0, totalCredits - totalUsage);
+    return {
+      supported: true,
+      provider: "OpenRouter",
+      isAvailable: remaining > 0,
+      currency: "USD",
+      totalBalance: remaining.toFixed(4),
+    };
+  }
+
+  return {
+    supported: false,
+    provider: host,
+    message: "Cek saldo otomatis belum didukung untuk endpoint ini.",
+  };
 }
 
 async function completeTextWithGuard(
@@ -267,7 +431,7 @@ export async function testKnowledgeChat(
   adTitle?: string,
   accountId = 1
 ): Promise<{ reply: string; tokensUsed: number; model: string; truncated: boolean }> {
-  const { apiKey, baseURL, model } = resolveLlmConfig();
+  const { apiKey, baseURL, model } = resolveLlmConfig(undefined, accountId);
   if (!apiKey) {
     throw new Error("API Key belum diisi di Pengaturan atau .env");
   }
@@ -407,16 +571,16 @@ export async function processCustomerMessage(
   payload: DebouncedPayload,
   io: SocketIOServer
 ): Promise<void> {
-  const { apiKey, baseURL, model } = resolveLlmConfig();
+  const lead = leadRepo.findById(payload.leadId);
+  if (!lead) return;
+  const accountId = lead.account_id ?? payload.accountId ?? 1;
+  const { apiKey, baseURL, model } = resolveLlmConfig(undefined, accountId);
   if (!apiKey) {
-    logger.warn("API Key DeepSeek belum diisi di Pengaturan atau .env — pesan tidak dibalas otomatis");
+    logger.warn({ accountId }, "API Key LLM belum diisi di Pengaturan atau .env — pesan tidak dibalas otomatis");
     return;
   }
 
   const client = createLlmClient(apiKey, baseURL);
-  const lead = leadRepo.findById(payload.leadId);
-  if (!lead) return;
-  const accountId = lead.account_id ?? payload.accountId ?? 1;
 
   if (leadRepo.isCurrentlyPaused(lead)) {
     logger.debug({ leadId: lead.id }, "Lead paused before LLM call, skipping");
@@ -621,13 +785,14 @@ export async function generateFollowUpMessage(
   layerIndex: number,
   guideline?: string
 ): Promise<{ text: string; tokensUsed: number }> {
-  const { apiKey, baseURL, model } = resolveLlmConfig();
+  const accountId = lead.account_id ?? 1;
+  const { apiKey, baseURL, model } = resolveLlmConfig(undefined, accountId);
   if (!apiKey) {
     throw new Error("API Key LLM belum diisi");
   }
 
   const client = createLlmClient(apiKey, baseURL);
-  const llmParams = settingsRepo.getLlmParams(lead.account_id ?? 1);
+  const llmParams = settingsRepo.getLlmParams(accountId);
   const recentMessages = messageRepo.getRecentForContext(lead.id, llmParams.contextMessages);
   const history: ChatCompletionMessageParam[] = recentMessages.map((m) => ({
     role: m.sender_type === "customer" ? "user" : "assistant",
@@ -677,13 +842,13 @@ export async function generateCrmMessage(
   lead?: Lead,
   accountIdOverride?: number
 ): Promise<{ text: string; tokensUsed: number }> {
-  const { apiKey, baseURL, model } = resolveLlmConfig();
+  const resolvedAccountId = accountIdOverride ?? lead?.account_id ?? 1;
+  const { apiKey, baseURL, model } = resolveLlmConfig(undefined, resolvedAccountId);
   if (!apiKey) {
     throw new Error("API Key LLM belum diisi");
   }
 
   const client = createLlmClient(apiKey, baseURL);
-  const resolvedAccountId = accountIdOverride ?? lead?.account_id ?? 1;
   const llmParams = settingsRepo.getLlmParams(resolvedAccountId);
   const catalogOptions = resolveCrmCatalogPromptOptions(resolvedAccountId, true);
   const recentMessages = lead

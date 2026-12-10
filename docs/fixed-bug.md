@@ -25,6 +25,40 @@ Setiap bug yang sudah diperbaiki wajib dicatat menggunakan format berikut:
 
 ## Daftar Bug Teratasi
 
+### [BUG-029] Kebocoran Event Socket.IO Lintas Akun CS di 4 Halaman Frontend
+- **Tanggal Ditemukan / Diperbaiki**: 2026-12-10
+- **Komponen**: `client/src/pages/LeadsOrdersPage.tsx`, `client/src/pages/KnowledgePage.tsx`, `client/src/pages/SettingsPage.tsx`, `client/src/pages/InboxPage.tsx`
+- **Tingkat Keparahan**: High
+- **Gejala (Symptom)**: Saat 2+ akun CS aktif bersamaan, pembaruan label WA, knowledge, pengaturan, atau aksi bersihkan data pada akun lain dapat ikut memperbarui state UI/membersihkan chat yang sedang terbuka di akun aktif.
+- **Akar Masalah (Root Cause)**: Listener Socket.IO (`onLabelsUpdated`, `onKnowledgeUpdated`, `onSettingsUpdated`, `onDataCleared`, `scheduleRefresh`) pada keempat halaman tersebut belum memeriksa `payload.accountId !== getActiveAccountId()`.
+- **Perbaikan (Fix)**: Menambahkan guard `accountId !== undefined && accountId !== getActiveAccountId()` pada seluruh listener Socket.IO di `LeadsOrdersPage.tsx`, `KnowledgePage.tsx`, `SettingsPage.tsx`, dan `InboxPage.tsx`.
+- **Status**: Resolved / Verified
+
+### [BUG-028] Status Kontak Tersimpan & Relasi Yatim pada Sinkronisasi/Reset Riwayat Chat
+- **Tanggal Ditemukan / Diperbaiki**: 2026-12-10
+- **Komponen**: `server/whatsapp/waHistorySync.ts`, `server/database/repos/historySyncRepo.ts`, `server/tests/enterprise-qa.test.mjs`
+- **Tingkat Keparahan**: Medium
+- **Gejala (Symptom)**:
+  1. Kontak yang sudah tersimpan di buku alamat HP utama (`name` terisi dari WhatsApp) tetap memiliki `contact_saved_at = NULL` saat disinkronisasi lewat `contacts.upsert`, `contacts.update`, atau `messaging-history.set`.
+  2. Saat menjalankan **Bersihkan Data Kontak & Chat** (`clearContactsAndChats`), cache `wa_chat_labels` masih tersisa dan `crm_contacts.lead_id` tetap menunjuk ke ID `leads` lama yang sudah terhapus (yatim).
+- **Akar Masalah (Root Cause)**:
+  1. `waHistorySync.ts` memanggil `resolveContactInput(..., { markSaved: false })`, sehingga `customName` dan `contactSaved` tidak pernah terisi dari `c.name`.
+  2. `historySyncRepo.clearContactsAndChats()` hanya menghapus `messages`, `lead_labels`, dan `leads` tanpa membersihkan `wa_chat_labels` dan tanpa me-reset `crm_contacts.lead_id = NULL`.
+- **Perbaikan (Fix)**:
+  1. Mengubah `markSaved: true` pada `contacts.upsert`, `contacts.update`, dan `messaging-history.set` di `waHistorySync.ts` (tetap aman karena `resolveContactInput` hanya menandai tersimpan jika `c.name` tidak kosong).
+  2. Menambahkan penghapusan `wa_chat_labels` dan `UPDATE crm_contacts SET lead_id = NULL` di `historySyncRepo.clearContactsAndChats()`.
+  3. Menambahkan verifikasi QA di `server/tests/enterprise-qa.test.mjs` (termasuk memastikan pesan `bot` yang sudah ada tidak tertimpa oleh pesan `fromMe` history sync).
+- **Status**: Resolved / Verified
+
+### [BUG-027] Tanda Negatif (`USD -7.44`) pada Saldo DeepInfra (`stripe_balance`)
+- **Tanggal Ditemukan / Diperbaiki**: 2026-12-10
+- **Komponen**: `server/llm/deepseek.ts` (`fetchLlmBalance`)
+- **Tingkat Keparahan**: Low
+- **Gejala (Symptom)**: Widget **Sisa Saldo API Key AI (DeepInfra)** menampilkan angka negatif `USD -7.44`.
+- **Akar Masalah (Root Cause)**: DeepInfra mengembalikan `checklist.stripe_balance` mengikuti konvensi Stripe, di mana saldo kredit prabayar bernilai negatif (misal `-7.44` berarti sisa kredit `$7.44`).
+- **Perbaikan (Fix)**: Membalik tanda `stripe_balance` (`-Number(obj.stripe_balance) - recentUsage`) di `fetchLlmBalance()` sehingga tampil positif akurat `USD 7.44`.
+- **Status**: Resolved / Verified
+
 ### [BUG-026] Label Hantu (Sudah Dihapus di HP) Masih Tertinggal Saat Sinkronisasi WA & Bocor ke CRM
 - **Tanggal Ditemukan / Diperbaiki**: 2026-12-09
 - **Komponen**: `server/whatsapp/client.ts`, `server/database/repositories.ts`, `server/api/routes.ts`

@@ -54,36 +54,47 @@ export function formatCsvPhone(phone: string | null | undefined): string {
   return `="${clean.replace(/"/g, "")}"`;
 }
 
+export function fetchLabelsMapByLeadIds(leadIds: number[]): Map<number, WaLabel[]> {
+  const map = new Map<number, WaLabel[]>();
+  const uniqueIds = Array.from(new Set(leadIds.filter((id) => Number.isInteger(id) && id > 0)));
+  if (uniqueIds.length === 0) return map;
+
+  const db = getDb();
+  const chunkSize = 500;
+  for (let i = 0; i < uniqueIds.length; i += chunkSize) {
+    const chunk = uniqueIds.slice(i, i + chunkSize);
+    const placeholders = chunk.map(() => "?").join(",");
+    const rows = db
+      .prepare(
+        `SELECT ll.lead_id,
+                ll.account_id,
+                ll.label_id AS id,
+                COALESCE(w.name, 'Label #' || ll.label_id) AS name,
+                COALESCE(w.color, 0) AS color,
+                COALESCE(w.deleted, 0) AS deleted,
+                COALESCE(w.updated_at, datetime('now')) AS updated_at
+         FROM lead_labels ll
+         LEFT JOIN wa_labels w ON w.id = ll.label_id AND w.account_id = ll.account_id
+         WHERE ll.lead_id IN (${placeholders}) AND (w.deleted IS NULL OR w.deleted = 0)
+         ORDER BY name COLLATE NOCASE ASC`
+      )
+      .all(...chunk) as unknown as Array<WaLabel & { lead_id: number }>;
+
+    for (const row of rows) {
+      const { lead_id, ...label } = row;
+      const list = map.get(lead_id) ?? [];
+      list.push(label);
+      map.set(lead_id, list);
+    }
+  }
+  return map;
+}
+
 export function attachLabelsToLeads<T extends { id: number }>(
   leads: T[]
 ): Array<T & { labels: WaLabel[] }> {
   if (leads.length === 0) return [];
-  const ids = leads.map((l) => l.id);
-  const placeholders = ids.map(() => "?").join(",");
-  const rows = getDb()
-    .prepare(
-      `SELECT ll.lead_id,
-              ll.account_id,
-              ll.label_id AS id,
-              COALESCE(w.name, 'Label #' || ll.label_id) AS name,
-              COALESCE(w.color, 0) AS color,
-              COALESCE(w.deleted, 0) AS deleted,
-              COALESCE(w.updated_at, datetime('now')) AS updated_at
-       FROM lead_labels ll
-       LEFT JOIN wa_labels w ON w.id = ll.label_id AND w.account_id = ll.account_id
-       WHERE ll.lead_id IN (${placeholders}) AND (w.deleted IS NULL OR w.deleted = 0)
-       ORDER BY name COLLATE NOCASE ASC`
-    )
-    .all(...ids) as unknown as Array<WaLabel & { lead_id: number }>;
-
-  const map = new Map<number, WaLabel[]>();
-  for (const row of rows) {
-    const { lead_id, ...label } = row;
-    const list = map.get(lead_id) ?? [];
-    list.push(label);
-    map.set(lead_id, list);
-  }
-
+  const map = fetchLabelsMapByLeadIds(leads.map((l) => l.id));
   return leads.map((l) => ({ ...l, labels: map.get(l.id) ?? [] }));
 }
 

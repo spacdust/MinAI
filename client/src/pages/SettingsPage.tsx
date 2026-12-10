@@ -122,6 +122,18 @@ export function SettingsPage({ waState, onConnectWa, onLogoutWa }: SettingsPageP
   const [scannedModels, setScannedModels] = useState<string[]>([]);
   const [scanning, setScanning] = useState(false);
   const [scanError, setScanError] = useState<string | null>(null);
+  const [llmBalance, setLlmBalance] = useState<{
+    supported: boolean;
+    provider: string;
+    isAvailable?: boolean;
+    currency?: string;
+    totalBalance?: string;
+    grantedBalance?: string;
+    toppedUpBalance?: string;
+    message?: string;
+  } | null>(null);
+  const [checkingBalance, setCheckingBalance] = useState(false);
+  const [balanceError, setBalanceError] = useState<string | null>(null);
 
   // Backup & Save
   const [saving, setSaving] = useState(false);
@@ -164,6 +176,26 @@ export function SettingsPage({ waState, onConnectWa, onLogoutWa }: SettingsPageP
       }
     },
     [apiKey, baseUrl, model, toast]
+  );
+
+  const runBalanceCheck = useCallback(
+    async (opts?: { key?: string; url?: string }) => {
+      setCheckingBalance(true);
+      setBalanceError(null);
+      try {
+        const res = await api.checkLlmBalance({
+          apiKey: opts?.key ?? apiKey,
+          baseUrl: opts?.url ?? (endpointMode === "manual" ? baseUrl : DEFAULT_BASE_URL),
+        });
+        setLlmBalance(res);
+      } catch (err) {
+        setLlmBalance(null);
+        setBalanceError(err instanceof Error ? err.message : "Gagal memeriksa saldo AI");
+      } finally {
+        setCheckingBalance(false);
+      }
+    },
+    [apiKey, baseUrl, endpointMode]
   );
 
   useEffect(() => {
@@ -252,6 +284,12 @@ export function SettingsPage({ waState, onConnectWa, onLogoutWa }: SettingsPageP
         }
       }
       initialLoadedRef.current = true;
+      if (meta?.hasEnvDefaultKey || settings.llm_api_key) {
+        void runBalanceCheck({
+          key: settings.llm_api_key ?? "",
+          url: savedUrl,
+        });
+      }
     });
     void api.getLabels().then((res) => setWaLabels(res.labels)).catch(() => {});
     void api.getBackupInfo().then(setBackupInfo).catch(() => {});
@@ -266,10 +304,18 @@ export function SettingsPage({ waState, onConnectWa, onLogoutWa }: SettingsPageP
       .catch(() => {});
 
     const socket = getSocket();
-    const onLabelsUpdated = ({ labels }: { labels: WaLabel[] }) => {
+    const onLabelsUpdated = ({ accountId, labels }: { accountId?: number; labels: WaLabel[] }) => {
+      if (accountId !== undefined && accountId !== getActiveAccountId()) return;
       setWaLabels(labels);
     };
-    const onSettingsUpdated = ({ settings }: { settings: Record<string, string> }) => {
+    const onSettingsUpdated = ({
+      accountId,
+      settings,
+    }: {
+      accountId?: number;
+      settings: Record<string, string>;
+    }) => {
+      if (accountId !== undefined && accountId !== getActiveAccountId()) return;
       setBotEnabled(settings.bot_enabled !== "false");
       setFbAutoDetect(settings.fb_auto_detect !== "false");
       if (settings.auto_labeling_rules) {
@@ -296,7 +342,8 @@ export function SettingsPage({ waState, onConnectWa, onLogoutWa }: SettingsPageP
       void api.getLabels().then((res) => setWaLabels(res.labels)).catch(() => {});
       void api.getBackupInfo().then(setBackupInfo).catch(() => {});
     };
-    const onDataCleared = () => {
+    const onDataCleared = (payload?: { accountId?: number }) => {
+      if (payload?.accountId !== undefined && payload.accountId !== getActiveAccountId()) return;
       void api.getBackupInfo().then(setBackupInfo).catch(() => {});
     };
 
@@ -569,6 +616,52 @@ export function SettingsPage({ waState, onConnectWa, onLogoutWa }: SettingsPageP
                       </Button>
                     </div>
                     {scanError && <p className="text-xs text-destructive">{scanError}</p>}
+
+                    <div className="mt-2 flex flex-wrap items-center justify-between gap-2 rounded-lg border border-border bg-secondary/25 px-3 py-2">
+                      <div className="min-w-0">
+                        <p className="text-[11px] font-medium text-muted-foreground">
+                          Sisa Saldo API Key AI
+                          {llmBalance?.provider ? ` (${llmBalance.provider})` : ""}
+                        </p>
+                        {checkingBalance ? (
+                          <p className="text-xs text-muted-foreground">Memeriksa saldo...</p>
+                        ) : balanceError ? (
+                          <p className="text-xs text-destructive">{balanceError}</p>
+                        ) : llmBalance ? (
+                          llmBalance.supported ? (
+                            <p className="text-sm font-bold text-emerald-600 tabular-nums dark:text-emerald-400">
+                              {llmBalance.currency ?? "USD"} {llmBalance.totalBalance ?? "0.00"}
+                              {llmBalance.grantedBalance && Number(llmBalance.grantedBalance) > 0
+                                ? ` (Bonus: ${llmBalance.grantedBalance})`
+                                : ""}
+                            </p>
+                          ) : (
+                            <p className="text-xs text-muted-foreground">
+                              {llmBalance.message || "Cek saldo otomatis tidak didukung provider ini."}
+                            </p>
+                          )
+                        ) : (
+                          <p className="text-xs text-muted-foreground">
+                            Klik Cek Saldo untuk melihat sisa kredit API Key.
+                          </p>
+                        )}
+                      </div>
+                      <Button
+                        type="button"
+                        size="sm"
+                        variant="outline"
+                        disabled={checkingBalance}
+                        onClick={() => void runBalanceCheck()}
+                        className="h-7 px-2.5 text-xs"
+                      >
+                        {checkingBalance ? (
+                          <Loader2 className="h-3.5 w-3.5 animate-spin" />
+                        ) : (
+                          <RefreshCw className="h-3.5 w-3.5" />
+                        )}
+                        Cek Saldo
+                      </Button>
+                    </div>
                   </div>
 
                   <div className="space-y-2">

@@ -1,7 +1,7 @@
 import { getDb } from "../db.js";
 import { leadRepo } from "./leadRepo.js";
 import { settingsRepo } from "./settingsRepo.js";
-import { normalizeIndoPhone } from "./shared.js";
+import { fetchLabelsMapByLeadIds, normalizeIndoPhone } from "./shared.js";
 import type { CrmContact, Lead } from "./types.js";
 
 export const crmRepo = {
@@ -19,9 +19,10 @@ export const crmRepo = {
     }
 
     const where = `WHERE ${conditions.join(" AND ")}`;
-    return getDb()
+    const rows = getDb()
       .prepare(
         `SELECT c.*,
+                l.id as resolved_lead_id,
                 l.status as lead_status,
                 l.avatar_url as avatar_url,
                 l.last_message_at as last_message_at,
@@ -38,7 +39,15 @@ export const crmRepo = {
          ORDER BY c.last_order_at DESC, c.id DESC
          LIMIT 2000`
       )
-      .all(...params) as unknown as CrmContact[];
+      .all(...params) as unknown as Array<CrmContact & { resolved_lead_id: number | null }>;
+
+    const labelsMap = fetchLabelsMapByLeadIds(
+      rows.map((r) => r.resolved_lead_id).filter((id): id is number => typeof id === "number" && id > 0)
+    );
+    return rows.map(({ resolved_lead_id, ...contact }) => ({
+      ...contact,
+      labels: resolved_lead_id ? (labelsMap.get(resolved_lead_id) ?? []) : [],
+    }));
   },
 
   findById(id: number): CrmContact | undefined {

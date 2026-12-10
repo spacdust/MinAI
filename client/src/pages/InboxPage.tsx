@@ -38,7 +38,7 @@ import { Input } from "@/components/ui/input";
 import { useToast } from "@/components/ui/toast";
 import { getSocket } from "@/lib/socket";
 import { cn } from "@/lib/utils";
-import { api } from "@/services/api";
+import { api, getActiveAccountId } from "@/services/api";
 import {
   formatChatDateDivider,
   getChatDateKey,
@@ -261,7 +261,8 @@ export function InboxPage({
         })
         .catch(() => {});
     };
-    const onDataCleared = () => {
+    const onDataCleared = (payload?: { accountId?: number }) => {
+      if (payload?.accountId !== undefined && payload.accountId !== getActiveAccountId()) return;
       messagesCacheRef.current.clear();
       scrollPositionsRef.current.clear();
       setMessages([]);

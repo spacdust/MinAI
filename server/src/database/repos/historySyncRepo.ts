@@ -141,6 +141,8 @@ export const historySyncRepo = {
     try {
       const msgRes = db.prepare(`DELETE FROM messages WHERE account_id = ?`).run(accountId);
       db.prepare(`DELETE FROM lead_labels WHERE account_id = ?`).run(accountId);
+      db.prepare(`DELETE FROM wa_chat_labels WHERE account_id = ?`).run(accountId);
+      db.prepare(`UPDATE crm_contacts SET lead_id = NULL WHERE account_id = ? AND lead_id IS NOT NULL`).run(accountId);
       const leadRes = db.prepare(`DELETE FROM leads WHERE account_id = ?`).run(accountId);
       db.exec("COMMIT");
       return {

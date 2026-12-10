@@ -46,6 +46,7 @@ import { SegmentedControl } from "@/components/ui/segmented-control";
 import { Switch } from "@/components/ui/switch";
 import { Textarea } from "@/components/ui/textarea";
 import { Time24Input } from "@/components/ui/time-24-input";
+import { WaLabelPills } from "@/components/ui/wa-label-pills";
 import { useToast } from "@/components/ui/toast";
 import { getSocket } from "@/lib/socket";
 import { api, getActiveAccountId } from "@/services/api";
@@ -56,7 +57,7 @@ import {
   type FollowUpLayer,
 } from "@/components/followup/followUpUtils";
 import type { FollowUpMetrics, MetricsDateRange, WaLabel } from "@/types";
-import { LEAD_STATUS_LABELS } from "@/utils/labels";
+import { formatLayerSentAt, LEAD_STATUS_LABELS } from "@/utils/labels";
 
 export function FollowUpPage({ onOpenInInbox }: { onOpenInInbox?: (leadId: number) => void }) {
   const { toast } = useToast();
@@ -853,7 +854,6 @@ export function FollowUpPage({ onOpenInInbox }: { onOpenInInbox?: (leadId: numbe
                         <th className="min-w-[190px] px-4 py-3">Kontak</th>
                         <th className="px-4 py-3">Pesan Terakhir</th>
                         <th className="whitespace-nowrap px-4 py-3">Status &amp; Jadwal</th>
-                        <th className="whitespace-nowrap px-4 py-3">Label WA</th>
                         <th className="px-4 py-3 text-right">Aksi</th>
                       </tr>
                     </thead>
@@ -873,6 +873,8 @@ export function FollowUpPage({ onOpenInInbox }: { onOpenInInbox?: (leadId: numbe
                               ? "Bot/FU"
                               : "Admin";
                         const isChecked = selectedIds.includes(item.id);
+                        const lastSentLabel =
+                          item.followup_step > 0 ? formatLayerSentAt(item.last_followup_at) : null;
                         return (
                           <tr
                             key={item.id}
@@ -914,6 +916,7 @@ export function FollowUpPage({ onOpenInInbox }: { onOpenInInbox?: (leadId: numbe
                                   <div className="font-mono text-[11px] text-muted-foreground">
                                     +{item.phone}
                                   </div>
+                                  <WaLabelPills labels={item.labels} maxVisible={2} className="mt-1" />
                                 </div>
                               </div>
                             </td>
@@ -942,44 +945,34 @@ export function FollowUpPage({ onOpenInInbox }: { onOpenInInbox?: (leadId: numbe
                             </td>
 
                             <td className="px-4 py-3 align-middle whitespace-nowrap">
-                              <div className="flex items-center gap-1.5">
-                                <span
-                                  className={`inline-flex items-center gap-1 rounded-full px-2 py-0.5 text-[11px] font-medium ${
-                                    sched.tone === "ready"
-                                      ? "bg-emerald-100 text-emerald-800 dark:bg-emerald-950/60 dark:text-emerald-300"
-                                      : sched.tone === "pending" || sched.tone === "paused"
-                                        ? "bg-amber-50 text-amber-700 dark:bg-amber-950/50 dark:text-amber-300"
-                                        : sched.tone === "done"
-                                          ? "bg-muted text-muted-foreground"
-                                          : "bg-sky-50 text-sky-700 dark:bg-sky-950/50 dark:text-sky-300"
-                                  }`}
-                                >
-                                  <Clock className="h-3 w-3" />
-                                  {sched.label}
-                                </span>
-                                {followUpLayers.length > 0 && (
-                                  <span className="font-mono text-[11px] tabular-nums text-muted-foreground">
-                                    ({Math.min(item.followup_step, followUpLayers.length)}/{followUpLayers.length})
+                              <div className="inline-flex flex-col items-start gap-1">
+                                <div className="flex items-center gap-1.5">
+                                  <span
+                                    className={`inline-flex items-center gap-1 rounded-full px-2 py-0.5 text-[11px] font-medium ${
+                                      sched.tone === "ready"
+                                        ? "bg-emerald-100 text-emerald-800 dark:bg-emerald-950/60 dark:text-emerald-300"
+                                        : sched.tone === "pending" || sched.tone === "paused"
+                                          ? "bg-amber-50 text-amber-700 dark:bg-amber-950/50 dark:text-amber-300"
+                                          : sched.tone === "done"
+                                            ? "bg-muted text-muted-foreground"
+                                            : "bg-sky-50 text-sky-700 dark:bg-sky-950/50 dark:text-sky-300"
+                                    }`}
+                                  >
+                                    <Clock className="h-3 w-3" />
+                                    {sched.label}
+                                  </span>
+                                  {followUpLayers.length > 0 && (
+                                    <span className="font-mono text-[11px] tabular-nums text-muted-foreground">
+                                      ({Math.min(item.followup_step, followUpLayers.length)}/{followUpLayers.length})
+                                    </span>
+                                  )}
+                                </div>
+                                {lastSentLabel && (
+                                  <span className="pl-1 text-[10px] text-muted-foreground/85">
+                                    Terakhir kirim: {lastSentLabel}
                                   </span>
                                 )}
                               </div>
-                            </td>
-
-                            <td className="px-4 py-3 align-middle">
-                              {(item.labels?.length ?? 0) > 0 ? (
-                                <div className="flex flex-wrap gap-1">
-                                  {(item.labels ?? []).map((lbl) => (
-                                    <span
-                                      key={lbl.id}
-                                      className="rounded-md border border-indigo-200 bg-indigo-50 px-2 py-0.5 text-[10px] font-semibold text-indigo-700 dark:border-indigo-800 dark:bg-indigo-950/50 dark:text-indigo-300"
-                                    >
-                                      {lbl.name}
-                                    </span>
-                                  ))}
-                                </div>
-                              ) : (
-                                <span className="text-xs text-muted-foreground/50">—</span>
-                              )}
                             </td>
 
                             <td className="px-4 py-3 text-right align-middle whitespace-nowrap">
@@ -1056,6 +1049,8 @@ export function FollowUpPage({ onOpenInInbox }: { onOpenInInbox?: (leadId: numbe
                 <div className="divide-y divide-border/60 md:hidden">
                   {paginatedQueue.map((item) => {
                     const sched = getNextScheduleInfo(item, followUpLayers, nowTickMs, skipLabeledLeads);
+                    const lastSentLabel =
+                      item.followup_step > 0 ? formatLayerSentAt(item.last_followup_at) : null;
                     return (
                       <div key={item.id} className="space-y-2.5 p-4">
                         <div className="flex items-start justify-between gap-2">
@@ -1072,6 +1067,7 @@ export function FollowUpPage({ onOpenInInbox }: { onOpenInInbox?: (leadId: numbe
                               <p className="font-mono text-[11px] text-muted-foreground">
                                 +{item.phone}
                               </p>
+                              <WaLabelPills labels={item.labels} maxVisible={2} className="mt-1" />
                             </div>
                           </div>
                           <span
@@ -1090,6 +1086,11 @@ export function FollowUpPage({ onOpenInInbox }: { onOpenInInbox?: (leadId: numbe
                         {item.last_message_preview && (
                           <p className="truncate text-xs text-muted-foreground">
                             {item.last_message_preview}
+                          </p>
+                        )}
+                        {lastSentLabel && (
+                          <p className="text-[10px] text-muted-foreground/85">
+                            Terakhir kirim: {lastSentLabel}
                           </p>
                         )}
                         <div className="flex flex-wrap items-center gap-1.5">
