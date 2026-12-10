@@ -150,6 +150,7 @@ export interface CrmContact {
   name: string;
   source: "order" | "import" | "manual";
   lead_id: number | null;
+  lead_status?: LeadStatus | null;
   avatar_url?: string | null;
   last_message_at?: string | null;
   last_sender?: SenderType | null;

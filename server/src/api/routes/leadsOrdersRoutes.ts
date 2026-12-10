@@ -1,0 +1,511 @@
+import type { Router } from "express";
+import type { Server as SocketIOServer } from "socket.io";
+import { crmRepo, labelRepo, leadRepo, messageRepo, orderRepo, settingsRepo, type LeadStatus, type OrderStatus } from "../../database/repositories.js";
+import { applyAutoLabelRules } from "../../whatsapp/autoLabeler.js";
+import { getWaState, resyncWaLabels, sendWhatsAppImage, sendWhatsAppText, syncAssignChatLabel, syncCreateOrUpdateWaLabel, syncDeleteWaLabel } from "../../whatsapp/client.js";
+import { formatWhatsAppContactName, maybeAutoSaveLeadContact, syncLeadToWhatsAppContact } from "../../whatsapp/contactSync.js";
+import { saveOutgoingMediaBuffer } from "../../whatsapp/media.js";
+import { parseAccountId, uploadImage } from "./helpers.js";
+
+export function registerLeadsOrdersRoutes(apiRouter: Router, io: SocketIOServer): void {
+  apiRouter.get("/stats", (req, res) => {
+    const accountId = parseAccountId(req);
+    res.json(leadRepo.getStats(accountId));
+  });
+
+  apiRouter.get("/leads", (req, res) => {
+    const q = req.query as Record<string, string | undefined>;
+    const accountId = parseAccountId(req);
+    const result = leadRepo.query({
+      accountId,
+      search: q.search,
+      status: q.status,
+      labelId: q.labelId,
+      contactSaved:
+        q.contactSaved === "saved" || q.contactSaved === "unsaved" ? q.contactSaved : "all",
+      sortBy:
+        q.sortBy === "oldest" || q.sortBy === "name_asc" || q.sortBy === "most_orders"
+          ? q.sortBy
+          : "newest",
+      pausedOnly: q.pausedOnly === "true",
+      fbOnly: q.fbOnly === "true",
+      dateRange: (q.dateRange as "today" | "7d" | "30d" | "all" | "custom") ?? "all",
+      startDate: q.startDate,
+      endDate: q.endDate,
+      page: q.page ? Number(q.page) : 1,
+      limit: q.limit ? Number(q.limit) : 100,
+    });
+    res.json(result);
+  });
+
+  const parseLeadExportOpts = (req: Parameters<typeof parseAccountId>[0]) => {
+    const q = req.query as Record<string, string | undefined>;
+    return {
+      accountId: parseAccountId(req),
+      search: q.search,
+      status: q.status,
+      labelId: q.labelId,
+      contactSaved: (
+        q.contactSaved === "saved" || q.contactSaved === "unsaved" ? q.contactSaved : "all"
+      ) as "all" | "saved" | "unsaved",
+      sortBy: (
+        q.sortBy === "oldest" || q.sortBy === "name_asc" || q.sortBy === "most_orders"
+          ? q.sortBy
+          : "newest"
+      ) as "newest" | "oldest" | "name_asc" | "most_orders",
+      pausedOnly: q.pausedOnly === "true",
+      fbOnly: q.fbOnly === "true",
+      dateRange: (q.dateRange as "today" | "7d" | "30d" | "all" | "custom") ?? "all",
+      startDate: q.startDate,
+      endDate: q.endDate,
+    };
+  };
+
+  apiRouter.get("/leads/export", (req, res) => {
+    const dateStr = new Date().toISOString().slice(0, 10);
+    res.setHeader("Content-Type", "text/csv; charset=utf-8");
+    res.setHeader("Content-Disposition", `attachment; filename="leads-${dateStr}.csv"`);
+    leadRepo.streamCsv(parseLeadExportOpts(req), (chunk: string) => res.write(chunk));
+    res.end();
+  });
+
+  apiRouter.get("/leads/export-chat-csv", (req, res) => {
+    const dateStr = new Date().toISOString().slice(0, 10);
+    res.setHeader("Content-Type", "text/csv; charset=utf-8");
+    res.setHeader("Content-Disposition", `attachment; filename="leads-chat-history-${dateStr}.csv"`);
+    leadRepo.streamChatHistoryCsv(parseLeadExportOpts(req), (chunk: string) => res.write(chunk));
+    res.end();
+  });
+
+  apiRouter.get("/leads/export-full", (req, res) => {
+    const dateStr = new Date().toISOString().slice(0, 10);
+    res.setHeader("Content-Type", "application/json; charset=utf-8");
+    res.setHeader("Content-Disposition", `attachment; filename="leads-full-backup-${dateStr}.json"`);
+    leadRepo.streamFullJson(parseLeadExportOpts(req), (chunk: string) => res.write(chunk));
+    res.end();
+  });
+
+  apiRouter.get("/leads/export-vcf", (req, res) => {
+    const q = req.query as Record<string, string | undefined>;
+    const accountId = parseAccountId(req);
+    const result = leadRepo.query({
+      accountId,
+      search: q.search,
+      status: q.status,
+      labelId: q.labelId,
+      contactSaved:
+        q.contactSaved === "saved" || q.contactSaved === "unsaved" ? q.contactSaved : "all",
+      pausedOnly: q.pausedOnly === "true",
+      fbOnly: q.fbOnly === "true",
+      dateRange: (q.dateRange as "today" | "7d" | "30d" | "all" | "custom") ?? "all",
+      startDate: q.startDate,
+      endDate: q.endDate,
+      forExport: true,
+      page: 1,
+      limit: 50000,
+    });
+    const vcards = result.leads
+      .filter((l) => Boolean(l.phone))
+      .map((l) => {
+        const displayName = formatWhatsAppContactName(l).replace(/[;\r\n]/g, " ");
+        const tel = l.phone.startsWith("+") ? l.phone : `+${l.phone}`;
+        return [
+          "BEGIN:VCARD",
+          "VERSION:3.0",
+          `FN:${displayName}`,
+          `TEL;TYPE=CELL:${tel}`,
+          "END:VCARD",
+        ].join("\r\n");
+      })
+      .join("\r\n");
+    const dateStr = new Date().toISOString().slice(0, 10);
+    res.setHeader("Content-Type", "text/vcard; charset=utf-8");
+    res.setHeader("Content-Disposition", `attachment; filename="contacts-${dateStr}.vcf"`);
+    res.send(vcards);
+  });
+
+  apiRouter.patch("/leads/:id/status", (req, res) => {
+    const leadId = Number(req.params.id);
+    const { status } = req.body as { status?: LeadStatus };
+    const allowed: LeadStatus[] = [
+      "HISTORY_CHAT",
+      "NEW_LEAD",
+      "ASKING",
+      "INTERESTED",
+      "CLOSING",
+      "ORDERED",
+      "NEED_HUMAN",
+      "CRM_NEED_HUMAN",
+    ];
+    if (!status || !allowed.includes(status)) {
+      res.status(400).json({ error: "Status funnel tidak valid" });
+      return;
+    }
+    const lead = leadRepo.findById(leadId);
+    if (!lead) {
+      res.status(404).json({ error: "Lead tidak ditemukan" });
+      return;
+    }
+    leadRepo.updateStatus(leadId, status);
+    void applyAutoLabelRules(leadId, "on_status", { status });
+    const updated = leadRepo.findById(leadId);
+    if (updated) {
+      io.emit("lead:updated", { accountId: updated.account_id, lead: updated });
+    }
+    res.json({ lead: updated });
+  });
+
+  apiRouter.patch("/leads/:id/name", (req, res) => {
+    const leadId = Number(req.params.id);
+    const { name } = req.body as { name?: string };
+    const lead = leadRepo.findById(leadId);
+    if (!lead) {
+      res.status(404).json({ error: "Prospek tidak ditemukan" });
+      return;
+    }
+    const updated = leadRepo.updateCustomName(leadId, name ?? null);
+    if (updated) {
+      io.emit("lead:updated", { accountId: updated.account_id, lead: updated });
+      io.emit("crm:updated", { accountId: updated.account_id, leadId });
+      if (updated.custom_name) {
+        void maybeAutoSaveLeadContact(leadId, "on_name_known", {
+          overrideName: updated.custom_name,
+          io,
+        });
+      }
+    }
+    res.json({ lead: updated });
+  });
+
+  apiRouter.get("/leads/:id/profile", (req, res) => {
+    const leadId = Number(req.params.id);
+    const detail = leadRepo.getCustomerDetail(leadId);
+    if (!detail) {
+      res.status(404).json({ error: "Kontak tidak ditemukan" });
+      return;
+    }
+    res.json(detail);
+  });
+
+  apiRouter.patch("/leads/:id/profile", (req, res) => {
+    const leadId = Number(req.params.id);
+    const body = req.body as {
+      custom_name?: string | null;
+      phone?: string;
+      address?: string | null;
+      city?: string | null;
+      email?: string | null;
+      notes?: string | null;
+      shareloc_url?: string | null;
+    };
+    const updated = leadRepo.updateProfile(leadId, body);
+    if (!updated) {
+      res.status(404).json({ error: "Kontak tidak ditemukan" });
+      return;
+    }
+    io.emit("lead:updated", { accountId: updated.account_id, lead: updated });
+    io.emit("crm:updated", { accountId: updated.account_id, leadId });
+    res.json({ lead: updated });
+  });
+
+  apiRouter.post("/leads/:id/save-contact", async (req, res) => {
+    const leadId = Number(req.params.id);
+    try {
+      const result = await syncLeadToWhatsAppContact(leadId, { io });
+      res.json({ ok: true, ...result });
+    } catch (err) {
+      res.status(400).json({
+        error: err instanceof Error ? err.message : "Gagal menyimpan kontak ke WhatsApp",
+      });
+    }
+  });
+
+  apiRouter.delete("/leads/:id", (req, res) => {
+    const leadId = Number(req.params.id);
+    const existingLead = leadRepo.findById(leadId);
+    const deleted = leadRepo.deleteById(leadId);
+    if (!deleted) {
+      res.status(404).json({ error: "Prospek tidak ditemukan" });
+      return;
+    }
+    io.emit("lead:deleted", { accountId: existingLead?.account_id ?? 1, leadId });
+    res.json({ ok: true, leadId });
+  });
+
+  // === WA Labels / Daftar ===
+  apiRouter.get("/labels", (req, res) => {
+    const accountId = parseAccountId(req);
+    res.json({ labels: labelRepo.listActive(accountId) });
+  });
+
+  apiRouter.post("/labels/sync", async (req, res) => {
+    const accountId = parseAccountId(req);
+    try {
+      const labels = await resyncWaLabels(accountId);
+      io.emit("labels:updated", { accountId, labels });
+      res.json({ ok: true, labels });
+    } catch (err) {
+      res.status(400).json({
+        error: err instanceof Error ? err.message : "Gagal sinkronisasi daftar dari WA",
+      });
+    }
+  });
+
+  apiRouter.post("/labels", async (req, res) => {
+    const accountId = parseAccountId(req);
+    const { name, color } = req.body as { name?: string; color?: number };
+    const cleanName = name?.trim();
+    if (!cleanName) {
+      res.status(400).json({ error: "Nama daftar wajib diisi" });
+      return;
+    }
+    try {
+      const label = await syncCreateOrUpdateWaLabel(
+        {
+          name: cleanName,
+          color: color ?? 0,
+        },
+        accountId
+      );
+      io.emit("labels:updated", { accountId, labels: labelRepo.listActive(accountId) });
+      res.json({ label });
+    } catch (err) {
+      res.status(500).json({
+        error: err instanceof Error ? err.message : "Gagal membuat daftar WA",
+      });
+    }
+  });
+
+  apiRouter.put("/labels/:id", async (req, res) => {
+    const accountId = parseAccountId(req);
+    const { id } = req.params;
+    const { name, color } = req.body as { name?: string; color?: number };
+    const existing = labelRepo.findById(id, accountId);
+    if (!existing) {
+      res.status(404).json({ error: "Daftar tidak ditemukan" });
+      return;
+    }
+    try {
+      const label = await syncCreateOrUpdateWaLabel(
+        {
+          id,
+          name: name?.trim() || existing.name,
+          color: color ?? existing.color,
+        },
+        accountId
+      );
+      io.emit("labels:updated", { accountId, labels: labelRepo.listActive(accountId) });
+      res.json({ label });
+    } catch (err) {
+      res.status(500).json({
+        error: err instanceof Error ? err.message : "Gagal mengubah daftar WA",
+      });
+    }
+  });
+
+  apiRouter.delete("/labels/:id", async (req, res) => {
+    const accountId = parseAccountId(req);
+    const { id } = req.params;
+    const existing = labelRepo.findById(id, accountId);
+    if (!existing) {
+      res.status(404).json({ error: "Daftar tidak ditemukan" });
+      return;
+    }
+    try {
+      await syncDeleteWaLabel(existing, accountId);
+      io.emit("labels:updated", { accountId, labels: labelRepo.listActive(accountId) });
+      res.json({ ok: true });
+    } catch (err) {
+      res.status(500).json({
+        error: err instanceof Error ? err.message : "Gagal menghapus daftar WA",
+      });
+    }
+  });
+
+  apiRouter.post("/leads/:id/labels", async (req, res) => {
+    const leadId = Number(req.params.id);
+    const { labelId, assign } = req.body as { labelId?: string; assign?: boolean };
+    const lead = leadRepo.findById(leadId);
+    if (!lead || !labelId) {
+      res.status(404).json({ error: "Prospek atau daftar tidak ditemukan" });
+      return;
+    }
+    const accountId = lead.account_id ?? 1;
+    try {
+      const labels = await syncAssignChatLabel(lead.jid, lead.id, labelId, Boolean(assign), false, accountId);
+      const updatedLead = leadRepo.findById(lead.id);
+      if (updatedLead) {
+        io.emit("lead:updated", { accountId, lead: { ...updatedLead, labels } });
+      }
+      io.emit("crm:updated", { accountId, phone: lead.phone });
+      res.json({ ok: true, labels });
+    } catch (err) {
+      res.status(500).json({
+        error: err instanceof Error ? err.message : "Gagal memperbarui daftar chat WA",
+      });
+    }
+  });
+
+  apiRouter.get("/leads/:id/messages", (req, res) => {
+    const leadId = Number(req.params.id);
+    const lead = leadRepo.findById(leadId);
+    if (!lead) {
+      res.status(404).json({ error: "Lead tidak ditemukan" });
+      return;
+    }
+    res.json({ lead, messages: messageRepo.listByLeadId(leadId) });
+  });
+
+  apiRouter.post("/leads/:id/reply", async (req, res) => {
+    const leadId = Number(req.params.id);
+    const lead = leadRepo.findById(leadId);
+    if (!lead) {
+      res.status(404).json({ error: "Lead tidak ditemukan" });
+      return;
+    }
+
+    const { content } = req.body as { content?: string };
+    const text = content?.trim();
+    if (!text) {
+      res.status(400).json({ error: "Pesan tidak boleh kosong" });
+      return;
+    }
+
+    const accountId = lead.account_id ?? 1;
+    try {
+      const waMessageId = await sendWhatsAppText(lead.jid, text, false, accountId);
+      const savedMsg = messageRepo.create({
+        accountId,
+        leadId: lead.id,
+        waMessageId,
+        senderType: "admin",
+        content: text,
+      });
+
+      const pauseMinutes = settingsRepo.getAutoPauseMinutes(accountId);
+      leadRepo.resolveCrmNeedHumanAfterReply(lead.id);
+      const updatedLead = leadRepo.setPaused(lead.id, true, pauseMinutes) ?? lead;
+
+      io.emit("chat:message", { accountId, leadId: lead.id, message: savedMsg });
+      io.emit("lead:updated", { accountId, lead: updatedLead });
+
+      res.json({ ok: true, message: savedMsg, lead: updatedLead });
+    } catch (err) {
+      res.status(500).json({
+        error: err instanceof Error ? err.message : "Gagal mengirim pesan WhatsApp",
+      });
+    }
+  });
+
+  apiRouter.post("/leads/:id/send-image", uploadImage.single("image"), async (req, res) => {
+    const leadId = Number(req.params.id);
+    const lead = leadRepo.findById(leadId);
+    if (!lead) {
+      res.status(404).json({ error: "Prospek tidak ditemukan" });
+      return;
+    }
+
+    const file = req.file;
+    if (!file || !file.mimetype.startsWith("image/")) {
+      res.status(400).json({ error: "File gambar wajib dilampirkan" });
+      return;
+    }
+
+    const caption = typeof req.body?.caption === "string" ? req.body.caption.trim() : "";
+    const accountId = lead.account_id ?? 1;
+
+    try {
+      const waMessageId = await sendWhatsAppImage(lead.jid, file.buffer, caption, accountId);
+      const mediaUrl = saveOutgoingMediaBuffer(file.buffer, file.mimetype, file.originalname);
+      const savedMsg = messageRepo.create({
+        accountId,
+        leadId: lead.id,
+        waMessageId,
+        senderType: "admin",
+        messageType: "image",
+        content: caption || "📷 Foto",
+        mediaUrl,
+        mediaMime: file.mimetype,
+        mediaName: file.originalname,
+      });
+
+      const pauseMinutes = settingsRepo.getAutoPauseMinutes(accountId);
+      leadRepo.resolveCrmNeedHumanAfterReply(lead.id);
+      const updatedLead = leadRepo.setPaused(lead.id, true, pauseMinutes) ?? lead;
+
+      io.emit("chat:message", { accountId, leadId: lead.id, message: savedMsg });
+      io.emit("lead:updated", { accountId, lead: updatedLead });
+
+      res.json({ ok: true, message: savedMsg, lead: updatedLead });
+    } catch (err) {
+      res.status(500).json({
+        error: err instanceof Error ? err.message : "Gagal mengirim gambar WhatsApp",
+      });
+    }
+  });
+
+  apiRouter.post("/leads/:id/toggle-pause", (req, res) => {
+    const leadId = Number(req.params.id);
+    const lead = leadRepo.findById(leadId);
+    if (!lead) {
+      res.status(404).json({ error: "Lead tidak ditemukan" });
+      return;
+    }
+    const nextPaused = !leadRepo.isCurrentlyPaused(lead);
+    const updated = leadRepo.setPaused(leadId, nextPaused);
+    if (updated) {
+      io.emit("lead:updated", { accountId: updated.account_id, lead: updated });
+    }
+    res.json({ lead: updated });
+  });
+
+  apiRouter.get("/orders", (req, res) => {
+    const q = req.query as Record<string, string | undefined>;
+    const accountId = parseAccountId(req);
+    const result = orderRepo.query({
+      accountId,
+      search: q.search,
+      status: q.status,
+      dateRange: (q.dateRange as "today" | "7d" | "30d" | "all" | "custom") ?? "all",
+      startDate: q.startDate,
+      endDate: q.endDate,
+      page: q.page ? Number(q.page) : 1,
+      limit: q.limit ? Number(q.limit) : 100,
+    });
+    res.json(result);
+  });
+
+  apiRouter.get("/orders/export", (req, res) => {
+    const q = req.query as Record<string, string | undefined>;
+    const accountId = parseAccountId(req);
+    const csv = orderRepo.exportCsv({
+      accountId,
+      search: q.search,
+      status: q.status,
+      dateRange: (q.dateRange as "today" | "7d" | "30d" | "all" | "custom") ?? "all",
+      startDate: q.startDate,
+      endDate: q.endDate,
+    });
+    const dateStr = new Date().toISOString().slice(0, 10);
+    res.setHeader("Content-Type", "text/csv; charset=utf-8");
+    res.setHeader("Content-Disposition", `attachment; filename="orders-${dateStr}.csv"`);
+    res.send(csv);
+  });
+
+  apiRouter.patch("/orders/:id", (req, res) => {
+    const orderId = Number(req.params.id);
+    const { status } = req.body as { status?: OrderStatus };
+    if (!status || !["PENDING", "CONFIRMED", "CANCELLED"].includes(status)) {
+      res.status(400).json({ error: "Status order tidak valid" });
+      return;
+    }
+    const updated = orderRepo.updateStatus(orderId, status);
+    if (!updated) {
+      res.status(404).json({ error: "Order tidak ditemukan" });
+      return;
+    }
+    io.emit("order:updated", { accountId: updated.account_id, order: updated });
+    res.json({ order: updated });
+  });
+
+}

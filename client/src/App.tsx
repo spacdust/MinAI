@@ -1,17 +1,33 @@
-import { useEffect, useRef, useState } from "react";
+import { Suspense, lazy, useEffect, useRef, useState } from "react";
+import { Loader2 } from "lucide-react";
 import { HistorySyncBanner, type HistorySyncBannerData } from "@/components/HistorySyncBanner";
 import { Sidebar } from "@/components/Sidebar";
 import { TopBar } from "@/components/TopBar";
 import { ToastProvider, useToast } from "@/components/ui/toast";
 import { getSocket } from "@/lib/socket";
-import { InboxPage } from "@/pages/InboxPage";
-import { FollowUpPage } from "@/pages/FollowUpPage";
-import { KnowledgePage } from "@/pages/KnowledgePage";
-import { LeadsOrdersPage } from "@/pages/LeadsOrdersPage";
-import { CrmPage } from "@/pages/CrmPage";
-import { OverviewPage } from "@/pages/OverviewPage";
-import { SettingsPage } from "@/pages/SettingsPage";
 import { api, getActiveAccountId, setActiveAccountId } from "@/services/api";
+
+const OverviewPage = lazy(() =>
+  import("@/pages/OverviewPage").then((m) => ({ default: m.OverviewPage }))
+);
+const InboxPage = lazy(() =>
+  import("@/pages/InboxPage").then((m) => ({ default: m.InboxPage }))
+);
+const LeadsOrdersPage = lazy(() =>
+  import("@/pages/LeadsOrdersPage").then((m) => ({ default: m.LeadsOrdersPage }))
+);
+const FollowUpPage = lazy(() =>
+  import("@/pages/FollowUpPage").then((m) => ({ default: m.FollowUpPage }))
+);
+const CrmPage = lazy(() =>
+  import("@/pages/CrmPage").then((m) => ({ default: m.CrmPage }))
+);
+const KnowledgePage = lazy(() =>
+  import("@/pages/KnowledgePage").then((m) => ({ default: m.KnowledgePage }))
+);
+const SettingsPage = lazy(() =>
+  import("@/pages/SettingsPage").then((m) => ({ default: m.SettingsPage }))
+);
 import type {
   Account,
   CrmContact,
@@ -682,6 +698,14 @@ function DashboardShell() {
         />
 
         <main className="min-w-0 flex-1 overflow-y-auto overflow-x-hidden p-3 sm:p-5 lg:p-6">
+          <Suspense
+            fallback={
+              <div className="flex min-h-[240px] items-center justify-center gap-2 text-xs text-muted-foreground">
+                <Loader2 className="h-4 w-4 animate-spin text-primary" />
+                Memuat halaman...
+              </div>
+            }
+          >
           <div key={activeAccountId} className="animate-account-switch">
           {visitedTabs.has("overview") && (
             <div className={activeTab === "overview" ? "animate-page-enter" : "hidden"}>
@@ -792,6 +816,7 @@ function DashboardShell() {
             </div>
           )}
           </div>
+          </Suspense>
         </main>
       </div>
     </div>

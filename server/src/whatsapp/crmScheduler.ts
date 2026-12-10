@@ -5,6 +5,7 @@ import { env } from "../config/env.js";
 import { accountRepo, automationLogRepo, crmRepo, labelRepo, leadRepo, messageRepo, settingsRepo } from "../database/repositories.js";
 import { generateCrmMessage } from "../llm/deepseek.js";
 import { logger } from "../utils/logger.js";
+import { notifyAccountAdmins } from "./adminNotify.js";
 import { applyAutoLabelRules } from "./autoLabeler.js";
 import { getWaState, sendWhatsAppImage, sendWhatsAppText, syncAssignChatLabel } from "./client.js";
 import { enqueueCrm } from "./sendQueue.js";
@@ -100,7 +101,47 @@ export async function sendCrmLayerToContact(
       text = generated.text;
       tokensUsed = generated.tokensUsed;
     } catch (aiErr) {
-      logger.warn({ aiErr, contactId: fresh.id, day: rule.delayDays }, "AI CRM message failed, using fallback");
+      const errorAction = settingsRepo.get("crm_ai_error_action", accountId) || "crm_need_human";
+      if (errorAction === "crm_need_human") {
+        logger.warn(
+          { aiErr, accountId, contactId: fresh.id, day: rule.delayDays },
+          "AI CRM failed, escalating to CRM_NEED_HUMAN without sending template"
+        );
+        if (linkedLead) {
+          leadRepo.updateStatus(linkedLead.id, "CRM_NEED_HUMAN");
+          const pausedLead =
+            leadRepo.setPaused(linkedLead.id, true) ?? leadRepo.findById(linkedLead.id);
+          if (pausedLead) {
+            io.emit("lead:updated", {
+              accountId,
+              lead: { ...pausedLead, labels: labelRepo.getForLead(pausedLead.id) },
+            });
+          }
+          io.emit("bot:escalation", {
+            accountId,
+            leadId: linkedLead.id,
+            phone: cleanPhone,
+            reason: "AI CRM gagal menghasilkan pesan (dialihkan ke CRM Butuh Admin).",
+          });
+        } else {
+          const pausedCrm = crmRepo.update(fresh.id, { crm_enabled: false });
+          if (pausedCrm) {
+            io.emit("crm:updated", { accountId, contact: pausedCrm });
+          }
+        }
+        notifyAccountAdmins(
+          accountId,
+          "admin_notify_template_escalation",
+          {
+            nama: displayName,
+            phone: cleanPhone,
+            alasan: "AI CRM gagal menghasilkan pesan (otomatis masuk CRM Butuh Admin).",
+          },
+          "crm ai error"
+        );
+        return;
+      }
+      logger.warn({ aiErr, contactId: fresh.id, day: rule.delayDays }, "AI CRM message failed, using template fallback");
       const fallbackTpl = settingsRepo.get("crm_ai_fallback_message", accountId);
       text = (
         fallbackTpl || "Halo Kak {nama} 😊 Apa kabar? Ada yang bisa kami bantu hari ini?"

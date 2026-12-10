@@ -1,0 +1,415 @@
+import type { FormEvent } from "react";
+import { createPortal } from "react-dom";
+import { Check, ExternalLink, Loader2, MapPin, Package, Save, UserCheck, UserPlus, X } from "lucide-react";
+import { LeadAvatar } from "@/components/LeadAvatar";
+import { Badge } from "@/components/ui/badge";
+import { Button } from "@/components/ui/button";
+import { Input } from "@/components/ui/input";
+import { Textarea } from "@/components/ui/textarea";
+import type { Lead, Order } from "@/types";
+import { LEAD_STATUS_LABELS, ORDER_STATUS_LABELS } from "@/utils/labels";
+
+interface LeadProfileModalProps {
+  selectedLead: Lead | null;
+  setSelectedLead: (lead: Lead | null) => void;
+  confirmSingleSaveLead: Lead | null;
+  setConfirmSingleSaveLead: (lead: Lead | null) => void;
+  detailOrders: Order[];
+  detailMsgCount: number;
+  loadingDetail: boolean;
+  savingProfile: boolean;
+  savingLeadId: number | null;
+  formName: string;
+  setFormName: (v: string) => void;
+  formPhone: string;
+  setFormPhone: (v: string) => void;
+  formCity: string;
+  setFormCity: (v: string) => void;
+  formEmail: string;
+  setFormEmail: (v: string) => void;
+  formAddress: string;
+  setFormAddress: (v: string) => void;
+  formNotes: string;
+  setFormNotes: (v: string) => void;
+  formShareloc: string;
+  setFormShareloc: (v: string) => void;
+  handleSaveProfile: (e: FormEvent) => Promise<void>;
+  handleSaveContact: (leadId: number) => Promise<void>;
+  confirmBulkSaveOpen: boolean;
+  setConfirmBulkSaveOpen: (v: boolean) => void;
+  bulkSaving: boolean;
+  selectedIds: number[];
+  handleBulkSaveContacts: () => Promise<void>;
+}
+
+export function LeadProfileModal({
+  selectedLead,
+  setSelectedLead,
+  confirmSingleSaveLead,
+  setConfirmSingleSaveLead,
+  detailOrders,
+  detailMsgCount,
+  loadingDetail,
+  savingProfile,
+  savingLeadId,
+  formName,
+  setFormName,
+  formPhone,
+  setFormPhone,
+  formCity,
+  setFormCity,
+  formEmail,
+  setFormEmail,
+  formAddress,
+  setFormAddress,
+  formNotes,
+  setFormNotes,
+  formShareloc,
+  setFormShareloc,
+  handleSaveProfile,
+  handleSaveContact,
+  confirmBulkSaveOpen,
+  setConfirmBulkSaveOpen,
+  bulkSaving,
+  selectedIds,
+  handleBulkSaveContacts,
+}: LeadProfileModalProps) {
+  return (
+    <>
+      {/* Modal Detail Profil Lengkap Customer */}
+      {selectedLead &&
+        createPortal(
+          <div
+            className="fixed inset-0 z-50 flex items-center justify-center bg-black/50 p-4 backdrop-blur-[2px]"
+            onClick={() => setSelectedLead(null)}
+          >
+            <div
+              className="max-h-[90vh] w-full max-w-2xl overflow-y-auto rounded-xl border border-border bg-background p-5 text-foreground shadow-2xl"
+              onClick={(e) => e.stopPropagation()}
+            >
+            <div className="flex items-start justify-between gap-3 border-b border-border pb-4">
+              <div className="flex items-center gap-3">
+                <LeadAvatar
+                  name={selectedLead.custom_name || selectedLead.push_name || selectedLead.phone}
+                  avatarUrl={selectedLead.avatar_url}
+                  size="md"
+                />
+                <div>
+                  <h3 className="text-base font-semibold">
+                    {selectedLead.custom_name || selectedLead.push_name || selectedLead.phone}
+                  </h3>
+                  <div className="mt-0.5 flex flex-wrap items-center gap-1.5 text-xs text-muted-foreground">
+                    <span className="font-mono">{selectedLead.phone}</span>
+                    <Badge variant="outline" className="text-[10px]">
+                      {LEAD_STATUS_LABELS[selectedLead.status]}
+                    </Badge>
+                    <Badge
+                      variant={selectedLead.is_paused ? "destructive" : "secondary"}
+                      className="text-[10px]"
+                    >
+                      {selectedLead.is_paused ? "Dijeda" : "AI Aktif"}
+                    </Badge>
+                  </div>
+                </div>
+              </div>
+
+              <div className="flex items-center gap-2">
+                <Button
+                  type="button"
+                  size="sm"
+                  variant={selectedLead.contact_saved_at ? "secondary" : "outline"}
+                  disabled={savingLeadId === selectedLead.id}
+                  onClick={() => setConfirmSingleSaveLead(selectedLead)}
+                  className="h-8 text-xs"
+                >
+                  {selectedLead.contact_saved_at ? (
+                    <>
+                      <Check className="h-3.5 w-3.5 text-emerald-600" />
+                      Tersimpan
+                    </>
+                  ) : (
+                    <>
+                      <UserPlus className="h-3.5 w-3.5" />
+                      Simpan WA
+                    </>
+                  )}
+                </Button>
+                <button
+                  type="button"
+                  aria-label="Tutup modal"
+                  onClick={() => setSelectedLead(null)}
+                  className="rounded-md p-1.5 text-muted-foreground hover:bg-secondary hover:text-foreground"
+                >
+                  <X className="h-4 w-4" />
+                </button>
+              </div>
+            </div>
+
+            <form onSubmit={handleSaveProfile} className="mt-4 space-y-3">
+              <div className="grid gap-3 sm:grid-cols-2">
+                <div className="space-y-1">
+                  <label className="text-xs font-medium">Nama Lengkap Pelanggan</label>
+                  <Input
+                    value={formName}
+                    onChange={(e) => setFormName(e.target.value)}
+                    placeholder="Contoh: Budi Santoso"
+                    className="h-8 text-xs"
+                  />
+                </div>
+                <div className="space-y-1">
+                  <label className="text-xs font-medium">No. WhatsApp</label>
+                  <Input
+                    value={formPhone}
+                    onChange={(e) => setFormPhone(e.target.value)}
+                    placeholder="628123456789"
+                    className="h-8 font-mono text-xs"
+                  />
+                </div>
+                <div className="space-y-1">
+                  <label className="text-xs font-medium">Kota / Area</label>
+                  <Input
+                    value={formCity}
+                    onChange={(e) => setFormCity(e.target.value)}
+                    placeholder="Contoh: Jakarta Pusat"
+                    className="h-8 text-xs"
+                  />
+                </div>
+                <div className="space-y-1">
+                  <label className="text-xs font-medium">Email (Opsional)</label>
+                  <Input
+                    type="email"
+                    value={formEmail}
+                    onChange={(e) => setFormEmail(e.target.value)}
+                    placeholder="customer@email.com"
+                    className="h-8 text-xs"
+                  />
+                </div>
+              </div>
+
+              <div className="space-y-1">
+                <label className="text-xs font-medium">Alamat Lengkap Pengiriman</label>
+                <textarea
+                  rows={2}
+                  value={formAddress}
+                  onChange={(e) => setFormAddress(e.target.value)}
+                  placeholder="Jl. Contoh No. 123, Kecamatan, Kota, Kode Pos..."
+                  className="flex w-full rounded-md border border-input bg-background px-3 py-2 text-xs focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring"
+                />
+              </div>
+
+              <div className="space-y-1">
+                <label className="text-xs font-medium">Link Sharelok / Google Maps</label>
+                <div className="flex gap-2">
+                  <Input
+                    value={formShareloc}
+                    onChange={(e) => setFormShareloc(e.target.value)}
+                    placeholder="https://maps.google.com/?q=..."
+                    className="h-8 flex-1 text-xs"
+                  />
+                  {formShareloc.trim() && (
+                    <a
+                      href={formShareloc.trim()}
+                      target="_blank"
+                      rel="noreferrer"
+                      className="inline-flex h-8 shrink-0 items-center gap-1 rounded-md border border-input bg-secondary/50 px-2.5 text-xs font-medium hover:bg-secondary"
+                    >
+                      <ExternalLink className="h-3.5 w-3.5" />
+                      Buka Maps
+                    </a>
+                  )}
+                </div>
+              </div>
+
+              <div className="space-y-1">
+                <label className="text-xs font-medium">Catatan Admin / Preferensi Customer</label>
+                <textarea
+                  rows={2}
+                  value={formNotes}
+                  onChange={(e) => setFormNotes(e.target.value)}
+                  placeholder="Misal: Pelanggan langganan COD, suka varian manis, patokan rumah..."
+                  className="flex w-full rounded-md border border-input bg-background px-3 py-2 text-xs focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring"
+                />
+              </div>
+
+              <div className="flex items-center justify-between pt-1">
+                <div className="text-[11px] text-muted-foreground">
+                  Sumber: <span className="font-medium text-foreground">{selectedLead.ad_title || selectedLead.ad_source || "Organik / Langsung"}</span>
+                  {" "}&bull;{" "}
+                  Total Chat: <span className="font-medium text-foreground">{detailMsgCount}</span> pesan
+                </div>
+                <Button type="submit" size="sm" disabled={savingProfile}>
+                  {savingProfile ? (
+                    <Loader2 className="h-3.5 w-3.5 animate-spin" />
+                  ) : (
+                    <Save className="h-3.5 w-3.5" />
+                  )}
+                  {savingProfile ? "Menyimpan..." : "Simpan Profil"}
+                </Button>
+              </div>
+            </form>
+
+            {/* Riwayat Pesanan Customer */}
+            <div className="mt-5 border-t border-border pt-4">
+              <div className="mb-2 flex items-center gap-1.5 text-xs font-semibold">
+                <Package className="h-3.5 w-3.5 text-primary" />
+                Riwayat Pesanan ({detailOrders.length})
+              </div>
+              {loadingDetail ? (
+                <div className="flex items-center gap-2 py-4 text-xs text-muted-foreground">
+                  <Loader2 className="h-3.5 w-3.5 animate-spin" /> Memuat riwayat pesanan...
+                </div>
+              ) : detailOrders.length === 0 ? (
+                <p className="rounded-md border border-dashed border-border py-4 text-center text-xs text-muted-foreground">
+                  Belum ada pesanan tercatat untuk customer ini.
+                </p>
+              ) : (
+                <div className="space-y-2">
+                  {detailOrders.map((ord) => (
+                    <div
+                      key={ord.id}
+                      className="rounded-lg border border-border bg-secondary/20 p-2.5 text-xs"
+                    >
+                      <div className="flex items-center justify-between gap-2">
+                        <span className="font-medium">{ord.items_summary}</span>
+                        <Badge
+                          variant={ord.status === "CONFIRMED" ? "default" : "outline"}
+                          className={
+                            ord.status === "CONFIRMED"
+                              ? "bg-emerald-600 text-[10px] text-white"
+                              : ord.status === "CANCELLED"
+                                ? "border-rose-300 bg-rose-50 text-[10px] text-rose-700 dark:border-rose-800 dark:bg-rose-950/40 dark:text-rose-300"
+                                : "border-amber-300 bg-amber-50 text-[10px] text-amber-700 dark:border-amber-800 dark:bg-amber-950/40 dark:text-amber-300"
+                          }
+                        >
+                          {ORDER_STATUS_LABELS[ord.status] ?? ord.status}
+                        </Badge>
+                      </div>
+                      <p className="mt-1 text-[11px] text-muted-foreground">
+                        {ord.address}
+                      </p>
+                      <p className="mt-0.5 text-[10px] text-muted-foreground">
+                        {new Date(
+                          ord.created_at.includes("T") ? ord.created_at : `${ord.created_at}Z`
+                        ).toLocaleString("id-ID")}
+                      </p>
+                    </div>
+                  ))}
+                </div>
+              )}
+            </div>
+          </div>
+        </div>,
+          document.body
+        )}
+
+      {/* Modal Konfirmasi Simpan Massal ke WA */}
+      {confirmBulkSaveOpen &&
+        createPortal(
+          <div
+            className="fixed inset-0 z-50 flex items-center justify-center bg-black/50 p-4 backdrop-blur-[2px]"
+            onClick={() => !bulkSaving && setConfirmBulkSaveOpen(false)}
+          >
+            <div
+              className="w-full max-w-sm rounded-xl border border-border bg-card p-5 text-card-foreground shadow-xl"
+              onClick={(e) => e.stopPropagation()}
+            >
+              <div className="flex items-start gap-3">
+                <div className="rounded-full bg-primary/10 p-2 text-primary">
+                  <UserPlus className="h-5 w-5" />
+                </div>
+                <div className="space-y-1">
+                  <h4 className="text-sm font-semibold">Simpan {selectedIds.length} Kontak ke WhatsApp?</h4>
+                  <p className="text-xs text-muted-foreground">
+                    Sebanyak <span className="font-semibold text-foreground">{selectedIds.length} kontak</span>{" "}
+                    yang dipilih akan disimpan ke buku kontak WhatsApp perangkat utama sesuai format penamaan di Pengaturan.
+                  </p>
+                </div>
+              </div>
+              <div className="mt-5 flex justify-end gap-2">
+                <Button
+                  type="button"
+                  size="sm"
+                  variant="outline"
+                  disabled={bulkSaving}
+                  onClick={() => setConfirmBulkSaveOpen(false)}
+                >
+                  Batal
+                </Button>
+                <Button
+                  type="button"
+                  size="sm"
+                  disabled={bulkSaving}
+                  onClick={async () => {
+                    await handleBulkSaveContacts();
+                    setConfirmBulkSaveOpen(false);
+                  }}
+                >
+                  {bulkSaving ? "Menyimpan..." : "Ya, Simpan ke WA"}
+                </Button>
+              </div>
+            </div>
+          </div>,
+          document.body
+        )}
+
+      {/* Modal Konfirmasi Simpan 1 Kontak dari Detail Profil */}
+      {confirmSingleSaveLead &&
+        createPortal(
+          <div
+            className="fixed inset-0 z-[60] flex items-center justify-center bg-black/50 p-4 backdrop-blur-[2px]"
+            onClick={() => savingLeadId === null && setConfirmSingleSaveLead(null)}
+          >
+            <div
+              className="w-full max-w-sm rounded-xl border border-border bg-card p-5 text-card-foreground shadow-xl"
+              onClick={(e) => e.stopPropagation()}
+            >
+              <div className="flex items-start gap-3">
+                <div className="rounded-full bg-primary/10 p-2 text-primary">
+                  <UserPlus className="h-5 w-5" />
+                </div>
+                <div className="space-y-1">
+                  <h4 className="text-sm font-semibold">
+                    {confirmSingleSaveLead.contact_saved_at
+                      ? "Perbarui Kontak di WhatsApp?"
+                      : "Simpan Kontak ke WhatsApp?"}
+                  </h4>
+                  <p className="text-xs text-muted-foreground">
+                    Kontak{" "}
+                    <span className="font-semibold text-foreground">
+                      {confirmSingleSaveLead.custom_name ||
+                        confirmSingleSaveLead.push_name ||
+                        confirmSingleSaveLead.phone}
+                    </span>{" "}
+                    (<span className="font-mono">{confirmSingleSaveLead.phone}</span>) akan disimpan ke buku kontak WhatsApp perangkat utama.
+                  </p>
+                </div>
+              </div>
+              <div className="mt-5 flex justify-end gap-2">
+                <Button
+                  type="button"
+                  size="sm"
+                  variant="outline"
+                  disabled={savingLeadId === confirmSingleSaveLead.id}
+                  onClick={() => setConfirmSingleSaveLead(null)}
+                >
+                  Batal
+                </Button>
+                <Button
+                  type="button"
+                  size="sm"
+                  disabled={savingLeadId === confirmSingleSaveLead.id}
+                  onClick={async () => {
+                    await handleSaveContact(confirmSingleSaveLead.id);
+                    setConfirmSingleSaveLead(null);
+                  }}
+                >
+                  {savingLeadId === confirmSingleSaveLead.id ? "Menyimpan..." : "Ya, Simpan ke WA"}
+                </Button>
+              </div>
+            </div>
+          </div>,
+          document.body
+        )}
+    </>
+  );
+}

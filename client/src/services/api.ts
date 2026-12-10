@@ -405,16 +405,24 @@ export const api = {
       method: "POST",
       body: JSON.stringify({ accountId: activeAccountId, ids, crm_step }),
     }),
-  deleteCrmContact: (id: number) =>
-    requestJson<{ ok: boolean; id: number }>(`/api/crm/contacts/${id}`, {
-      method: "DELETE",
+  bulkUnenrollCrmContacts: (ids: number[], removeLabel = true) =>
+    requestJson<{ ok: boolean; deleted: number }>("/api/crm/contacts/bulk-unenroll", {
+      method: "POST",
+      body: JSON.stringify({ accountId: activeAccountId, ids, removeLabel }),
     }),
+  deleteCrmContact: (id: number, removeLabel = true) =>
+    requestJson<{ ok: boolean; id: number; deleted?: number }>(
+      `/api/crm/contacts/${id}?removeLabel=${removeLabel ? "true" : "false"}`,
+      {
+        method: "DELETE",
+      }
+    ),
   sendCrmContactNow: (id: number) =>
     requestJson<{ ok: boolean; contact: CrmContact }>(`/api/crm/contacts/${id}/send-now`, {
       method: "POST",
     }),
   testLlmChat: (payload: { message: string; adTitle?: string }) =>
-    requestJson<{ reply: string; tokensUsed: number; model: string }>(
+    requestJson<{ reply: string; tokensUsed: number; model: string; truncated?: boolean }>(
       withAccountQuery("/api/llm/test"),
       {
         method: "POST",

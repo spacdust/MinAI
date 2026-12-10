@@ -1,0 +1,184 @@
+import fs from "node:fs";
+import path from "node:path";
+import type { Router } from "express";
+import type { Server as SocketIOServer } from "socket.io";
+import { accountRepo, historySyncRepo, settingsRepo } from "../../database/repositories.js";
+import { deleteAccountKnowledge, initAccountKnowledge } from "../../knowledge/loader.js";
+import { getAllWaStates, getHistorySyncState, getWaState, logoutWhatsApp, requestPairingCode, startWhatsApp } from "../../whatsapp/client.js";
+import { getMediaDir } from "../../whatsapp/media.js";
+import { parseAccountId } from "./helpers.js";
+
+export function registerAccountsRoutes(apiRouter: Router, io: SocketIOServer): void {
+  apiRouter.get("/health", (_req, res) => {
+    res.json({
+      ok: true,
+      service: "minai-server",
+      timestamp: new Date().toISOString(),
+    });
+  });
+
+  apiRouter.get("/media/:filename", (req, res) => {
+    const safeName = path.basename(req.params.filename);
+    const fullPath = path.join(getMediaDir(), safeName);
+    if (!fs.existsSync(fullPath)) {
+      res.status(404).json({ error: "Media tidak ditemukan" });
+      return;
+    }
+    res.sendFile(fullPath);
+  });
+
+  // === Multi-Account WhatsApp Management ===
+  apiRouter.get("/accounts", (_req, res) => {
+    const accounts = accountRepo.list().map((acc) => ({
+      ...acc,
+      waState: getWaState(acc.id),
+    }));
+    res.json({ accounts });
+  });
+
+  apiRouter.post("/accounts", (req, res) => {
+    const { name, mode, copyFromAccountId } = req.body as {
+      name?: string;
+      mode?: "fresh" | "copy";
+      copyFromAccountId?: number;
+    };
+    const cleanName = name?.trim();
+    if (!cleanName) {
+      res.status(400).json({ error: "Nama akun wajib diisi" });
+      return;
+    }
+    const created = accountRepo.create(cleanName, {
+      mode: mode === "copy" ? "copy" : "fresh",
+      copyFromAccountId:
+        typeof copyFromAccountId === "number" && copyFromAccountId > 0
+          ? copyFromAccountId
+          : undefined,
+    });
+    initAccountKnowledge(created.id, {
+      mode: mode === "copy" ? "copy" : "fresh",
+      copyFromAccountId:
+        typeof copyFromAccountId === "number" && copyFromAccountId > 0
+          ? copyFromAccountId
+          : undefined,
+    });
+    void startWhatsApp(io, created.id);
+    const account = { ...created, waState: getWaState(created.id) };
+    io.emit("accounts:updated", {
+      accounts: accountRepo.list().map((acc) => ({ ...acc, waState: getWaState(acc.id) })),
+    });
+    res.json({ account });
+  });
+
+  apiRouter.patch("/accounts/:id", (req, res) => {
+    const id = Number(req.params.id);
+    const { name } = req.body as { name?: string };
+    if (!name?.trim()) {
+      res.status(400).json({ error: "Nama akun tidak boleh kosong" });
+      return;
+    }
+    const updated = accountRepo.rename(id, name);
+    if (!updated) {
+      res.status(404).json({ error: "Akun tidak ditemukan" });
+      return;
+    }
+    io.emit("accounts:updated", {
+      accounts: accountRepo.list().map((acc) => ({ ...acc, waState: getWaState(acc.id) })),
+    });
+    res.json({ account: { ...updated, waState: getWaState(updated.id) } });
+  });
+
+  apiRouter.post("/accounts/:id/copy-from", (req, res) => {
+    const targetId = Number(req.params.id);
+    const { sourceAccountId } = req.body as { sourceAccountId?: number };
+    const sourceId = Number(sourceAccountId);
+    if (!Number.isInteger(sourceId) || sourceId <= 0) {
+      res.status(400).json({ error: "Akun sumber tidak valid" });
+      return;
+    }
+    if (sourceId === targetId) {
+      res.status(400).json({ error: "Akun sumber dan tujuan tidak boleh sama" });
+      return;
+    }
+    try {
+      const copiedCount = accountRepo.copySettings(sourceId, targetId);
+      const settings = settingsRepo.getAll(targetId);
+      io.emit("settings:updated", { accountId: targetId, settings });
+      res.json({ ok: true, copiedCount, settings });
+    } catch (err) {
+      res.status(400).json({
+        error: err instanceof Error ? err.message : "Gagal menyalin pengaturan akun",
+      });
+    }
+  });
+
+  apiRouter.delete("/accounts/:id", async (req, res) => {
+    const id = Number(req.params.id);
+    try {
+      await logoutWhatsApp(id);
+      const ok = accountRepo.deleteById(id);
+      if (!ok) {
+        res.status(404).json({ error: "Akun tidak ditemukan" });
+        return;
+      }
+      deleteAccountKnowledge(id);
+      io.emit("accounts:updated", {
+        accounts: accountRepo.list().map((acc) => ({ ...acc, waState: getWaState(acc.id) })),
+      });
+      res.json({ ok: true, id });
+    } catch (err) {
+      res.status(400).json({
+        error: err instanceof Error ? err.message : "Gagal menghapus akun WhatsApp",
+      });
+    }
+  });
+
+  apiRouter.get("/whatsapp/statuses", (_req, res) => {
+    res.json({ states: getAllWaStates() });
+  });
+
+  apiRouter.get("/whatsapp/status", (req, res) => {
+    const accountId = parseAccountId(req);
+    res.json(getWaState(accountId));
+  });
+
+  apiRouter.get("/whatsapp/history-sync", (req, res) => {
+    const accountId = parseAccountId(req);
+    res.json(getHistorySyncState(accountId));
+  });
+
+  apiRouter.post("/whatsapp/connect", (req, res) => {
+    const accountId = parseAccountId(req);
+    void startWhatsApp(io, accountId, true);
+    res.json({ ok: true, accountId, status: getWaState(accountId).status });
+  });
+
+  apiRouter.post("/whatsapp/pairing-code", async (req, res) => {
+    const accountId = parseAccountId(req);
+    const { phone } = req.body as { phone?: string };
+    if (!phone?.trim()) {
+      res.status(400).json({ error: "Nomor WhatsApp wajib diisi" });
+      return;
+    }
+    try {
+      const code = await requestPairingCode(accountId, phone, io);
+      res.json({ ok: true, accountId, code });
+    } catch (err) {
+      res.status(400).json({
+        error: err instanceof Error ? err.message : "Gagal meminta Pairing Code WhatsApp",
+      });
+    }
+  });
+
+  apiRouter.post("/whatsapp/logout", async (req, res) => {
+    const accountId = parseAccountId(req);
+    const clearData = Boolean((req.body as { clearData?: boolean } | undefined)?.clearData);
+    await logoutWhatsApp(accountId);
+    if (clearData) {
+      const result = historySyncRepo.clearContactsAndChats(accountId);
+      io.emit("data:cleared", { accountId, scope: "contacts_chats" });
+      res.json({ ok: true, cleared: result });
+      return;
+    }
+    res.json({ ok: true });
+  });
+}

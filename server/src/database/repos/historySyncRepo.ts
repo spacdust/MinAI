@@ -1,0 +1,155 @@
+import { getDb } from "../db.js";
+import type { HistorySyncContactInput, HistorySyncMessageInput } from "./types.js";
+
+export const historySyncRepo = {
+  ingestChunk(
+    input: {
+      contacts: HistorySyncContactInput[];
+      messages: HistorySyncMessageInput[];
+    },
+    accountId = 1
+  ): { contactsSynced: number; messagesInserted: number } {
+    const db = getDb();
+    let contactsSynced = 0;
+    let messagesInserted = 0;
+
+    const findLeadStmt = db.prepare(
+      `SELECT id, jid, phone, push_name, custom_name, contact_saved_at, last_message_at
+       FROM leads
+       WHERE account_id = ? AND (jid = ? OR (? != '' AND phone = ?))
+       ORDER BY CASE WHEN jid = ? THEN 0 ELSE 1 END
+       LIMIT 1`
+    );
+    const insertLeadStmt = db.prepare(
+      `INSERT INTO leads (account_id, jid, phone, push_name, custom_name, contact_saved_at, status, is_paused, last_message_at)
+       VALUES (?, ?, ?, ?, ?, ?, 'HISTORY_CHAT', 1, ?)`
+    );
+    const updateLeadContactStmt = db.prepare(
+      `UPDATE leads
+       SET phone = CASE WHEN ? != '' AND (length(phone) < 8 OR length(phone) >= 15 OR phone = '') THEN ? ELSE phone END,
+           push_name = COALESCE(?, push_name),
+           custom_name = CASE
+             WHEN (custom_name IS NULL OR trim(custom_name) = '') AND ? IS NOT NULL AND trim(?) != '' THEN ?
+             ELSE custom_name
+           END,
+           contact_saved_at = CASE
+             WHEN ? = 1 AND contact_saved_at IS NULL THEN datetime('now')
+             ELSE contact_saved_at
+           END,
+           last_message_at = CASE
+             WHEN ? IS NOT NULL AND (last_message_at IS NULL OR ? > last_message_at) THEN ?
+             ELSE last_message_at
+           END
+       WHERE id = ?`
+    );
+    const checkMsgStmt = db.prepare(
+      `SELECT 1 FROM messages WHERE account_id = ? AND wa_message_id = ? LIMIT 1`
+    );
+    const insertMsgStmt = db.prepare(
+      `INSERT INTO messages (account_id, lead_id, wa_message_id, sender_type, message_type, content, tokens_used, created_at)
+       VALUES (?, ?, ?, ?, ?, ?, 0, ?)`
+    );
+    const updateLeadLastMsgStmt = db.prepare(
+      `UPDATE leads
+       SET last_message_at = CASE
+         WHEN last_message_at IS NULL OR ? > last_message_at THEN ?
+         ELSE last_message_at
+       END
+       WHERE id = ?`
+    );
+
+    db.exec("BEGIN");
+    try {
+      for (const c of input.contacts) {
+        if (!c.jid || !c.phone) continue;
+        const existing = findLeadStmt.get(accountId, c.jid, c.phone, c.phone, c.jid) as
+          | { id: number }
+          | undefined;
+        const cleanCustom = c.customName?.trim() || null;
+        const cleanPush = c.pushName?.trim() || null;
+        const savedFlag = c.contactSaved ? 1 : 0;
+
+        if (!existing) {
+          insertLeadStmt.run(
+            accountId,
+            c.jid,
+            c.phone,
+            cleanPush,
+            cleanCustom,
+            savedFlag ? new Date().toISOString().replace("T", " ").slice(0, 19) : null,
+            c.lastMessageAt ?? "1970-01-01 00:00:00"
+          );
+        } else {
+          updateLeadContactStmt.run(
+            c.phone,
+            c.phone,
+            cleanPush,
+            cleanCustom,
+            cleanCustom,
+            cleanCustom,
+            savedFlag,
+            c.lastMessageAt ?? null,
+            c.lastMessageAt ?? null,
+            c.lastMessageAt ?? null,
+            existing.id
+          );
+        }
+        contactsSynced += 1;
+      }
+
+      const sortedMessages = [...input.messages].sort((a, b) =>
+        a.createdAt.localeCompare(b.createdAt)
+      );
+
+      for (const m of sortedMessages) {
+        if (!m.jid || !m.phone || !m.waMessageId) continue;
+        if (checkMsgStmt.get(accountId, m.waMessageId)) continue;
+
+        let lead = findLeadStmt.get(accountId, m.jid, m.phone, m.phone, m.jid) as
+          | { id: number }
+          | undefined;
+
+        if (!lead) {
+          const info = insertLeadStmt.run(accountId, m.jid, m.phone, null, null, null, m.createdAt);
+          lead = { id: Number(info.lastInsertRowid) };
+        }
+
+        insertMsgStmt.run(
+          accountId,
+          lead.id,
+          m.waMessageId,
+          m.senderType,
+          m.messageType,
+          m.content,
+          m.createdAt
+        );
+        updateLeadLastMsgStmt.run(m.createdAt, m.createdAt, lead.id);
+        messagesInserted += 1;
+      }
+      db.exec("COMMIT");
+    } catch (err) {
+      db.exec("ROLLBACK");
+      throw err;
+    }
+
+    return { contactsSynced, messagesInserted };
+  },
+
+  clearContactsAndChats(accountId = 1): { leadsDeleted: number; messagesDeleted: number } {
+    const db = getDb();
+    db.exec("BEGIN");
+    try {
+      const msgRes = db.prepare(`DELETE FROM messages WHERE account_id = ?`).run(accountId);
+      db.prepare(`DELETE FROM lead_labels WHERE account_id = ?`).run(accountId);
+      const leadRes = db.prepare(`DELETE FROM leads WHERE account_id = ?`).run(accountId);
+      db.exec("COMMIT");
+      return {
+        leadsDeleted: Number(leadRes.changes ?? 0),
+        messagesDeleted: Number(msgRes.changes ?? 0),
+      };
+    } catch (err) {
+      db.exec("ROLLBACK");
+      throw err;
+    }
+  },
+};

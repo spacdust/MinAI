@@ -1,0 +1,309 @@
+import { crmRepo, labelRepo, leadRepo, orderRepo, settingsRepo, type WaLabel } from "../database/repositories.js";
+import { logger } from "../utils/logger.js";
+import { applyAutoLabelRules } from "./autoLabeler.js";
+import { type AccountRuntime, getRuntime, ioRef } from "./waRuntime.js";
+
+export function isOrderCompletionLabel(labelName: string, accountId = 1): boolean {
+  const clean = labelName.trim().toLowerCase();
+  if (!clean) return false;
+  const crmTrigger = settingsRepo.get("auto_crm_require_label", accountId)?.trim().toLowerCase();
+  if (crmTrigger && clean === crmTrigger) return true;
+  const rawList =
+    settingsRepo.get("order_completion_labels", accountId) ?? "Order Selesai, RO 1, RO 2, RO 3";
+  const configured = rawList
+    .split(",")
+    .map((s) => s.trim().toLowerCase())
+    .filter(Boolean);
+  return configured.includes(clean);
+}
+
+export const STANDARD_WA_LABELS: Array<{ name: string; color: number }> = [
+  { name: "Order masuk", color: 1 },
+  { name: "Order Selesai", color: 2 },
+  { name: "CRM", color: 4 },
+  { name: "RO 1", color: 5 },
+  { name: "RO 2", color: 6 },
+  { name: "RO 3", color: 7 },
+];
+
+export function getConfiguredStandardWaLabels(
+  accountId = 1
+): Array<{ name: string; color: number }> {
+  if (settingsRepo.get("auto_provision_standard_labels", accountId) === "false") {
+    return [];
+  }
+  const defaultColorMap = new Map(
+    STANDARD_WA_LABELS.map((l) => [l.name.trim().toLowerCase(), l.color])
+  );
+  const rawList =
+    settingsRepo.get("standard_wa_labels", accountId) ??
+    STANDARD_WA_LABELS.map((l) => l.name).join(", ");
+  const names = rawList
+    .split(",")
+    .map((s) => s.trim())
+    .filter(Boolean);
+  const seen = new Set<string>();
+  const result: Array<{ name: string; color: number }> = [];
+  names.forEach((name, idx) => {
+    const key = name.toLowerCase();
+    if (seen.has(key)) return;
+    seen.add(key);
+    result.push({
+      name,
+      color: defaultColorMap.get(key) ?? ((idx % 19) + 1),
+    });
+  });
+  return result;
+}
+
+export async function ensureStandardWaLabels(accountId = 1): Promise<number> {
+  const rt = getRuntime(accountId);
+  if (!rt.sock || rt.state.status !== "connected") return 0;
+
+  const targetLabels = getConfiguredStandardWaLabels(accountId);
+  if (targetLabels.length === 0) return 0;
+
+  if (targetLabels.some((l) => l.name.trim().toLowerCase() === "order masuk")) {
+    const obsoleteNames = new Set(["order baru"]);
+    for (const lb of labelRepo.listActive(accountId)) {
+      if (obsoleteNames.has(lb.name.trim().toLowerCase())) {
+        try {
+          await syncDeleteWaLabel(lb, accountId);
+          logger.info(
+            { accountId, labelId: lb.id, name: lb.name },
+            "Removed obsolete WA label automatically"
+          );
+          await new Promise((r) => setTimeout(r, 350));
+        } catch (err) {
+          logger.warn({ err, accountId, labelName: lb.name }, "Failed to remove obsolete WA label");
+        }
+      }
+    }
+  }
+
+  const existingByLower = new Map(
+    labelRepo.listActive(accountId).map((l) => [l.name.trim().toLowerCase(), l])
+  );
+
+  let created = 0;
+  for (const std of targetLabels) {
+    const key = std.name.trim().toLowerCase();
+    const existing = existingByLower.get(key);
+    if (existing) {
+      if (key === "order masuk" && existing.name.trim() !== std.name) {
+        try {
+          await syncCreateOrUpdateWaLabel(
+            {
+              id: existing.id,
+              name: std.name,
+              color: existing.color,
+            },
+            accountId
+          );
+          await new Promise((r) => setTimeout(r, 350));
+        } catch (err) {
+          logger.warn({ err, accountId, labelName: std.name }, "Failed to normalize Order masuk label casing");
+        }
+      }
+      continue;
+    }
+    try {
+      const saved = await syncCreateOrUpdateWaLabel({ name: std.name, color: std.color }, accountId);
+      existingByLower.set(key, saved);
+      created += 1;
+      await new Promise((r) => setTimeout(r, 350));
+    } catch (err) {
+      logger.warn({ err, accountId, labelName: std.name }, "Failed to create standard WA label");
+    }
+  }
+
+  if (created > 0) {
+    logger.info({ accountId, created }, "Standard WA labels provisioned automatically");
+  }
+  return created;
+}
+
+export async function syncCreateOrUpdateWaLabel(
+  input: {
+    id?: string;
+    name: string;
+    color: number;
+  },
+  accountId = 1
+): Promise<WaLabel> {
+  const id = input.id?.trim() || String(Date.now());
+  const cleanName = input.name.trim();
+  const color = Math.max(0, Math.min(19, Number(input.color) || 0));
+
+  const rt = getRuntime(accountId);
+  if (rt.sock && rt.state.status === "connected") {
+    const selfJid = rt.sock.user?.id ?? "";
+    await rt.sock.addLabel(selfJid, {
+      id,
+      name: cleanName,
+      color,
+      deleted: false,
+    });
+  }
+
+  const saved = labelRepo.upsert({ accountId, id, name: cleanName, color, deleted: false });
+  ioRef?.emit("labels:updated", { accountId, labels: labelRepo.listActive(accountId) });
+  return saved;
+}
+
+export async function syncDeleteWaLabel(label: WaLabel, accountId?: number): Promise<void> {
+  const targetAccountId = accountId ?? label.account_id ?? 1;
+  const rt = getRuntime(targetAccountId);
+  if (rt.sock && rt.state.status === "connected") {
+    const selfJid = rt.sock.user?.id ?? "";
+    await rt.sock.addLabel(selfJid, {
+      id: label.id,
+      name: label.name,
+      color: label.color,
+      deleted: true,
+    });
+  }
+
+  labelRepo.upsert({
+    accountId: targetAccountId,
+    id: label.id,
+    name: label.name,
+    color: label.color,
+    deleted: true,
+  });
+  ioRef?.emit("labels:updated", { accountId: targetAccountId, labels: labelRepo.listActive(targetAccountId) });
+}
+
+export async function syncAssignChatLabel(
+  jid: string,
+  leadId: number,
+  labelId: string,
+  assign: boolean,
+  skipLabelRules = false,
+  accountId?: number
+): Promise<WaLabel[]> {
+  const leadInitial = leadRepo.findById(leadId);
+  const resolvedAccountId = accountId ?? leadInitial?.account_id ?? 1;
+  const rt = getRuntime(resolvedAccountId);
+  if (rt.sock && rt.state.status === "connected") {
+    if (assign) {
+      await rt.sock.addChatLabel(jid, labelId);
+    } else {
+      await rt.sock.removeChatLabel(jid, labelId);
+    }
+  }
+
+  if (assign) {
+    labelRepo.attachToLead(leadId, labelId, resolvedAccountId);
+    const leadForCrm = leadRepo.findById(leadId);
+    const addedLabel = labelRepo.listActive(resolvedAccountId).find((l) => l.id === labelId);
+    if (leadForCrm && addedLabel) {
+      crmRepo.enrollOnTriggerLabel(leadForCrm, addedLabel.name);
+      if (isOrderCompletionLabel(addedLabel.name, resolvedAccountId)) {
+        const confirmed = orderRepo.confirmPendingForLead(leadId);
+        for (const ord of confirmed) {
+          ioRef?.emit("order:updated", { accountId: resolvedAccountId, order: ord });
+        }
+      }
+      if (!skipLabelRules) {
+        void applyAutoLabelRules(leadId, "on_label_assigned", { labelName: addedLabel.name });
+      }
+    }
+  } else {
+    labelRepo.detachFromLead(leadId, labelId, resolvedAccountId);
+    const leadForCrm = leadRepo.findById(leadId);
+    const removedLabel = labelRepo.findById(labelId, resolvedAccountId);
+    if (leadForCrm && removedLabel && crmRepo.unenrollOnTriggerLabel(leadForCrm, removedLabel.name)) {
+      ioRef?.emit("crm:updated", { accountId: resolvedAccountId, phone: leadForCrm.phone });
+    }
+  }
+
+  const labels = labelRepo.getForLead(leadId);
+  const lead = leadRepo.findById(leadId);
+  if (lead) {
+    ioRef?.emit("lead:updated", { accountId: resolvedAccountId, lead: { ...lead, labels } });
+  }
+  return labels;
+}
+
+async function executeWaLabelResync(rt: AccountRuntime, accountId: number): Promise<WaLabel[]> {
+  if (!rt.sock || rt.state.status !== "connected") {
+    throw new Error("WhatsApp belum terhubung");
+  }
+  if (rt.rateLimitUntilMs > Date.now()) {
+    throw new Error("Sinkronisasi label sedang jeda sementara (rate-limit WhatsApp). Coba lagi 1 menit.");
+  }
+  try {
+    rt.resyncSnapshotAssocs = new Set<string>();
+    if (rt.authKeysRef) {
+      await rt.authKeysRef.set({ "app-state-sync-version": { regular: null } });
+    }
+    await rt.sock.resyncAppState(["regular"], true);
+    if (rt.pendingAssocPromises.size > 0) {
+      await Promise.allSettled(Array.from(rt.pendingAssocPromises));
+    }
+    rt.hasSyncedLabelsSinceConnect = true;
+
+    const reconciled = labelRepo.reconcileAccountChatLabels(accountId, rt.resyncSnapshotAssocs);
+    if (reconciled.removedChatLabels > 0 || reconciled.detachedLeadLabels > 0) {
+      logger.info({ accountId, ...reconciled }, "Reconciled stale WA labels after resync");
+    }
+    for (const leadId of reconciled.affectedLeadIds) {
+      const lead = leadRepo.findById(leadId);
+      if (lead) {
+        const labels = labelRepo.getForLead(lead.id);
+        ioRef?.emit("lead:updated", { accountId, lead: { ...lead, labels } });
+      }
+    }
+    if (reconciled.crmUnenrolled) {
+      ioRef?.emit("crm:updated", { accountId, source: "label_reconcile" });
+    }
+
+    const newlyLabeledIds = labelRepo.sweepPendingChatLabelsForAccount(accountId);
+    for (const leadId of newlyLabeledIds) {
+      const lead = leadRepo.findById(leadId);
+      if (lead) {
+        const labels = labelRepo.getForLead(lead.id);
+        ioRef?.emit("lead:updated", { accountId, lead: { ...lead, labels } });
+      }
+    }
+
+    const labels = labelRepo.listActive(accountId);
+    ioRef?.emit("labels:updated", { accountId, labels });
+    return labels;
+  } catch (err) {
+    const msg = err instanceof Error ? err.message.toLowerCase() : String(err).toLowerCase();
+    const status = Number((err as { output?: { statusCode?: number }; data?: number })?.output?.statusCode ?? (err as { data?: number })?.data ?? 0);
+    if (status === 429 || msg.includes("429") || msg.includes("rate")) {
+      rt.rateLimitUntilMs = Date.now() + 60_000;
+      logger.warn({ accountId }, "WA label sync hit rate-limit (429), backing off 60s");
+    }
+    throw err;
+  } finally {
+    rt.resyncSnapshotAssocs = null;
+  }
+}
+
+export async function resyncWaLabels(accountId = 1, force = false): Promise<WaLabel[]> {
+  const rt = getRuntime(accountId);
+  if (rt.inFlightLabelSync) {
+    if (force) {
+      rt.pendingForcedLabelResync = true;
+    }
+    const existingLabels = await rt.inFlightLabelSync;
+    if (force && rt.pendingForcedLabelResync) {
+      rt.pendingForcedLabelResync = false;
+      return resyncWaLabels(accountId, false);
+    }
+    return existingLabels;
+  }
+
+  const run = executeWaLabelResync(rt, accountId).finally(() => {
+    if (rt.inFlightLabelSync === run) {
+      rt.inFlightLabelSync = null;
+    }
+  });
+  rt.inFlightLabelSync = run;
+  return run;
+}
+

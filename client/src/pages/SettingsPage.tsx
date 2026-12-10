@@ -29,6 +29,8 @@ import { Button } from "@/components/ui/button";
 import { Card, CardContent, CardHeader, CardTitle } from "@/components/ui/card";
 import { CustomSelect } from "@/components/ui/custom-select";
 import { Input } from "@/components/ui/input";
+import { SettingsAutoLabelTab, type AutoLabelRule, type AutoLabelTrigger } from "@/components/settings/SettingsAutoLabelTab";
+import { SettingsBackupTab } from "@/components/settings/SettingsBackupTab";
 import { SegmentedControl } from "@/components/ui/segmented-control";
 import { Switch } from "@/components/ui/switch";
 import { Textarea } from "@/components/ui/textarea";
@@ -46,24 +48,6 @@ type SettingsTab =
   | "contacts"
   | "auto_labeling"
   | "backup";
-
-type AutoLabelTrigger =
-  | "on_new_chat"
-  | "on_keyword"
-  | "on_status"
-  | "on_order"
-  | "on_followup_layer"
-  | "on_crm_layer"
-  | "on_label_assigned";
-
-interface AutoLabelRule {
-  id: string;
-  enabled: boolean;
-  trigger: AutoLabelTrigger;
-  triggerValue: string;
-  labelName: string;
-  removeLabelName: string;
-}
 
 interface SettingsPageProps {
   waState: WaStatusSnapshot;
@@ -115,11 +99,7 @@ export function SettingsPage({ waState, onConnectWa, onLogoutWa }: SettingsPageP
   const [autoSaveContactAddressbook, setAutoSaveContactAddressbook] = useState(true);
   const [waLabels, setWaLabels] = useState<WaLabel[]>([]);
   const [autoLabelRules, setAutoLabelRules] = useState<AutoLabelRule[]>([]);
-  const [draggedRuleId, setDraggedRuleId] = useState<string | null>(null);
-  const [dragOverRuleId, setDragOverRuleId] = useState<string | null>(null);
   const [applyingPreset, setApplyingPreset] = useState(false);
-  const allowRuleDragRef = useRef<string | null>(null);
-
   // LLM Config
   const [hasEnvDefaultKey, setHasEnvDefaultKey] = useState(false);
   const [apiKey, setApiKey] = useState("");
@@ -128,8 +108,14 @@ export function SettingsPage({ waState, onConnectWa, onLogoutWa }: SettingsPageP
   const [baseUrl, setBaseUrl] = useState(DEFAULT_BASE_URL);
   const [model, setModel] = useState("deepseek-chat");
   const [llmTemperature, setLlmTemperature] = useState("0.4");
-  const [llmMaxTokens, setLlmMaxTokens] = useState("600");
-  const [llmFollowUpMaxTokens, setLlmFollowUpMaxTokens] = useState("220");
+  const [llmMaxTokens, setLlmMaxTokens] = useState("1500");
+  const [llmFollowUpMaxTokens, setLlmFollowUpMaxTokens] = useState("800");
+  const [llmContextMessages, setLlmContextMessages] = useState("14");
+  const [llmCrmContextMessages, setLlmCrmContextMessages] = useState("10");
+  const [autoProvisionStandardLabels, setAutoProvisionStandardLabels] = useState(true);
+  const [standardWaLabels, setStandardWaLabels] = useState(
+    "Order masuk, Order Selesai, CRM, RO 1, RO 2, RO 3"
+  );
   const [orderCompletionLabels, setOrderCompletionLabels] = useState(
     "Order Selesai, RO 1, RO 2, RO 3"
   );
@@ -139,17 +125,6 @@ export function SettingsPage({ waState, onConnectWa, onLogoutWa }: SettingsPageP
 
   // Backup & Save
   const [saving, setSaving] = useState(false);
-  const [includeMediaBackup, setIncludeMediaBackup] = useState(true);
-  const [downloadingBackup, setDownloadingBackup] = useState(false);
-  const [downloadingConfigBackup, setDownloadingConfigBackup] = useState(false);
-  const [restoringConfig, setRestoringConfig] = useState(false);
-  const [pendingRestorePayload, setPendingRestorePayload] = useState<{
-    filename: string;
-    settings?: Record<string, unknown>;
-    knowledge?: Record<string, unknown>;
-  } | null>(null);
-  const [clearingContactsChats, setClearingContactsChats] = useState(false);
-  const [confirmClearData, setConfirmClearData] = useState(false);
   const [backupInfo, setBackupInfo] = useState<{
     dbSizeBytes: number;
     knowledgeCount: number;
@@ -243,6 +218,16 @@ export function SettingsPage({ waState, onConnectWa, onLogoutWa }: SettingsPageP
       if (settings.llm_max_tokens !== undefined) setLlmMaxTokens(settings.llm_max_tokens);
       if (settings.llm_followup_max_tokens !== undefined) {
         setLlmFollowUpMaxTokens(settings.llm_followup_max_tokens);
+      }
+      if (settings.llm_context_messages !== undefined) {
+        setLlmContextMessages(settings.llm_context_messages);
+      }
+      if (settings.llm_crm_context_messages !== undefined) {
+        setLlmCrmContextMessages(settings.llm_crm_context_messages);
+      }
+      setAutoProvisionStandardLabels(settings.auto_provision_standard_labels !== "false");
+      if (settings.standard_wa_labels !== undefined) {
+        setStandardWaLabels(settings.standard_wa_labels);
       }
       if (settings.order_completion_labels !== undefined) {
         setOrderCompletionLabels(settings.order_completion_labels);
@@ -375,8 +360,13 @@ export function SettingsPage({ waState, onConnectWa, onLogoutWa }: SettingsPageP
           endpointMode === "manual" ? baseUrl.trim() || DEFAULT_BASE_URL : DEFAULT_BASE_URL,
         llm_model: model.trim() || "deepseek-chat",
         llm_temperature: llmTemperature.trim() || "0.4",
-        llm_max_tokens: llmMaxTokens.trim() || "600",
-        llm_followup_max_tokens: llmFollowUpMaxTokens.trim() || "220",
+        llm_max_tokens: llmMaxTokens.trim() || "1500",
+        llm_followup_max_tokens: llmFollowUpMaxTokens.trim() || "800",
+        llm_context_messages: llmContextMessages.trim() || "14",
+        llm_crm_context_messages: llmCrmContextMessages.trim() || "10",
+        auto_provision_standard_labels: String(autoProvisionStandardLabels),
+        standard_wa_labels:
+          standardWaLabels.trim() || "Order masuk, Order Selesai, CRM, RO 1, RO 2, RO 3",
         order_completion_labels: orderCompletionLabels.trim() || "Order Selesai, RO 1, RO 2, RO 3",
         auto_labeling_rules: JSON.stringify(
           autoLabelRules
@@ -624,46 +614,94 @@ export function SettingsPage({ waState, onConnectWa, onLogoutWa }: SettingsPageP
                     />
                   </div>
 
-                  <div className="grid gap-3 border-t border-border pt-3 sm:grid-cols-3">
-                    <div className="space-y-1">
-                      <label className="text-xs font-medium">Temperature (0–1.5)</label>
-                      <Input
-                        type="number"
-                        step="0.1"
-                        min={0}
-                        max={1.5}
-                        value={llmTemperature}
-                        onChange={(e) => setLlmTemperature(e.target.value)}
-                      />
+                  <div className="space-y-3 border-t border-border pt-3">
+                    <div>
+                      <p className="text-xs font-semibold text-foreground">
+                        Parameter Perilaku AI (Opsional)
+                      </p>
                       <p className="text-[11px] text-muted-foreground">
-                        Kreativitas jawaban (default 0.4).
+                        Atur gaya bahasa, batas panjang balasan, dan seberapa jauh AI mengingat riwayat percakapan. Biarkan nilai default jika sudah cocok.
                       </p>
                     </div>
-                    <div className="space-y-1">
-                      <label className="text-xs font-medium">Max Tokens CS Utama</label>
-                      <Input
-                        type="number"
-                        min={100}
-                        max={4000}
-                        value={llmMaxTokens}
-                        onChange={(e) => setLlmMaxTokens(e.target.value)}
-                      />
-                      <p className="text-[11px] text-muted-foreground">
-                        Panjang maks balasan CS (default 600).
-                      </p>
+
+                    <div className="grid gap-3 sm:grid-cols-3">
+                      <div className="space-y-1">
+                        <label className="text-xs font-medium">
+                          Gaya Jawaban / Temperature (0–1.5)
+                        </label>
+                        <Input
+                          type="number"
+                          step="0.1"
+                          min={0}
+                          max={1.5}
+                          value={llmTemperature}
+                          onChange={(e) => setLlmTemperature(e.target.value)}
+                        />
+                        <p className="text-[11px] leading-relaxed text-muted-foreground">
+                          Makin kecil (0.1–0.4) = patuh pada data toko &amp; minim ngarang. Makin besar (0.7–1.2) = lebih luwes/bervariasi. Rekomendasi: <strong>0.4</strong>.
+                        </p>
+                      </div>
+                      <div className="space-y-1">
+                        <label className="text-xs font-medium">
+                          Batas Panjang Balasan CS (Token)
+                        </label>
+                        <Input
+                          type="number"
+                          min={100}
+                          max={8000}
+                          value={llmMaxTokens}
+                          onChange={(e) => setLlmMaxTokens(e.target.value)}
+                        />
+                        <p className="text-[11px] leading-relaxed text-muted-foreground">
+                          Panjang maks 1x balasan AI saat chat masuk (termasuk token berpikir model). Jangan terlalu kecil agar balasan tidak kosong/terpotong. Rekomendasi: <strong>1500</strong>.
+                        </p>
+                      </div>
+                      <div className="space-y-1">
+                        <label className="text-xs font-medium">
+                          Batas Panjang Follow-Up / CRM (Token)
+                        </label>
+                        <Input
+                          type="number"
+                          min={60}
+                          max={4000}
+                          value={llmFollowUpMaxTokens}
+                          onChange={(e) => setLlmFollowUpMaxTokens(e.target.value)}
+                        />
+                        <p className="text-[11px] leading-relaxed text-muted-foreground">
+                          Batas panjang pesan otomatis Follow-Up &amp; CRM mode AI (sudah termasuk token berpikir model). Rekomendasi: <strong>800</strong>.
+                        </p>
+                      </div>
                     </div>
-                    <div className="space-y-1">
-                      <label className="text-xs font-medium">Max Tokens Follow-Up/CRM</label>
-                      <Input
-                        type="number"
-                        min={60}
-                        max={2000}
-                        value={llmFollowUpMaxTokens}
-                        onChange={(e) => setLlmFollowUpMaxTokens(e.target.value)}
-                      />
-                      <p className="text-[11px] text-muted-foreground">
-                        Panjang maks pesan terjadwal (default 220).
-                      </p>
+
+                    <div className="grid gap-3 sm:grid-cols-2">
+                      <div className="space-y-1">
+                        <label className="text-xs font-medium">
+                          Memori Chat CS &amp; Follow-Up (pesan)
+                        </label>
+                        <Input
+                          type="number"
+                          min={4}
+                          max={50}
+                          value={llmContextMessages}
+                          onChange={(e) => setLlmContextMessages(e.target.value)}
+                        />
+                        <p className="text-[11px] leading-relaxed text-muted-foreground">
+                          Jumlah chat terakhir yang dibaca AI sebelum membalas. Makin besar makin ingat konteks lama, tapi pemakaian token lebih banyak. Default: <strong>14</strong>.
+                        </p>
+                      </div>
+                      <div className="space-y-1">
+                        <label className="text-xs font-medium">Memori Chat CRM (pesan)</label>
+                        <Input
+                          type="number"
+                          min={2}
+                          max={30}
+                          value={llmCrmContextMessages}
+                          onChange={(e) => setLlmCrmContextMessages(e.target.value)}
+                        />
+                        <p className="text-[11px] leading-relaxed text-muted-foreground">
+                          Jumlah chat terakhir yang dibaca AI saat menyusun pesan repeat order CRM agar lebih relevan dengan obrolan sebelumnya. Default: <strong>10</strong>.
+                        </p>
+                      </div>
                     </div>
                   </div>
                 </CardContent>
@@ -1214,6 +1252,31 @@ export function SettingsPage({ waState, onConnectWa, onLogoutWa }: SettingsPageP
                     Daftar nama label WA yang otomatis dianggap menandai transaksi selesai (selain label pemicu CRM).
                   </p>
                 </div>
+
+                <div className="space-y-3 border-t border-border pt-4">
+                  <div className="flex items-center justify-between gap-3">
+                    <div>
+                      <p className="text-sm font-medium">Auto-Buat Label Baku Saat Connect WA</p>
+                      <p className="text-xs text-muted-foreground">
+                        Otomatis memastikan daftar label baku di bawah tersedia saat WhatsApp terhubung.
+                      </p>
+                    </div>
+                    <Switch
+                      checked={autoProvisionStandardLabels}
+                      onCheckedChange={setAutoProvisionStandardLabels}
+                    />
+                  </div>
+                  {autoProvisionStandardLabels && (
+                    <div className="space-y-1.5">
+                      <label className="text-xs font-medium">Daftar Label Baku WA (pisahkan dengan koma)</label>
+                      <Input
+                        value={standardWaLabels}
+                        onChange={(e) => setStandardWaLabels(e.target.value)}
+                        placeholder="Order masuk, Order Selesai, CRM, RO 1, RO 2, RO 3"
+                      />
+                    </div>
+                  )}
+                </div>
               </CardContent>
             </Card>
           </div>
@@ -1329,600 +1392,17 @@ export function SettingsPage({ waState, onConnectWa, onLogoutWa }: SettingsPageP
         )}
 
         {activeSubTab === "auto_labeling" && (
-          <div className="max-w-4xl">
-            <Card>
-              <CardHeader className="flex flex-row items-center justify-between gap-3">
-                <div className="flex items-center gap-2">
-                  <Tag className="h-4 w-4 text-primary" />
-                  <div>
-                    <CardTitle>Aturan Auto-Labeling (Label WA)</CardTitle>
-                    <p className="text-xs text-muted-foreground">
-                      Atur kapan sistem otomatis memasang atau melepas label WhatsApp Business berdasarkan trigger tertentu.
-                    </p>
-                  </div>
-                </div>
-                <div className="flex flex-wrap items-center gap-2">
-                  <Button
-                    type="button"
-                    size="sm"
-                    variant="secondary"
-                    disabled={applyingPreset}
-                    onClick={() => void handleApplyRecommendedPreset()}
-                  >
-                    <Sparkles className="h-3.5 w-3.5 text-primary" />
-                    {applyingPreset ? "Menerapkan..." : "Terapkan Preset Rekomendasi"}
-                  </Button>
-                  <Button
-                    type="button"
-                    size="sm"
-                    variant="outline"
-                    onClick={() =>
-                      setAutoLabelRules((prev) => [
-                        ...prev,
-                        {
-                          id: `rule-${Date.now().toString(36)}`,
-                        enabled: true,
-                        trigger: "on_keyword",
-                        triggerValue: "",
-                        labelName: waLabels[0]?.name ?? "",
-                        removeLabelName: "",
-                      },
-                    ])
-                  }
-                >
-                  <Plus className="h-3.5 w-3.5" /> Tambah Aturan
-                </Button>
-                </div>
-              </CardHeader>
-              <CardContent className="space-y-3">
-                {autoLabelRules.length === 0 ? (
-                  <div className="rounded-lg border border-dashed border-border p-6 text-center text-xs text-muted-foreground">
-                    Belum ada aturan auto-labeling. Klik <strong>Tambah Aturan</strong> untuk membuat trigger labeling otomatis.
-                  </div>
-                ) : (
-                  autoLabelRules.map((rule, idx) => (
-                    <div
-                      key={rule.id}
-                      draggable
-                      onDragStart={(e) => {
-                        if (allowRuleDragRef.current !== rule.id) {
-                          e.preventDefault();
-                          return;
-                        }
-                        setDraggedRuleId(rule.id);
-                        e.dataTransfer.effectAllowed = "move";
-                        e.dataTransfer.setData("text/plain", rule.id);
-                      }}
-                      onDragOver={(e) => {
-                        if (!draggedRuleId || draggedRuleId === rule.id) return;
-                        e.preventDefault();
-                        e.dataTransfer.dropEffect = "move";
-                        if (dragOverRuleId !== rule.id) {
-                          setDragOverRuleId(rule.id);
-                        }
-                      }}
-                      onDragLeave={() => {
-                        if (dragOverRuleId === rule.id) {
-                          setDragOverRuleId(null);
-                        }
-                      }}
-                      onDrop={(e) => {
-                        e.preventDefault();
-                        const fromId = draggedRuleId || e.dataTransfer.getData("text/plain");
-                        if (fromId && fromId !== rule.id) {
-                          setAutoLabelRules((prev) => {
-                            const fromIdx = prev.findIndex((r) => r.id === fromId);
-                            const toIdx = prev.findIndex((r) => r.id === rule.id);
-                            if (fromIdx === -1 || toIdx === -1) return prev;
-                            const next = [...prev];
-                            const [moved] = next.splice(fromIdx, 1);
-                            next.splice(toIdx, 0, moved);
-                            return next;
-                          });
-                        }
-                        setDraggedRuleId(null);
-                        setDragOverRuleId(null);
-                        allowRuleDragRef.current = null;
-                      }}
-                      onDragEnd={() => {
-                        setDraggedRuleId(null);
-                        setDragOverRuleId(null);
-                        allowRuleDragRef.current = null;
-                      }}
-                      className={`space-y-3 rounded-lg border p-3.5 transition-all ${
-                        draggedRuleId === rule.id
-                          ? "opacity-50 border-primary/50 bg-secondary/40"
-                          : dragOverRuleId === rule.id
-                            ? "border-primary bg-primary/5 ring-2 ring-primary/30"
-                            : "border-border bg-secondary/20"
-                      }`}
-                    >
-                      <div className="flex items-center justify-between gap-2">
-                        <div className="flex items-center gap-1.5">
-                          <span
-                            title="Tahan & geser untuk mengurutkan"
-                            onMouseDown={() => {
-                              allowRuleDragRef.current = rule.id;
-                            }}
-                            onMouseUp={() => {
-                              allowRuleDragRef.current = null;
-                            }}
-                            className="inline-flex cursor-grab items-center rounded p-0.5 text-muted-foreground hover:bg-accent hover:text-foreground active:cursor-grabbing"
-                          >
-                            <GripVertical className="h-4 w-4" />
-                          </span>
-                          <span className="text-xs font-semibold">Aturan #{idx + 1}</span>
-                        </div>
-                        <div className="flex items-center gap-3">
-                          <Switch
-                            checked={rule.enabled}
-                            onCheckedChange={(val) =>
-                              setAutoLabelRules((prev) =>
-                                prev.map((r) => (r.id === rule.id ? { ...r, enabled: val } : r))
-                              )
-                            }
-                          />
-                          <button
-                            type="button"
-                            onClick={() =>
-                              setAutoLabelRules((prev) => prev.filter((r) => r.id !== rule.id))
-                            }
-                            className="inline-flex items-center gap-1 text-xs text-destructive hover:underline"
-                          >
-                            <Trash2 className="h-3.5 w-3.5" /> Hapus
-                          </button>
-                        </div>
-                      </div>
-
-                      <div className="grid gap-3 md:grid-cols-2">
-                        <div className="space-y-1">
-                          <label className="text-[11px] font-medium text-muted-foreground">
-                            Trigger Pemicu
-                          </label>
-                          <CustomSelect
-                            value={rule.trigger}
-                            onChange={(val) => {
-                              const nextTrig = val as AutoLabelTrigger;
-                              setAutoLabelRules((prev) =>
-                                prev.map((r) =>
-                                  r.id === rule.id
-                                    ? {
-                                        ...r,
-                                        trigger: nextTrig,
-                                        triggerValue:
-                                          nextTrig === "on_status"
-                                            ? "ORDERED"
-                                            : nextTrig === "on_followup_layer" ||
-                                                nextTrig === "on_crm_layer"
-                                              ? "1"
-                                              : "",
-                                      }
-                                    : r
-                                )
-                              );
-                            }}
-                            className="w-full"
-                            options={[
-                              { value: "on_new_chat", label: "Chat Baru Masuk" },
-                              { value: "on_keyword", label: "Kata Kunci Pesan" },
-                              { value: "on_status", label: "Perubahan Status Funnel" },
-                              { value: "on_order", label: "Order Masuk (save_order)" },
-                              { value: "on_followup_layer", label: "Auto Follow-Up Layer #" },
-                              { value: "on_crm_layer", label: "CRM Layer # Terkirim" },
-                              { value: "on_label_assigned", label: "Saat Label WA Dipasang" },
-                            ]}
-                          />
-                        </div>
-
-                        <div className="space-y-1">
-                          <label className="text-[11px] font-medium text-muted-foreground">
-                            {rule.trigger === "on_keyword"
-                              ? "Kata Kunci (pisah koma)"
-                              : rule.trigger === "on_status"
-                                ? "Pilih Status"
-                                : rule.trigger === "on_order"
-                                  ? "Order ke- (kosong = semua)"
-                                  : rule.trigger === "on_followup_layer" ||
-                                      rule.trigger === "on_crm_layer"
-                                    ? "Nomor Layer (kosong = semua)"
-                                    : rule.trigger === "on_label_assigned"
-                                      ? "Ketika Label Dipasang"
-                                      : "Kondisi"}
-                          </label>
-                          {rule.trigger === "on_status" ? (
-                            <CustomSelect
-                              value={rule.triggerValue}
-                              onChange={(val) =>
-                                setAutoLabelRules((prev) =>
-                                  prev.map((r) =>
-                                    r.id === rule.id ? { ...r, triggerValue: val } : r
-                                  )
-                                )
-                              }
-                              className="w-full"
-                              options={(Object.keys(LEAD_STATUS_LABELS) as LeadStatus[]).map((s) => ({
-                                value: s,
-                                label: LEAD_STATUS_LABELS[s],
-                              }))}
-                            />
-                          ) : rule.trigger === "on_label_assigned" ? (
-                            <CustomSelect
-                              value={rule.triggerValue}
-                              onChange={(val) =>
-                                setAutoLabelRules((prev) =>
-                                  prev.map((r) =>
-                                    r.id === rule.id ? { ...r, triggerValue: val } : r
-                                  )
-                                )
-                              }
-                              className="w-full"
-                              options={[
-                                { value: "", label: "-- Pilih Label Pemicu --" },
-                                ...waLabels.map((lb) => ({ value: lb.name, label: lb.name })),
-                              ]}
-                            />
-                          ) : rule.trigger === "on_new_chat" ? (
-                            <Input
-                              disabled
-                              value="Otomatis saat kejadian"
-                              className="h-8 text-xs opacity-70"
-                            />
-                          ) : (
-                            <Input
-                              value={rule.triggerValue}
-                              onChange={(e) =>
-                                setAutoLabelRules((prev) =>
-                                  prev.map((r) =>
-                                    r.id === rule.id ? { ...r, triggerValue: e.target.value } : r
-                                  )
-                                )
-                              }
-                              placeholder={
-                                rule.trigger === "on_keyword"
-                                  ? "beli, pesan, cod, harga"
-                                  : rule.trigger === "on_order"
-                                    ? "Kosong = semua (1, 2=RO1, 3=RO2)"
-                                    : "1"
-                              }
-                              className="h-8 text-xs"
-                            />
-                          )}
-                        </div>
-
-                        <div className="space-y-1">
-                          <label className="text-[11px] font-medium text-muted-foreground">
-                            Pasang Label WA
-                          </label>
-                          <CustomSelect
-                            value={rule.labelName}
-                            onChange={(val) =>
-                              setAutoLabelRules((prev) =>
-                                prev.map((r) =>
-                                  r.id === rule.id ? { ...r, labelName: val } : r
-                                )
-                              )
-                            }
-                            className="w-full"
-                            options={[
-                              { value: "", label: "Tidak ada (hanya lepas label)" },
-                              ...waLabels.map((lb) => ({ value: lb.name, label: lb.name })),
-                            ]}
-                          />
-                        </div>
-
-                        <div className="space-y-1">
-                          <label className="text-[11px] font-medium text-muted-foreground">
-                            Lepas Label (opsional)
-                          </label>
-                          <CustomSelect
-                            value={rule.removeLabelName}
-                            onChange={(val) =>
-                              setAutoLabelRules((prev) =>
-                                prev.map((r) =>
-                                  r.id === rule.id
-                                    ? { ...r, removeLabelName: val }
-                                    : r
-                                )
-                              )
-                            }
-                            className="w-full"
-                            options={[
-                              { value: "", label: "Tidak ada" },
-                              ...waLabels.map((lb) => ({ value: lb.name, label: lb.name })),
-                            ]}
-                          />
-                        </div>
-                      </div>
-                    </div>
-                  ))
-                )}
-              </CardContent>
-            </Card>
-          </div>
+          <SettingsAutoLabelTab
+            autoLabelRules={autoLabelRules}
+            setAutoLabelRules={setAutoLabelRules}
+            waLabels={waLabels}
+            applyingPreset={applyingPreset}
+            onApplyRecommendedPreset={handleApplyRecommendedPreset}
+          />
         )}
 
         {activeSubTab === "backup" && (
-          <div className="grid max-w-5xl gap-6 lg:grid-cols-2">
-            <Card>
-              <CardHeader className="flex flex-row items-center gap-2">
-                <FileJson className="h-4 w-4 text-primary" />
-                <div>
-                  <CardTitle>Backup &amp; Restore Pengaturan &amp; Knowledge</CardTitle>
-                  <p className="text-xs text-muted-foreground">
-                    Ekspor atau pulihkan seluruh pengaturan bot (AI, CRM, Auto-Labeling, Follow-Up) &amp; Produk Knowledge dalam 1 file <code>.json</code>.
-                  </p>
-                </div>
-              </CardHeader>
-              <CardContent className="space-y-4">
-                <div className="rounded-md border border-border bg-secondary/20 p-3 text-xs text-muted-foreground">
-                  <p className="font-medium text-foreground">Isi file konfigurasi (.json):</p>
-                  <p className="mt-1">• Seluruh pengaturan AI, Perilaku Bot, Follow-Up, CRM 1–30 Hari, &amp; Auto-Labeling</p>
-                  <p>• Seluruh file Knowledge (<code>products.md</code>, <code>system-rules.md</code>, <code>faq.md</code>, <code>ads-mapping.json</code>)</p>
-                  <p className="mt-2 text-[11px]">
-                    Restore hanya mengganti pengaturan &amp; knowledge — riwayat chat, kontak, dan sesi WA tetap aman.
-                  </p>
-                </div>
-
-                <div className="grid gap-2 sm:grid-cols-2">
-                  <Button
-                    type="button"
-                    variant="outline"
-                    disabled={downloadingConfigBackup}
-                    onClick={async () => {
-                      setDownloadingConfigBackup(true);
-                      try {
-                        const res = await fetch(`/api/backup/config?accountId=${getActiveAccountId()}`);
-                        if (!res.ok) throw new Error("Gagal mengunduh backup konfigurasi");
-                        const blob = await res.blob();
-                        const url = URL.createObjectURL(blob);
-                        const a = document.createElement("a");
-                        a.href = url;
-                        a.download = `minai-config-${new Date().toISOString().slice(0, 10)}.json`;
-                        document.body.appendChild(a);
-                        a.click();
-                        a.remove();
-                        URL.revokeObjectURL(url);
-                        toast({
-                          type: "success",
-                          title: "Backup Pengaturan & Knowledge diunduh",
-                        });
-                      } catch (err) {
-                        toast({
-                          type: "error",
-                          title: "Gagal mengunduh backup",
-                          description: err instanceof Error ? err.message : undefined,
-                        });
-                      } finally {
-                        setDownloadingConfigBackup(false);
-                      }
-                    }}
-                  >
-                    {downloadingConfigBackup ? (
-                      <Loader2 className="h-4 w-4 animate-spin" />
-                    ) : (
-                      <Download className="h-4 w-4" />
-                    )}
-                    Backup (.json)
-                  </Button>
-
-                  <label className="inline-flex h-9 cursor-pointer items-center justify-center gap-2 rounded-md border border-input bg-background px-3 text-xs font-medium transition-colors hover:bg-accent">
-                    <Upload className="h-4 w-4 text-primary" />
-                    <span>Restore (.json)</span>
-                    <input
-                      type="file"
-                      accept=".json,application/json"
-                      className="hidden"
-                      onChange={async (e) => {
-                        const file = e.target.files?.[0];
-                        e.target.value = "";
-                        if (!file) return;
-                        try {
-                          const raw = await file.text();
-                          const parsed = JSON.parse(raw) as {
-                            settings?: Record<string, unknown>;
-                            knowledge?: Record<string, unknown>;
-                          };
-                          if (!parsed || (!parsed.settings && !parsed.knowledge)) {
-                            throw new Error("Format file backup JSON tidak dikenali.");
-                          }
-                          setPendingRestorePayload({
-                            filename: file.name,
-                            settings: parsed.settings,
-                            knowledge: parsed.knowledge,
-                          });
-                        } catch (err) {
-                          toast({
-                            type: "error",
-                            title: "File backup tidak valid",
-                            description: err instanceof Error ? err.message : undefined,
-                          });
-                        }
-                      }}
-                    />
-                  </label>
-                </div>
-              </CardContent>
-            </Card>
-
-            <Card>
-              <CardHeader className="flex flex-row items-center gap-2">
-                <Database className="h-4 w-4 text-primary" />
-                <div>
-                  <CardTitle>Backup Database &amp; Knowledge</CardTitle>
-                  <p className="text-xs text-muted-foreground">
-                    Unduh salinan lengkap <code>bot.db</code> &amp; folder <code>knowledge/</code> dalam format <code>.zip</code>.
-                  </p>
-                </div>
-              </CardHeader>
-              <CardContent className="space-y-4">
-                {backupInfo && (
-                  <div className="grid grid-cols-3 gap-2 rounded-md border border-border bg-secondary/20 p-2.5 text-center text-xs">
-                    <div>
-                      <p className="text-[11px] text-muted-foreground">Database</p>
-                      <p className="font-semibold">
-                        {(backupInfo.dbSizeBytes / 1024).toFixed(0)} KB
-                      </p>
-                    </div>
-                    <div>
-                      <p className="text-[11px] text-muted-foreground">Knowledge</p>
-                      <p className="font-semibold">{backupInfo.knowledgeCount} file</p>
-                    </div>
-                    <div>
-                      <p className="text-[11px] text-muted-foreground">Media Chat</p>
-                      <p className="font-semibold">
-                        {backupInfo.mediaCount} ({(backupInfo.mediaSizeBytes / (1024 * 1024)).toFixed(1)} MB)
-                      </p>
-                    </div>
-                  </div>
-                )}
-
-                <div className="flex items-center justify-between rounded-md border border-border p-3">
-                  <div>
-                    <p className="text-xs font-medium">
-                      Sertakan folder media (<code>data/media</code>)
-                    </p>
-                    <p className="text-[11px] text-muted-foreground">
-                      Ikut sertakan foto produk, foto chat, video, dan stiker.
-                    </p>
-                  </div>
-                  <Switch
-                    checked={includeMediaBackup}
-                    onCheckedChange={setIncludeMediaBackup}
-                  />
-                </div>
-
-                <Button
-                  type="button"
-                  variant="outline"
-                  className="w-full"
-                  disabled={downloadingBackup}
-                  onClick={async () => {
-                    setDownloadingBackup(true);
-                    try {
-                      const res = await fetch(
-                        `/api/backup/download?includeMedia=${String(includeMediaBackup)}`
-                      );
-                      if (!res.ok) throw new Error("Gagal mengunduh backup");
-                      const blob = await res.blob();
-                      const url = URL.createObjectURL(blob);
-                      const a = document.createElement("a");
-                      a.href = url;
-                      a.download = `minai-backup-${new Date().toISOString().slice(0, 10)}.zip`;
-                      document.body.appendChild(a);
-                      a.click();
-                      a.remove();
-                      URL.revokeObjectURL(url);
-                      toast({
-                        type: "success",
-                        title: "Backup berhasil diunduh",
-                        description: "Simpan file .zip di tempat aman.",
-                      });
-                    } catch (err) {
-                      toast({
-                        type: "error",
-                        title: "Gagal membuat backup",
-                        description: err instanceof Error ? err.message : undefined,
-                      });
-                    } finally {
-                      setDownloadingBackup(false);
-                    }
-                  }}
-                >
-                  {downloadingBackup ? (
-                    <Loader2 className="h-4 w-4 animate-spin" />
-                  ) : (
-                    <Download className="h-4 w-4" />
-                  )}
-                  {downloadingBackup ? "Menyiapkan ZIP..." : "Unduh Backup (.zip)"}
-                </Button>
-              </CardContent>
-            </Card>
-
-            <Card className="border-destructive/30">
-              <CardHeader className="flex flex-row items-center gap-2">
-                <Trash2 className="h-4 w-4 text-destructive" />
-                <div>
-                  <CardTitle>Bersihkan Data Kontak &amp; Chat</CardTitle>
-                  <p className="text-xs text-muted-foreground">
-                    Hapus seluruh daftar kontak dan riwayat percakapan di database (misal sebelum ganti nomor atau sinkron ulang).
-                  </p>
-                </div>
-              </CardHeader>
-              <CardContent className="space-y-4">
-                <div className="rounded-md border border-border bg-secondary/20 p-3 text-xs text-muted-foreground">
-                  <p className="font-medium text-foreground">Yang akan dihapus:</p>
-                  <p className="mt-1">• Semua data pelanggan &amp; label chat di aplikasi</p>
-                  <p>• Semua riwayat pesan di Kotak Masuk</p>
-                  <p className="mt-2 font-medium text-foreground">Yang tetap aman:</p>
-                  <p className="mt-1">• Pengaturan AI, Knowledge, CRM, &amp; sesi login WhatsApp</p>
-                </div>
-
-                {!confirmClearData ? (
-                  <Button
-                    type="button"
-                    variant="outline"
-                    className="w-full border-destructive/40 text-destructive hover:bg-destructive/10"
-                    onClick={() => setConfirmClearData(true)}
-                  >
-                    <Trash2 className="h-4 w-4" />
-                    Bersihkan Data Kontak &amp; Chat
-                  </Button>
-                ) : (
-                  <div className="space-y-2 rounded-md border border-destructive/40 bg-destructive/5 p-3">
-                    <p className="text-xs font-medium text-destructive">
-                      Yakin hapus semua kontak dan riwayat chat di database? Tindakan ini tidak bisa dibatalkan.
-                    </p>
-                    <div className="flex gap-2">
-                      <Button
-                        type="button"
-                        size="sm"
-                        variant="outline"
-                        className="flex-1"
-                        disabled={clearingContactsChats}
-                        onClick={() => setConfirmClearData(false)}
-                      >
-                        Batal
-                      </Button>
-                      <Button
-                        type="button"
-                        size="sm"
-                        className="flex-1 bg-destructive text-destructive-foreground hover:bg-destructive/90"
-                        disabled={clearingContactsChats}
-                        onClick={async () => {
-                          setClearingContactsChats(true);
-                          try {
-                            const res = await api.clearContactsAndChats();
-                            setConfirmClearData(false);
-                            void api.getBackupInfo().then(setBackupInfo).catch(() => {});
-                            toast({
-                              type: "success",
-                              title: "Data kontak & chat dibersihkan",
-                              description: `${res.leadsDeleted} kontak dan ${res.messagesDeleted} pesan dihapus.`,
-                            });
-                          } catch (err) {
-                            toast({
-                              type: "error",
-                              title: "Gagal membersihkan data",
-                              description: err instanceof Error ? err.message : undefined,
-                            });
-                          } finally {
-                            setClearingContactsChats(false);
-                          }
-                        }}
-                      >
-                        {clearingContactsChats ? (
-                          <Loader2 className="h-4 w-4 animate-spin" />
-                        ) : (
-                          <Trash2 className="h-4 w-4" />
-                        )}
-                        {clearingContactsChats ? "Menghapus..." : "Ya, Hapus Semua"}
-                      </Button>
-                    </div>
-                  </div>
-                )}
-              </CardContent>
-            </Card>
-          </div>
+          <SettingsBackupTab backupInfo={backupInfo} setBackupInfo={setBackupInfo} />
         )}
 
         {activeSubTab !== "backup" && (
@@ -1935,91 +1415,6 @@ export function SettingsPage({ waState, onConnectWa, onLogoutWa }: SettingsPageP
         )}
       </form>
 
-      {pendingRestorePayload &&
-        createPortal(
-          <div
-            className="fixed inset-0 z-50 flex items-center justify-center bg-black/50 p-4 backdrop-blur-[2px]"
-            onClick={() => !restoringConfig && setPendingRestorePayload(null)}
-          >
-            <div
-              className="w-full max-w-md rounded-xl border border-border bg-card p-5 text-card-foreground shadow-xl"
-              onClick={(e) => e.stopPropagation()}
-            >
-              <div className="flex items-start gap-3">
-                <div className="rounded-full bg-primary/10 p-2 text-primary">
-                  <Upload className="h-5 w-5" />
-                </div>
-                <div className="space-y-1">
-                  <h4 className="text-sm font-semibold">Restore Pengaturan &amp; Knowledge?</h4>
-                  <p className="text-xs text-muted-foreground">
-                    File: <span className="font-mono text-foreground">{pendingRestorePayload.filename}</span>
-                  </p>
-                  <div className="mt-2 rounded-md border border-border bg-secondary/30 p-2.5 text-xs">
-                    <p>
-                      &bull; Pengaturan ditemukan:{" "}
-                      <strong>{Object.keys(pendingRestorePayload.settings ?? {}).length}</strong> item
-                    </p>
-                    <p>
-                      &bull; File Knowledge ditemukan:{" "}
-                      <strong>{Object.keys(pendingRestorePayload.knowledge ?? {}).length}</strong> file
-                    </p>
-                  </div>
-                  <p className="pt-1 text-[11px] text-muted-foreground">
-                    Pengaturan &amp; knowledge saat ini akan ditimpa. Riwayat chat, kontak, dan sesi WA tidak berubah.
-                  </p>
-                </div>
-              </div>
-              <div className="mt-5 flex justify-end gap-2">
-                <Button
-                  type="button"
-                  size="sm"
-                  variant="outline"
-                  disabled={restoringConfig}
-                  onClick={() => setPendingRestorePayload(null)}
-                >
-                  Batal
-                </Button>
-                <Button
-                  type="button"
-                  size="sm"
-                  disabled={restoringConfig}
-                  onClick={async () => {
-                    setRestoringConfig(true);
-                    try {
-                      const res = await api.restoreConfigBackup({
-                        settings: pendingRestorePayload.settings,
-                        knowledge: pendingRestorePayload.knowledge,
-                      });
-                      setPendingRestorePayload(null);
-                      void api.getBackupInfo().then(setBackupInfo).catch(() => {});
-                      toast({
-                        type: "success",
-                        title: "Restore berhasil",
-                        description: `${res.restoredSettingsCount} pengaturan & ${res.restoredKnowledgeFiles.length} file knowledge dipulihkan.`,
-                      });
-                    } catch (err) {
-                      toast({
-                        type: "error",
-                        title: "Gagal restore konfigurasi",
-                        description: err instanceof Error ? err.message : undefined,
-                      });
-                    } finally {
-                      setRestoringConfig(false);
-                    }
-                  }}
-                >
-                  {restoringConfig ? (
-                    <Loader2 className="h-4 w-4 animate-spin" />
-                  ) : (
-                    <Upload className="h-4 w-4" />
-                  )}
-                  {restoringConfig ? "Memulihkan..." : "Ya, Restore Sekarang"}
-                </Button>
-              </div>
-            </div>
-          </div>,
-          document.body
-        )}
     </div>
   );
 }

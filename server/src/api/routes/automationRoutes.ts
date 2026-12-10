@@ -1,0 +1,356 @@
+import type { Router } from "express";
+import type { Server as SocketIOServer } from "socket.io";
+import { automationLogRepo, crmRepo, labelRepo, leadRepo, settingsRepo, type MetricsDateRange } from "../../database/repositories.js";
+import { generateCrmMessage, generateFollowUpMessage } from "../../llm/deepseek.js";
+import { logger } from "../../utils/logger.js";
+import { getWaState, isWaLabelSyncReady, resyncWaLabels, syncAssignChatLabel } from "../../whatsapp/client.js";
+import { parseCrmRules, sendCrmLayerToContact } from "../../whatsapp/crmScheduler.js";
+import { parseFollowUpRules, sendFollowUpToLead } from "../../whatsapp/followUpScheduler.js";
+import { parseAccountId } from "./helpers.js";
+
+export function registerAutomationRoutes(apiRouter: Router, io: SocketIOServer): void {
+  apiRouter.get("/crm/metrics", (req, res) => {
+    const accountId = parseAccountId(req);
+    const q = req.query as Record<string, string | undefined>;
+    const rawRange = String(q.dateRange ?? "30d");
+    const dateRange: MetricsDateRange =
+      rawRange === "today" ||
+      rawRange === "7d" ||
+      rawRange === "30d" ||
+      rawRange === "all" ||
+      rawRange === "custom"
+        ? rawRange
+        : "30d";
+    res.json(automationLogRepo.getCrmMetrics(dateRange, accountId, q.startDate, q.endDate));
+  });
+
+  apiRouter.post("/followup/preview-ai", async (req, res) => {
+    const accountId = parseAccountId(req);
+    const { layerIndex, guideline, leadId } = req.body as {
+      layerIndex?: number;
+      guideline?: string;
+      leadId?: number;
+    };
+    try {
+      const sampleLead =
+        (leadId ? leadRepo.findById(Number(leadId)) : undefined) ??
+        leadRepo.listAll(1, accountId)[0] ?? {
+          id: 0,
+          account_id: accountId,
+          jid: "6281234567890@s.whatsapp.net",
+          phone: "6281234567890",
+          push_name: "Budi",
+          custom_name: "Budi",
+          avatar_url: null,
+          address: null,
+          city: null,
+          email: null,
+          notes: null,
+          shareloc_url: null,
+          ad_source: null,
+          ad_title: null,
+          status: "ASKING" as const,
+          is_paused: 0,
+          paused_until: null,
+          contact_saved_at: null,
+          followup_step: 0,
+          last_followup_at: null,
+          last_message_at: new Date().toISOString(),
+          created_at: new Date().toISOString(),
+        };
+      const result = await generateFollowUpMessage(
+        sampleLead,
+        Math.max(0, Number(layerIndex ?? 0) || 0),
+        guideline
+      );
+      res.json({
+        ok: true,
+        text: result.text,
+        tokensUsed: result.tokensUsed,
+        leadName: sampleLead.custom_name || sampleLead.push_name || sampleLead.phone,
+      });
+    } catch (err) {
+      res.status(400).json({
+        error: err instanceof Error ? err.message : "Gagal membuat preview AI follow-up",
+      });
+    }
+  });
+
+  apiRouter.get("/followup/metrics", (req, res) => {
+    const accountId = parseAccountId(req);
+    const q = req.query as Record<string, string | undefined>;
+    const rawRange = String(q.dateRange ?? "30d");
+    const dateRange: MetricsDateRange =
+      rawRange === "today" ||
+      rawRange === "7d" ||
+      rawRange === "30d" ||
+      rawRange === "all" ||
+      rawRange === "custom"
+        ? rawRange
+        : "30d";
+    res.json({
+      ...automationLogRepo.getFollowUpMetrics(dateRange, accountId, q.startDate, q.endDate),
+      waLabelSyncReady: isWaLabelSyncReady(accountId),
+    });
+  });
+
+  apiRouter.post("/leads/:id/followup-now", async (req, res) => {
+    const leadId = Number(req.params.id);
+    const lead = leadRepo.findById(leadId);
+    if (!lead) {
+      res.status(404).json({ error: "Prospek tidak ditemukan" });
+      return;
+    }
+    const accountId = lead.account_id ?? 1;
+    if (getWaState(accountId).status !== "connected") {
+      res.status(400).json({ error: "WhatsApp belum terhubung" });
+      return;
+    }
+    const rules = parseFollowUpRules(settingsRepo.get("auto_followup_rules", accountId));
+    if (rules.length === 0) {
+      res.status(400).json({ error: "Belum ada layer Follow-Up yang dikonfigurasi" });
+      return;
+    }
+    const step = Math.min(lead.followup_step ?? 0, rules.length - 1);
+    try {
+      const updated = await sendFollowUpToLead(lead, step, rules[step], io);
+      res.json({ ok: true, lead: updated });
+    } catch (err) {
+      res.status(500).json({
+        error: err instanceof Error ? err.message : "Gagal mengirim follow-up",
+      });
+    }
+  });
+
+  apiRouter.post("/leads/:id/followup-reset", (req, res) => {
+    const leadId = Number(req.params.id);
+    const lead = leadRepo.findById(leadId);
+    if (!lead) {
+      res.status(404).json({ error: "Prospek tidak ditemukan" });
+      return;
+    }
+    const updated = leadRepo.resetFollowUpStep(leadId);
+    if (updated) {
+      io.emit("lead:updated", { accountId: updated.account_id, lead: updated });
+    }
+    res.json({ ok: true, lead: updated });
+  });
+
+  apiRouter.post("/crm/preview-ai", async (req, res) => {
+    const accountId = parseAccountId(req);
+    const { dayNumber, guideline, contactId } = req.body as {
+      dayNumber?: number;
+      guideline?: string;
+      contactId?: number;
+    };
+    try {
+      const sampleContact =
+        (contactId ? crmRepo.findById(Number(contactId)) : undefined) ??
+        crmRepo.list({ accountId, filter: "all" })[0];
+      const contactName = sampleContact?.name || "Kak Budi";
+      const phone = sampleContact?.phone || "6281234567890";
+      const linkedLead =
+        (sampleContact?.lead_id ? leadRepo.findById(sampleContact.lead_id) : undefined) ??
+        leadRepo.findByPhone(phone, accountId);
+
+      const result = await generateCrmMessage(
+        contactName,
+        phone,
+        Math.max(1, Number(dayNumber ?? 1) || 1),
+        guideline,
+        linkedLead
+      );
+      res.json({
+        ok: true,
+        text: result.text,
+        tokensUsed: result.tokensUsed,
+        contactName,
+      });
+    } catch (err) {
+      res.status(400).json({
+        error: err instanceof Error ? err.message : "Gagal membuat preview AI CRM",
+      });
+    }
+  });
+
+  apiRouter.get("/crm/contacts", (req, res) => {
+    const accountId = parseAccountId(req);
+    const q = req.query as Record<string, string | undefined>;
+    const filter =
+      q.filter === "active" || q.filter === "paused" ? q.filter : "all";
+    const contacts = crmRepo.list({ accountId, search: q.search, filter });
+    res.json({ contacts });
+  });
+
+  apiRouter.post("/crm/contacts", (req, res) => {
+    const accountId = parseAccountId(req);
+    const { name, phone } = req.body as { name?: string; phone?: string };
+    if (!phone || phone.replace(/\D/g, "").length < 9) {
+      res.status(400).json({ error: "Nomor WhatsApp tidak valid" });
+      return;
+    }
+    const result = crmRepo.upsertBulk([{ phone, name }], "manual", accountId);
+    io.emit("crm:updated", { accountId, source: "manual" });
+    res.json({ ok: true, ...result });
+  });
+
+  apiRouter.post("/crm/contacts/import", (req, res) => {
+    const accountId = parseAccountId(req);
+    const { contacts } = req.body as {
+      contacts?: Array<{ phone: string; name?: string }>;
+    };
+    if (!Array.isArray(contacts)) {
+      res.status(400).json({ error: "Payload contacts harus berupa array" });
+      return;
+    }
+    const result = crmRepo.upsertBulk(contacts, "import", accountId);
+    io.emit("crm:updated", { accountId, source: "import" });
+    res.json({ ok: true, ...result });
+  });
+
+  apiRouter.post("/crm/contacts/sync-orders", async (req, res) => {
+    const accountId = parseAccountId(req);
+    if (getWaState(accountId).status === "connected") {
+      try {
+        await resyncWaLabels(accountId, true);
+      } catch (err) {
+        logger.warn({ err, accountId }, "WA label resync before CRM sync skipped/failed");
+      }
+    }
+    const synced = crmRepo.syncFromExistingOrders(accountId);
+    io.emit("crm:updated", { accountId, source: "sync" });
+    res.json({ ok: true, synced });
+  });
+
+  apiRouter.patch("/crm/contacts/:id", (req, res) => {
+    const id = Number(req.params.id);
+    const { name, crm_enabled, crm_step } = req.body as {
+      name?: string;
+      crm_enabled?: boolean;
+      crm_step?: number;
+    };
+    const updated = crmRepo.update(id, { name, crm_enabled, crm_step });
+    if (!updated) {
+      res.status(404).json({ error: "Kontak CRM tidak ditemukan" });
+      return;
+    }
+    io.emit("crm:updated", { accountId: updated.account_id, contact: updated });
+    res.json({ contact: updated });
+  });
+
+  apiRouter.post("/crm/contacts/bulk-step", (req, res) => {
+    const accountId = parseAccountId(req);
+    const { ids, crm_step } = req.body as { ids?: number[]; crm_step?: number };
+    if (!Array.isArray(ids) || ids.length === 0) {
+      res.status(400).json({ error: "Pilih minimal 1 kontak CRM" });
+      return;
+    }
+    const updated = crmRepo.bulkUpdateStep(ids, Number(crm_step ?? 0));
+    io.emit("crm:updated", { accountId, source: "bulk" });
+    res.json({ ok: true, updated });
+  });
+
+  async function unenrollCrmContactsWithLabelCleanup(
+    ids: number[],
+    removeTriggerLabel = true
+  ): Promise<number> {
+    let deleted = 0;
+    for (const rawId of ids) {
+      const id = Number(rawId);
+      if (!Number.isFinite(id) || id <= 0) continue;
+      const contact = crmRepo.findById(id);
+      if (!contact) continue;
+      const accId = contact.account_id ?? 1;
+
+      if (removeTriggerLabel) {
+        const requireLabel = settingsRepo.get("auto_crm_require_label", accId)?.trim();
+        const triggerLabel = requireLabel ? labelRepo.findByName(requireLabel, accId) : undefined;
+        if (triggerLabel) {
+          const lead =
+            (contact.lead_id ? leadRepo.findById(contact.lead_id) : undefined) ??
+            leadRepo.findByPhone(contact.phone, accId);
+          if (lead) {
+            await syncAssignChatLabel(
+              lead.jid,
+              lead.id,
+              triggerLabel.id,
+              false,
+              true,
+              accId
+            ).catch((err) =>
+              logger.warn(
+                { err, accountId: accId, contactId: id },
+                "Failed to remove WA trigger label while unenrolling CRM contact"
+              )
+            );
+          }
+          const cleanPhone = contact.phone.replace(/\D/g, "");
+          const keys = [
+            lead?.jid ?? "",
+            contact.phone,
+            cleanPhone,
+            cleanPhone ? `${cleanPhone}@s.whatsapp.net` : "",
+          ].filter(Boolean);
+          labelRepo.removeChatLabelMapping(accId, keys, triggerLabel.id);
+        }
+      }
+
+      if (crmRepo.deleteById(id)) {
+        deleted += 1;
+        io.emit("crm:updated", { accountId: accId, deletedId: id });
+      }
+    }
+    return deleted;
+  }
+
+  apiRouter.post("/crm/contacts/bulk-unenroll", async (req, res) => {
+    const accountId = parseAccountId(req);
+    const { ids, removeLabel } = req.body as { ids?: number[]; removeLabel?: boolean };
+    if (!Array.isArray(ids) || ids.length === 0) {
+      res.status(400).json({ error: "Pilih minimal 1 kontak CRM" });
+      return;
+    }
+    const deleted = await unenrollCrmContactsWithLabelCleanup(ids, removeLabel !== false);
+    io.emit("crm:updated", { accountId, source: "bulk_unenroll" });
+    res.json({ ok: true, deleted });
+  });
+
+  apiRouter.delete("/crm/contacts/:id", async (req, res) => {
+    const id = Number(req.params.id);
+    const removeLabel = req.query.removeLabel !== "false";
+    const deleted = await unenrollCrmContactsWithLabelCleanup([id], removeLabel);
+    if (deleted === 0) {
+      res.status(404).json({ error: "Kontak CRM tidak ditemukan" });
+      return;
+    }
+    res.json({ ok: true, id, deleted });
+  });
+
+  apiRouter.post("/crm/contacts/:id/send-now", async (req, res) => {
+    const id = Number(req.params.id);
+    const contact = crmRepo.findById(id);
+    if (!contact) {
+      res.status(404).json({ error: "Kontak CRM tidak ditemukan" });
+      return;
+    }
+    const accountId = contact.account_id ?? 1;
+    if (getWaState(accountId).status !== "connected") {
+      res.status(400).json({ error: "WhatsApp belum terhubung" });
+      return;
+    }
+    const rules = parseCrmRules(settingsRepo.get("auto_crm_rules", accountId));
+    if (rules.length === 0) {
+      res.status(400).json({ error: "Belum ada layer pesan CRM yang dikonfigurasi" });
+      return;
+    }
+    const step = Math.min(contact.crm_step ?? 0, rules.length - 1);
+    try {
+      await sendCrmLayerToContact(contact.id, step, rules[step], io);
+      res.json({ ok: true, contact: crmRepo.findById(contact.id) });
+    } catch (err) {
+      res.status(500).json({
+        error: err instanceof Error ? err.message : "Gagal mengirim pesan CRM",
+      });
+    }
+  });
+}

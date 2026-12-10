@@ -62,29 +62,37 @@ botwa-superdurian/
 │       ├── config/
 │       │   └── env.ts              # Validasi environment variables (.env)
 │       ├── whatsapp/
-│       │   ├── client.ts           # Koneksi Baileys, QR emitter, auto-reconnect, history sync, labels, calls
+│       │   ├── client.ts           # Koneksi Baileys, QR emitter, auto-reconnect, kirim pesan & calls
+│       │   ├── waRuntime.ts        # Manajemen runtime multi-akun, auth dir, state, & guard bot-sent
+│       │   ├── waLabels.ts         # Sinkronisasi, rekonsiliasi, & auto-provision label WA
+│       │   ├── waHistorySync.ts    # Handler contacts.upsert, chats.upsert, & messaging-history.set
+│       │   ├── adminNotify.ts      # Broadcast notifikasi admin multi-nomor & template kustom
 │       │   ├── messageHandler.ts   # Filter pesan, deteksi iklan FB, cek takeover & admin HP
 │       │   ├── debouncer.ts        # Penampung chat beruntun per JID (2.5 - 3 detik)
 │       │   ├── sendQueue.ts        # Antrean kirim prioritas (CS > Follow-Up/CRM) & cooldown
 │       │   ├── followUpScheduler.ts# Scheduler follow-up otomatis
-│       │   ├── crmScheduler.ts     # Scheduler CRM repeat order (1-30 hari) + window jam WIB
+│       │   ├── crmScheduler.ts     # Scheduler CRM repeat order (1-365 hari) + jam aktif akun
 │       │   ├── autoLabeler.ts      # Engine aturan auto-labeling dinamis
 │       │   ├── contactSync.ts      # Auto-simpan kontak ke WhatsApp
 │       │   └── media.ts            # Unduh & simpan media pesan masuk/keluar
 │       ├── llm/
-│       │   ├── deepseek.ts         # Wrapper DeepSeek / OpenAI-compatible API + tool calls
-│       │   ├── promptBuilder.ts    # Susunan system prompt (cache-friendly) + history
+│       │   ├── deepseek.ts         # Wrapper DeepSeek / OpenAI-compatible API, guard anti-kepotong, & tool calls
+│       │   ├── promptBuilder.ts    # Susunan system prompt per-akun (cache-friendly) + history
 │       │   └── tools.ts            # Definisi & eksekusi tools (save_order, assign_chat_label, dll.)
 │       ├── knowledge/
-│       │   └── loader.ts           # Membaca, validasi, dan update file folder knowledge/
+│       │   └── loader.ts           # Membaca, validasi, dan update knowledge/ per akun
 │       ├── database/
 │       │   ├── db.ts               # Koneksi SQLite (node:sqlite) & inisialisasi tabel
-│       │   └── repositories.ts     # Query helper (leads, messages, orders, labels, crm_contacts, historySyncRepo)
+│       │   ├── repositories.ts     # Barrel re-export seluruh repository domain
+│       │   └── repos/              # Modul repository per domain (accountRepo, leadRepo, leadExport, crmRepo, labelRepo, dll.)
 │       ├── api/
-│       │   └── routes.ts           # REST API & Socket.IO emitter untuk dashboard React
+│       │   ├── routes.ts           # Entry point REST API & Socket.IO emitter
+│       │   └── routes/             # Router per domain (accountsRoutes, leadsOrdersRoutes, automationRoutes, settingsKnowledgeRoutes)
 │       └── utils/
 │           ├── logger.ts           # Logger terstruktur (Pino)
 │           └── phone.ts            # Normalisasi JID & nomor HP (628xxx)
+│   └── tests/
+│       └── enterprise-qa.test.mjs  # Suite pengujian otomatis (`npm test`)
 │
 └── client/                         # Frontend React + Vite Dashboard
     ├── package.json

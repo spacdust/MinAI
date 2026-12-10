@@ -1,0 +1,413 @@
+import { getDb } from "../db.js";
+import { leadRepo } from "./leadRepo.js";
+import { settingsRepo } from "./settingsRepo.js";
+import { normalizeIndoPhone } from "./shared.js";
+import type { CrmContact, Lead } from "./types.js";
+
+export const crmRepo = {
+  list(opts: { accountId?: number; search?: string; filter?: "all" | "active" | "paused" } = {}): CrmContact[] {
+    const accountId = opts.accountId ?? 1;
+    const conditions: string[] = [`c.account_id = ?`];
+    const params: Array<string | number> = [accountId];
+
+    if (opts.filter === "active") conditions.push("c.crm_enabled = 1");
+    if (opts.filter === "paused") conditions.push("c.crm_enabled = 0");
+    if (opts.search?.trim()) {
+      const q = `%${opts.search.trim()}%`;
+      conditions.push("(c.name LIKE ? OR c.phone LIKE ?)");
+      params.push(q, q);
+    }
+
+    const where = `WHERE ${conditions.join(" AND ")}`;
+    return getDb()
+      .prepare(
+        `SELECT c.*,
+                l.status as lead_status,
+                l.avatar_url as avatar_url,
+                l.last_message_at as last_message_at,
+                (SELECT m.sender_type FROM messages m WHERE m.lead_id = l.id ORDER BY m.created_at DESC, m.id DESC LIMIT 1) as last_sender,
+                (SELECT m.content FROM messages m WHERE m.lead_id = l.id ORDER BY m.created_at DESC, m.id DESC LIMIT 1) as last_message_preview
+         FROM crm_contacts c
+         LEFT JOIN leads l ON l.id = COALESCE(
+           c.lead_id,
+           (SELECT l2.id FROM leads l2
+            WHERE l2.account_id = c.account_id AND l2.phone = c.phone
+            ORDER BY l2.id DESC LIMIT 1)
+         )
+         ${where}
+         ORDER BY c.last_order_at DESC, c.id DESC
+         LIMIT 2000`
+      )
+      .all(...params) as unknown as CrmContact[];
+  },
+
+  findById(id: number): CrmContact | undefined {
+    return getDb()
+      .prepare(`SELECT * FROM crm_contacts WHERE id = ?`)
+      .get(id) as CrmContact | undefined;
+  },
+
+  findByPhone(phone: string, accountId = 1): CrmContact | undefined {
+    const clean = normalizeIndoPhone(phone);
+    if (!clean) return undefined;
+    return getDb()
+      .prepare(`SELECT * FROM crm_contacts WHERE account_id = ? AND phone = ?`)
+      .get(accountId, clean) as CrmContact | undefined;
+  },
+
+  isCrmLead(leadId: number, phone: string, accountId = 1): boolean {
+    const clean = normalizeIndoPhone(phone);
+    const row = getDb()
+      .prepare(
+        `SELECT 1 FROM crm_contacts
+         WHERE account_id = ? AND (lead_id = ? OR (? != '' AND phone = ?))
+         LIMIT 1`
+      )
+      .get(accountId, leadId, clean, clean);
+    return Boolean(row);
+  },
+
+  upsertFromOrder(input: {
+    accountId?: number;
+    phone: string;
+    name: string;
+    leadId?: number | null;
+    orderedAt?: string;
+  }): CrmContact | undefined {
+    const accountId = input.accountId ?? 1;
+    const phone = normalizeIndoPhone(input.phone);
+    if (!phone) return undefined;
+    const db = getDb();
+    const cleanName = input.name.trim() || phone;
+    const ts = input.orderedAt ?? new Date().toISOString().slice(0, 19).replace("T", " ");
+
+    db.prepare(
+      `INSERT INTO crm_contacts (account_id, phone, name, source, lead_id, last_order_at, crm_step, last_crm_at)
+       VALUES (?, ?, ?, 'order', ?, ?, 0, NULL)
+       ON CONFLICT(account_id, phone) DO UPDATE SET
+         name = CASE WHEN excluded.name != '' THEN excluded.name ELSE crm_contacts.name END,
+         source = 'order',
+         lead_id = COALESCE(excluded.lead_id, crm_contacts.lead_id),
+         last_order_at = excluded.last_order_at`
+    ).run(accountId, phone, cleanName, input.leadId ?? null, ts);
+
+    return this.findByPhone(phone, accountId);
+  },
+
+  upsertBulk(
+    items: Array<{ phone: string; name?: string }>,
+    source: "import" | "manual" = "import",
+    accountId = 1
+  ): { added: number; updated: number } {
+    const db = getDb();
+    let added = 0;
+    let updated = 0;
+
+    for (const item of items) {
+      const phone = normalizeIndoPhone(item.phone);
+      if (phone.length < 9) continue;
+      const existing = this.findByPhone(phone, accountId);
+      const cleanName = item.name?.trim() || existing?.name || phone;
+
+      if (!existing) {
+        const linkedLead = leadRepo.findByPhone(phone, accountId);
+        db.prepare(
+          `INSERT INTO crm_contacts (account_id, phone, name, source, lead_id, last_order_at)
+           VALUES (?, ?, ?, ?, ?, datetime('now'))`
+        ).run(accountId, phone, cleanName, source, linkedLead?.id ?? null);
+        added++;
+      } else {
+        db.prepare(
+          `UPDATE crm_contacts SET name = ? WHERE id = ?`
+        ).run(cleanName, existing.id);
+        updated++;
+      }
+    }
+
+    return { added, updated };
+  },
+
+  syncFromExistingOrders(accountId = 1): number {
+    const db = getDb();
+    const requireLabel = settingsRepo.get("auto_crm_require_label", accountId)?.trim();
+    const rawMaxAge = Number(settingsRepo.get("auto_crm_max_days_age", accountId) ?? 35);
+    const maxDaysAge =
+      rawMaxAge === 0 ? Infinity : Number.isFinite(rawMaxAge) && rawMaxAge > 0 ? rawMaxAge : 35;
+
+    const orders = db
+      .prepare(
+        `SELECT o.phone,
+                COALESCE(NULLIF(trim(l.custom_name), ''), NULLIF(trim(l.push_name), ''), o.customer_name) as customer_name,
+                o.lead_id,
+                o.created_at
+         FROM orders o
+         LEFT JOIN leads l ON l.id = o.lead_id
+         WHERE o.account_id = ? AND o.status != 'CANCELLED'
+         ORDER BY o.id ASC`
+      )
+      .all(accountId) as Array<{
+      phone: string;
+      customer_name: string;
+      lead_id: number;
+      created_at: string;
+    }>;
+
+    const orderLeadIds = new Set(orders.map((o) => o.lead_id).filter(Boolean));
+    const orderPhones = new Set(orders.map((o) => normalizeIndoPhone(o.phone)).filter(Boolean));
+
+    const rawLabeledLeads = requireLabel
+      ? (db
+          .prepare(
+            `SELECT l.id, l.phone, l.custom_name, l.push_name, l.last_message_at, l.status
+             FROM leads l
+             JOIN lead_labels ll ON ll.lead_id = l.id AND ll.account_id = l.account_id
+             JOIN wa_labels w ON w.id = ll.label_id AND w.account_id = l.account_id
+             WHERE l.account_id = ? AND w.deleted = 0 AND lower(trim(w.name)) = lower(trim(?))`
+          )
+          .all(accountId, requireLabel) as Array<{
+          id: number;
+          phone: string;
+          custom_name: string | null;
+          push_name: string | null;
+          last_message_at: string;
+          status: string;
+        }>)
+      : [];
+
+    const nowMs = Date.now();
+    const labeledLeads = rawLabeledLeads.filter((l) => {
+      const phone = normalizeIndoPhone(l.phone);
+      const hasRealOrder = orderLeadIds.has(l.id) || (Boolean(phone) && orderPhones.has(phone));
+      if (hasRealOrder) return true;
+      if (l.status === "HISTORY_CHAT" && Number.isFinite(maxDaysAge) && l.last_message_at) {
+        const iso = l.last_message_at.includes("T")
+          ? l.last_message_at
+          : `${l.last_message_at.replace(" ", "T")}Z`;
+        const msgMs = Date.parse(iso);
+        if (!Number.isNaN(msgMs) && nowMs - msgMs > maxDaysAge * 86_400_000) {
+          return false;
+        }
+      }
+      return true;
+    });
+
+    const allowedLeadIds = new Set(labeledLeads.map((l) => l.id));
+    const allowedPhones = new Set(
+      labeledLeads.map((l) => normalizeIndoPhone(l.phone)).filter(Boolean)
+    );
+
+    if (requireLabel) {
+      const existingOrderContacts = db
+        .prepare(`SELECT id, phone, lead_id FROM crm_contacts WHERE account_id = ? AND source = 'order'`)
+        .all(accountId) as Array<{ id: number; phone: string; lead_id: number | null }>;
+      for (const c of existingOrderContacts) {
+        const phone = normalizeIndoPhone(c.phone);
+        const hasAllowedLead = c.lead_id !== null && allowedLeadIds.has(c.lead_id);
+        const hasAllowedPhone = Boolean(phone) && allowedPhones.has(phone);
+        if (!hasAllowedLead && !hasAllowedPhone) {
+          db.prepare(`DELETE FROM crm_contacts WHERE id = ?`).run(c.id);
+        }
+      }
+    }
+
+    let count = 0;
+    for (const o of orders) {
+      const phone = normalizeIndoPhone(o.phone);
+      if (!phone) continue;
+      if (requireLabel && !allowedLeadIds.has(o.lead_id) && !allowedPhones.has(phone)) {
+        continue;
+      }
+      const existing = this.findByPhone(phone, accountId);
+      if (!existing) {
+        this.upsertFromOrder({
+          accountId,
+          phone,
+          name: o.customer_name,
+          leadId: o.lead_id,
+          orderedAt: o.created_at,
+        });
+        count++;
+      } else if (o.customer_name && existing.name !== o.customer_name) {
+        db.prepare(`UPDATE crm_contacts SET name = ?, lead_id = COALESCE(lead_id, ?) WHERE id = ?`).run(
+          o.customer_name,
+          o.lead_id,
+          existing.id
+        );
+      }
+    }
+
+    if (requireLabel) {
+      for (const l of labeledLeads) {
+        const phone = normalizeIndoPhone(l.phone);
+        if (!phone) continue;
+        const resolvedName = l.custom_name?.trim() || l.push_name?.trim() || phone;
+        const existing = this.findByPhone(phone, accountId);
+        if (!existing) {
+          this.upsertFromOrder({
+            accountId,
+            phone,
+            name: resolvedName,
+            leadId: l.id,
+            orderedAt: l.last_message_at || undefined,
+          });
+          count++;
+        } else if (resolvedName && existing.name !== resolvedName) {
+          db.prepare(`UPDATE crm_contacts SET name = ?, lead_id = COALESCE(lead_id, ?) WHERE id = ?`).run(
+            resolvedName,
+            l.id,
+            existing.id
+          );
+        }
+      }
+    }
+
+    // Pastikan nama seluruh kontak CRM yang sudah ada ikut tersinkron dengan nama terbaru di leads
+    const crmRows = db
+      .prepare(`SELECT id, phone, name, lead_id FROM crm_contacts WHERE account_id = ?`)
+      .all(accountId) as Array<{ id: number; phone: string; name: string; lead_id: number | null }>;
+    for (const c of crmRows) {
+      const lead =
+        (c.lead_id
+          ? (db
+              .prepare(`SELECT id, phone, custom_name, push_name FROM leads WHERE id = ?`)
+              .get(c.lead_id) as
+              | { id: number; phone: string; custom_name: string | null; push_name: string | null }
+              | undefined)
+          : undefined) ??
+        (db
+          .prepare(`SELECT id, phone, custom_name, push_name FROM leads WHERE account_id = ? AND phone = ? LIMIT 1`)
+          .get(accountId, c.phone) as
+          | { id: number; phone: string; custom_name: string | null; push_name: string | null }
+          | undefined);
+      if (!lead) continue;
+      const latestName = lead.custom_name?.trim() || lead.push_name?.trim();
+      if (latestName && (c.name !== latestName || c.lead_id !== lead.id)) {
+        db.prepare(`UPDATE crm_contacts SET name = ?, lead_id = COALESCE(lead_id, ?) WHERE id = ?`).run(
+          latestName,
+          lead.id,
+          c.id
+        );
+      }
+    }
+
+    return count;
+  },
+
+  update(
+    id: number,
+    patch: { name?: string; crm_enabled?: boolean; crm_step?: number }
+  ): CrmContact | undefined {
+    const existing = this.findById(id);
+    if (!existing) return undefined;
+    const nextName = patch.name !== undefined ? patch.name.trim() || existing.phone : existing.name;
+    const nextEnabled =
+      patch.crm_enabled !== undefined ? (patch.crm_enabled ? 1 : 0) : existing.crm_enabled;
+    const nextStep =
+      patch.crm_step !== undefined
+        ? Math.max(0, Math.floor(Number(patch.crm_step) || 0))
+        : existing.crm_step;
+
+    if (patch.crm_step !== undefined) {
+      getDb()
+        .prepare(
+          `UPDATE crm_contacts
+           SET name = ?, crm_enabled = ?, crm_step = ?, last_order_at = datetime('now')
+           WHERE id = ?`
+        )
+        .run(nextName, nextEnabled, nextStep, id);
+    } else {
+      getDb()
+        .prepare(`UPDATE crm_contacts SET name = ?, crm_enabled = ? WHERE id = ?`)
+        .run(nextName, nextEnabled, id);
+    }
+    return this.findById(id);
+  },
+
+  bulkUpdateStep(ids: number[], crmStep: number): number {
+    const cleanIds = ids.map((n) => Number(n)).filter((n) => Number.isInteger(n) && n > 0);
+    if (cleanIds.length === 0) return 0;
+    const nextStep = Math.max(0, Math.floor(Number(crmStep) || 0));
+    const placeholders = cleanIds.map(() => "?").join(",");
+    const res = getDb()
+      .prepare(
+        `UPDATE crm_contacts
+         SET crm_step = ?, last_order_at = datetime('now')
+         WHERE id IN (${placeholders})`
+      )
+      .run(nextStep, ...cleanIds);
+    return Number(res.changes ?? 0);
+  },
+
+  deleteById(id: number): boolean {
+    const res = getDb().prepare(`DELETE FROM crm_contacts WHERE id = ?`).run(id);
+    return Number(res.changes) > 0;
+  },
+
+  listActiveForScheduler(accountId?: number): CrmContact[] {
+    if (accountId !== undefined) {
+      return getDb()
+        .prepare(
+          `SELECT * FROM crm_contacts
+           WHERE account_id = ? AND crm_enabled = 1
+           ORDER BY id ASC`
+        )
+        .all(accountId) as unknown as CrmContact[];
+    }
+    return getDb()
+      .prepare(
+        `SELECT * FROM crm_contacts
+         WHERE crm_enabled = 1
+         ORDER BY id ASC`
+      )
+      .all() as unknown as CrmContact[];
+  },
+
+  markCrmSent(id: number, nextStep: number): CrmContact | undefined {
+    getDb()
+      .prepare(
+        `UPDATE crm_contacts
+         SET crm_step = ?, last_crm_at = datetime('now')
+         WHERE id = ?`
+      )
+      .run(nextStep, id);
+    return this.findById(id);
+  },
+
+  enrollOnTriggerLabel(lead: Lead, labelName: string): void {
+    const accountId = lead.account_id ?? 1;
+    const targetLabel = settingsRepo.get("auto_crm_require_label", accountId)?.trim();
+    if (!targetLabel) return;
+    if (labelName.trim().toLowerCase() !== targetLabel.toLowerCase()) return;
+
+    const existing = this.findByPhone(lead.phone, accountId);
+    if (!existing) {
+      this.upsertFromOrder({
+        accountId,
+        phone: lead.phone,
+        name: lead.custom_name || lead.push_name || lead.phone,
+        leadId: lead.id,
+      });
+    } else if (existing.crm_step === 0) {
+      getDb()
+        .prepare(`UPDATE crm_contacts SET last_order_at = datetime('now'), lead_id = COALESCE(lead_id, ?) WHERE id = ?`)
+        .run(lead.id, existing.id);
+    }
+  },
+
+  unenrollOnTriggerLabel(lead: Lead, labelName: string): boolean {
+    const accountId = lead.account_id ?? 1;
+    const targetLabel = settingsRepo.get("auto_crm_require_label", accountId)?.trim();
+    if (!targetLabel) return false;
+    if (labelName.trim().toLowerCase() !== targetLabel.toLowerCase()) return false;
+    const normalizedPhone = normalizeIndoPhone(lead.phone);
+    const res = getDb()
+      .prepare(
+        `DELETE FROM crm_contacts
+         WHERE account_id = ?
+           AND source = 'order'
+           AND (lead_id = ? OR (? != '' AND phone = ?))`
+      )
+      .run(accountId, lead.id, normalizedPhone, normalizedPhone);
+    return Number(res.changes) > 0;
+  },
+};

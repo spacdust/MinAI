@@ -32,194 +32,61 @@ import { extractPhoneFromJid, isPrivateUserJid } from "../utils/phone.js";
 import { applyAutoLabelRules } from "./autoLabeler.js";
 import { handleIncomingMessages, parseIncomingMessage } from "./messageHandler.js";
 
-export type WaConnectionStatus = "disconnected" | "connecting" | "qr" | "connected";
+import { registerWaHistorySyncHandlers } from "./waHistorySync.js";
+import {
+  createDefaultHistorySyncState,
+  emitState,
+  getAllWaStates,
+  getAuthDir,
+  getHistorySyncState,
+  getRuntime,
+  getWaSocket,
+  getWaState,
+  ioRef,
+  isWaLabelSyncReady,
+  markSentByBot,
+  normalizeDeviceJid,
+  resetHistorySyncState,
+  runtimes,
+  setWaIoRef,
+  wasSentByBot,
+  type AccountRuntime,
+  type HistorySyncState,
+  type WaConnectionStatus,
+  type WaStateSnapshot,
+} from "./waRuntime.js";
+import {
+  ensureStandardWaLabels,
+  getConfiguredStandardWaLabels,
+  isOrderCompletionLabel,
+  resyncWaLabels,
+  STANDARD_WA_LABELS,
+  syncAssignChatLabel,
+  syncCreateOrUpdateWaLabel,
+  syncDeleteWaLabel,
+} from "./waLabels.js";
 
-export interface WaStateSnapshot {
-  accountId: number;
-  status: WaConnectionStatus;
-  qr: string | null;
-  pairingCode: string | null;
-  phone: string | null;
-  name: string | null;
-}
-
-export interface HistorySyncState {
-  active: boolean;
-  progress: number;
-  isLatest: boolean;
-  totalBytes: number;
-  totalContacts: number;
-  totalMessages: number;
-  chunks: number;
-  syncType: string;
-}
-
-interface AccountRuntime {
-  accountId: number;
-  sock: WASocket | null;
-  authKeysRef: Awaited<ReturnType<typeof useMultiFileAuthState>>["state"]["keys"] | null;
-  reconnectTimer: ReturnType<typeof setTimeout> | null;
-  isStarting: boolean;
-  reconnectAttempts: number;
-  consecutive405Count: number;
-  sentByBotIds: Set<string>;
-  acceptedCallIds: Set<string>;
-  callOfferTimestamps: Map<string, number>;
-  pendingLabelAssocs: Map<string, Array<{ labelId: string; type: "add" | "remove" }>>;
-  requestedSyncKeys: Map<string, number>;
-  hasSyncedLabelsSinceConnect: boolean;
-  inFlightLabelSync: Promise<WaLabel[]> | null;
-  pendingForcedLabelResync: boolean;
-  connectedAtMs: number;
-  rateLimitUntilMs: number;
-  state: WaStateSnapshot;
-  historySyncState: HistorySyncState;
-  historySyncIdleTimer: ReturnType<typeof setTimeout> | null;
-}
-
-const runtimes = new Map<number, AccountRuntime>();
-let ioRef: SocketIOServer | null = null;
-
-function createDefaultHistorySyncState(): HistorySyncState {
-  return {
-    active: false,
-    progress: 0,
-    isLatest: false,
-    totalBytes: 0,
-    totalContacts: 0,
-    totalMessages: 0,
-    chunks: 0,
-    syncType: "",
-  };
-}
-
-function getRuntime(accountId = 1): AccountRuntime {
-  let rt = runtimes.get(accountId);
-  if (!rt) {
-    rt = {
-      accountId,
-      sock: null,
-      authKeysRef: null,
-      reconnectTimer: null,
-      isStarting: false,
-      reconnectAttempts: 0,
-      consecutive405Count: 0,
-      sentByBotIds: new Set<string>(),
-      acceptedCallIds: new Set<string>(),
-      callOfferTimestamps: new Map<string, number>(),
-      pendingLabelAssocs: new Map<string, Array<{ labelId: string; type: "add" | "remove" }>>(),
-      requestedSyncKeys: new Map<string, number>(),
-      hasSyncedLabelsSinceConnect: false,
-      inFlightLabelSync: null,
-      pendingForcedLabelResync: false,
-      connectedAtMs: 0,
-      rateLimitUntilMs: 0,
-      state: {
-        accountId,
-        status: "disconnected",
-        qr: null,
-        pairingCode: null,
-        phone: null,
-        name: null,
-      },
-      historySyncState: createDefaultHistorySyncState(),
-      historySyncIdleTimer: null,
-    };
-    runtimes.set(accountId, rt);
-  }
-  return rt;
-}
-
-export function getHistorySyncState(accountId = 1): HistorySyncState {
-  return { ...getRuntime(accountId).historySyncState };
-}
-
-function resetHistorySyncState(rt: AccountRuntime): void {
-  if (rt.historySyncIdleTimer) {
-    clearTimeout(rt.historySyncIdleTimer);
-    rt.historySyncIdleTimer = null;
-  }
-  rt.historySyncState = createDefaultHistorySyncState();
-}
-
-function getAuthDir(accountId = 1): string {
-  const baseDir = path.join(env.rootDir, "data", "auth_info_baileys");
-  const accountDir = path.join(baseDir, `account-${accountId}`);
-
-  // Auto-migrate legacy single-account session files into account-1 once
-  if (accountId === 1 && fs.existsSync(baseDir) && !fs.existsSync(accountDir)) {
-    const entries = fs.readdirSync(baseDir);
-    const legacyFiles = entries.filter((name) => !name.startsWith("account-"));
-    if (legacyFiles.length > 0) {
-      fs.mkdirSync(accountDir, { recursive: true });
-      for (const name of legacyFiles) {
-        try {
-          fs.renameSync(path.join(baseDir, name), path.join(accountDir, name));
-        } catch (err) {
-          logger.warn({ err, name }, "Failed to move legacy Baileys auth entry");
-        }
-      }
-      logger.info({ moved: legacyFiles.length }, "Migrated legacy Baileys auth to account-1");
-    }
-  }
-
-  return accountDir;
-}
-
-function emitState(rt: AccountRuntime): void {
-  if (!ioRef) return;
-  ioRef.emit("wa:status", {
-    accountId: rt.accountId,
-    status: rt.state.status,
-    phone: rt.state.phone,
-    name: rt.state.name,
-    pairingCode: rt.state.pairingCode,
-  });
-  if (rt.state.status === "qr" && rt.state.qr) {
-    ioRef.emit("wa:qr", { accountId: rt.accountId, qr: rt.state.qr });
-  }
-}
-
-export function getWaState(accountId = 1): WaStateSnapshot {
-  return { ...getRuntime(accountId).state };
-}
-
-export function isWaLabelSyncReady(accountId = 1): boolean {
-  const rt = getRuntime(accountId);
-  if (rt.state.status !== "connected") return false;
-  if (rt.hasSyncedLabelsSinceConnect) return true;
-  return rt.connectedAtMs > 0 && Date.now() - rt.connectedAtMs >= 45_000;
-}
-
-export function getAllWaStates(): WaStateSnapshot[] {
-  return accountRepo.list().map((acc) => getWaState(acc.id));
-}
-
-export function getWaSocket(accountId = 1): WASocket | null {
-  return getRuntime(accountId).sock;
-}
-
-export function markSentByBot(waMessageId: string | null | undefined, accountId = 1): void {
-  if (!waMessageId) return;
-  const rt = getRuntime(accountId);
-  rt.sentByBotIds.add(waMessageId);
-  if (rt.sentByBotIds.size > 1000) {
-    const first = rt.sentByBotIds.values().next().value;
-    if (first) rt.sentByBotIds.delete(first);
-  }
-}
-
-export function wasSentByBot(waMessageId: string | null | undefined, accountId = 1): boolean {
-  if (!waMessageId) return false;
-  return getRuntime(accountId).sentByBotIds.has(waMessageId);
-}
-
-export function normalizeDeviceJid(jid: string): string {
-  if (jid.endsWith("@s.whatsapp.net")) {
-    return jid.replace(/:\d+@s\.whatsapp\.net$/, "@s.whatsapp.net");
-  }
-  return jid;
-}
+export {
+  ensureStandardWaLabels,
+  getAllWaStates,
+  getConfiguredStandardWaLabels,
+  getHistorySyncState,
+  getWaSocket,
+  getWaState,
+  isOrderCompletionLabel,
+  isWaLabelSyncReady,
+  markSentByBot,
+  normalizeDeviceJid,
+  resyncWaLabels,
+  STANDARD_WA_LABELS,
+  syncAssignChatLabel,
+  syncCreateOrUpdateWaLabel,
+  syncDeleteWaLabel,
+  wasSentByBot,
+  type HistorySyncState,
+  type WaConnectionStatus,
+  type WaStateSnapshot,
+};
 
 export async function resolveLeadChatKeys(
   accountId: number,
@@ -285,7 +152,7 @@ export async function fetchProfilePictureUrl(jid: string, accountId = 1): Promis
 }
 
 export async function startAllWhatsApp(io: SocketIOServer): Promise<void> {
-  ioRef = io;
+  setWaIoRef(io);
   const accounts = accountRepo.list();
   for (const acc of accounts) {
     void startWhatsApp(io, acc.id).catch((err) =>
@@ -384,7 +251,7 @@ export async function startWhatsApp(
   accountId = 1,
   forceRestart = false
 ): Promise<void> {
-  ioRef = io;
+  setWaIoRef(io);
   const rt = getRuntime(accountId);
   if (forceRestart) {
     rt.reconnectAttempts = 0;
@@ -674,253 +541,10 @@ export async function startWhatsApp(
       };
     };
 
-    socket.ev.on("contacts.upsert", async (contacts) => {
-      try {
-        const resolved: HistorySyncContactInput[] = [];
-        for (const c of contacts) {
-          const item = await resolveContactInput(c, { markSaved: false });
-          if (item) resolved.push(item);
-        }
-        if (resolved.length === 0) return;
-        const result = historySyncRepo.ingestChunk({ contacts: resolved, messages: [] }, accountId);
-        if (result.contactsSynced > 0) {
-          logger.info({ accountId, contactsSynced: result.contactsSynced }, "WA contacts.upsert synced");
-          io.emit("history:synced", { accountId, ...result, source: "contacts" });
-        }
-      } catch (err) {
-        logger.warn({ err, accountId }, "Failed to sync contacts.upsert");
-      }
-    });
-
-    socket.ev.on("contacts.update", async (updates) => {
-      try {
-        const resolved: HistorySyncContactInput[] = [];
-        for (const c of updates) {
-          if (!c.id) continue;
-          const item = await resolveContactInput(
-            {
-              id: c.id,
-              phoneNumber: (c as { phoneNumber?: string }).phoneNumber,
-              name: c.name ?? undefined,
-              notify: c.notify ?? undefined,
-              verifiedName: c.verifiedName ?? undefined,
-            },
-            { markSaved: false }
-          );
-          if (item) resolved.push(item);
-        }
-        if (resolved.length === 0) return;
-        const result = historySyncRepo.ingestChunk({ contacts: resolved, messages: [] }, accountId);
-        if (result.contactsSynced > 0) {
-          io.emit("history:synced", { accountId, ...result, source: "contacts" });
-        }
-      } catch (err) {
-        logger.warn({ err, accountId }, "Failed to sync contacts.update");
-      }
-    });
-
-    socket.ev.on("chats.upsert", async (chats) => {
-      try {
-        const resolved: HistorySyncContactInput[] = [];
-        for (const chat of chats) {
-          if (!chat.id || !isPrivateUserJid(chat.id)) continue;
-          const pnJid = (chat as { pnJid?: string }).pnJid ?? null;
-          const canonical = await resolveCanonicalJidAndPhone(chat.id, pnJid);
-          if (!canonical.phone || canonical.phone.length < 7) continue;
-          resolved.push({
-            jid: canonical.jid,
-            phone: canonical.phone,
-            pushName: chat.name || null,
-            lastMessageAt: toSqliteUtc(chat.conversationTimestamp),
-          });
-        }
-        if (resolved.length === 0) return;
-        const result = historySyncRepo.ingestChunk({ contacts: resolved, messages: [] }, accountId);
-        if (result.contactsSynced > 0) {
-          io.emit("history:synced", { accountId, ...result, source: "chats" });
-        }
-      } catch (err) {
-        logger.warn({ err, accountId }, "Failed to sync chats.upsert");
-      }
-    });
-
-    socket.ev.on("messaging-history.set", async ({ chats, contacts, messages, syncType, progress, isLatest }) => {
-      try {
-        const localLidMap = new Map<string, string>();
-        for (const c of contacts) {
-          const lid = (c as { lid?: string }).lid;
-          const pn = c.phoneNumber ? `${extractPhoneFromJid(c.phoneNumber)}@s.whatsapp.net` : null;
-          if (c.id?.endsWith("@lid") && pn) localLidMap.set(c.id, pn);
-          if (lid?.endsWith("@lid") && c.id?.endsWith("@s.whatsapp.net")) localLidMap.set(lid, c.id);
-        }
-        for (const chat of chats) {
-          const pnJid = (chat as { pnJid?: string }).pnJid;
-          const lidJid = (chat as { lidJid?: string }).lidJid;
-          if (chat.id?.endsWith("@lid") && pnJid?.endsWith("@s.whatsapp.net")) {
-            localLidMap.set(chat.id, pnJid);
-          }
-          if (lidJid?.endsWith("@lid") && chat.id?.endsWith("@s.whatsapp.net")) {
-            localLidMap.set(lidJid, chat.id);
-          }
-        }
-        for (const msg of messages) {
-          const rJid = msg.key?.remoteJid;
-          const rAlt = (msg.key as { remoteJidAlt?: string } | undefined)?.remoteJidAlt;
-          if (rJid?.endsWith("@lid") && rAlt?.endsWith("@s.whatsapp.net")) {
-            localLidMap.set(rJid, rAlt);
-          }
-        }
-
-        const resolvedContacts: HistorySyncContactInput[] = [];
-        for (const c of contacts) {
-          const item = await resolveContactInput(c, { markSaved: false, localLidMap });
-          if (item) resolvedContacts.push(item);
-        }
-
-        for (const chat of chats) {
-          if (!chat.id || !isPrivateUserJid(chat.id)) continue;
-          const pnJid = (chat as { pnJid?: string }).pnJid ?? null;
-          const canonical = await resolveCanonicalJidAndPhone(chat.id, pnJid, localLidMap);
-          if (!canonical.phone || canonical.phone.length < 7) continue;
-          resolvedContacts.push({
-            jid: canonical.jid,
-            phone: canonical.phone,
-            pushName: chat.name || null,
-            lastMessageAt: toSqliteUtc(chat.conversationTimestamp),
-          });
-        }
-
-        const resolvedMessages: HistorySyncMessageInput[] = [];
-        const fallbackNow = new Date().toISOString().replace("T", " ").slice(0, 19);
-
-        for (const msg of messages) {
-          const remoteJid = msg.key?.remoteJid;
-          const waMessageId = msg.key?.id;
-          if (!remoteJid || !waMessageId || !isPrivateUserJid(remoteJid)) continue;
-          const parsed = parseIncomingMessage(msg);
-          if (!parsed) continue;
-
-          const canonical = await resolveCanonicalJidAndPhone(
-            remoteJid,
-            (msg.key as { remoteJidAlt?: string } | undefined)?.remoteJidAlt ?? null,
-            localLidMap
-          );
-          if (!canonical.phone || canonical.phone.length < 7) continue;
-
-          resolvedMessages.push({
-            jid: canonical.jid,
-            phone: canonical.phone,
-            waMessageId,
-            senderType: msg.key?.fromMe ? "admin" : "customer",
-            messageType: parsed.messageType,
-            content: parsed.displayText,
-            createdAt: toSqliteUtc(msg.messageTimestamp) ?? fallbackNow,
-          });
-        }
-
-        if (resolvedContacts.length === 0 && resolvedMessages.length === 0) return;
-
-        const chunkBytes = Buffer.byteLength(
-          JSON.stringify({ contacts: resolvedContacts, messages: resolvedMessages }),
-          "utf8"
-        );
-
-        const result = historySyncRepo.ingestChunk(
-          {
-            contacts: resolvedContacts,
-            messages: resolvedMessages,
-          },
-          accountId
-        );
-
-        // Flush any label associations that arrived before history sync created the leads
-        if (rt.pendingLabelAssocs.size > 0) {
-          for (const [key, ops] of Array.from(rt.pendingLabelAssocs.entries())) {
-            const lead =
-              (key.includes("@")
-                ? leadRepo.findByJid(key, accountId)
-                : leadRepo.findByPhone(key, accountId)) ?? undefined;
-            if (!lead) continue;
-            for (const op of ops) {
-              if (op.type === "add") {
-                labelRepo.attachToLead(lead.id, op.labelId, accountId);
-              } else {
-                labelRepo.detachFromLead(lead.id, op.labelId, accountId);
-              }
-            }
-            rt.pendingLabelAssocs.delete(key);
-          }
-        }
-
-        if (rt.historySyncState.isLatest && !rt.historySyncState.active) {
-          resetHistorySyncState(rt);
-        }
-        if (rt.historySyncIdleTimer) {
-          clearTimeout(rt.historySyncIdleTimer);
-          rt.historySyncIdleTimer = null;
-        }
-
-        const nextProgress =
-          typeof progress === "number"
-            ? Math.min(100, Math.max(0, Math.round(progress)))
-            : isLatest
-              ? 100
-              : Math.min(95, Math.max(rt.historySyncState.progress + 10, 15));
-        const finished = Boolean(isLatest) || nextProgress >= 100;
-
-        rt.historySyncState.chunks += 1;
-        rt.historySyncState.totalBytes += chunkBytes;
-        rt.historySyncState.totalContacts += result.contactsSynced;
-        rt.historySyncState.totalMessages += result.messagesInserted;
-        rt.historySyncState.syncType = syncType != null ? String(syncType) : "HISTORY";
-        rt.historySyncState.progress = finished ? 100 : nextProgress;
-        rt.historySyncState.isLatest = finished;
-        rt.historySyncState.active = !finished;
-
-        if (!finished) {
-          rt.historySyncIdleTimer = setTimeout(() => {
-            rt.historySyncIdleTimer = null;
-            if (!rt.historySyncState.active) return;
-            rt.historySyncState.active = false;
-            rt.historySyncState.isLatest = true;
-            rt.historySyncState.progress = 100;
-            io.emit("history:synced", {
-              accountId,
-              contactsSynced: 0,
-              messagesInserted: 0,
-              ...rt.historySyncState,
-              chunkBytes: 0,
-              source: "history",
-            });
-            void resyncWaLabels(accountId).catch(() => {});
-          }, 8000);
-        } else {
-          void resyncWaLabels(accountId).catch(() => {});
-        }
-
-        logger.info(
-          {
-            accountId,
-            syncType,
-            progress: rt.historySyncState.progress,
-            isLatest: rt.historySyncState.isLatest,
-            chunkBytes,
-            contactsSynced: result.contactsSynced,
-            messagesInserted: result.messagesInserted,
-          },
-          "Baileys history sync chunk ingested"
-        );
-
-        io.emit("history:synced", {
-          accountId,
-          ...result,
-          ...rt.historySyncState,
-          chunkBytes,
-          source: "history",
-        });
-      } catch (err) {
-        logger.warn({ err, accountId }, "Failed to ingest messaging-history.set chunk");
-      }
+    registerWaHistorySyncHandlers(socket, rt, io, accountId, {
+      toSqliteUtc,
+      resolveCanonicalJidAndPhone,
+      resolveContactInput,
     });
 
     socket.ev.on("labels.edit", (label) => {
@@ -936,64 +560,74 @@ export async function startWhatsApp(
       logger.debug({ accountId, labelId: label.id, name: label.name }, "WA label synced");
     });
 
-    socket.ev.on("labels.association", async ({ association, type }) => {
+    socket.ev.on("labels.association", ({ association, type }) => {
       if (rt.sock !== socket) return;
       if (association.type !== "label_jid") return;
-      const canonical = await resolveCanonicalJidAndPhone(association.chatId);
-      const chatKeys = Array.from(
-        new Set(
-          [
-            association.chatId,
-            normalizeDeviceJid(association.chatId),
-            canonical.jid,
-            canonical.phone.length >= 7 ? canonical.phone : "",
-          ].filter(Boolean)
-        )
-      );
-      if (type === "add") {
-        labelRepo.upsertChatLabelMapping(accountId, chatKeys, association.labelId);
-      } else {
-        labelRepo.removeChatLabelMapping(accountId, chatKeys, association.labelId);
-      }
-
-      const lead =
-        leadRepo.findByJid(association.chatId, accountId) ??
-        leadRepo.findByJid(canonical.jid, accountId) ??
-        (canonical.phone.length >= 7 ? leadRepo.findByPhone(canonical.phone, accountId) : undefined);
-
-      if (!lead) {
-        const key = canonical.phone.length >= 7 ? canonical.phone : canonical.jid;
-        const list = rt.pendingLabelAssocs.get(key) ?? [];
-        list.push({ labelId: association.labelId, type: type === "add" ? "add" : "remove" });
-        rt.pendingLabelAssocs.set(key, list);
-        return;
-      }
-
-      if (type === "add") {
-        labelRepo.attachToLead(lead.id, association.labelId, accountId);
-        const addedLabel = labelRepo.listActive(accountId).find((l) => l.id === association.labelId);
-        if (addedLabel && lead.status !== "HISTORY_CHAT") {
-          crmRepo.enrollOnTriggerLabel(lead, addedLabel.name);
-          io.emit("crm:updated", { accountId, phone: lead.phone });
-        }
-        if (addedLabel) {
-          if (isOrderCompletionLabel(addedLabel.name, accountId)) {
-            const confirmed = orderRepo.confirmPendingForLead(lead.id);
-            for (const ord of confirmed) {
-              io.emit("order:updated", { accountId, order: ord });
+      const task = (async () => {
+        const canonical = await resolveCanonicalJidAndPhone(association.chatId);
+        const chatKeys = Array.from(
+          new Set(
+            [
+              association.chatId,
+              normalizeDeviceJid(association.chatId),
+              canonical.jid,
+              canonical.phone.length >= 7 ? canonical.phone : "",
+            ].filter(Boolean)
+          )
+        );
+        if (type === "add") {
+          if (rt.resyncSnapshotAssocs !== null) {
+            for (const key of chatKeys) {
+              rt.resyncSnapshotAssocs.add(`${key}|${association.labelId}`);
             }
           }
-          void applyAutoLabelRules(lead.id, "on_label_assigned", { labelName: addedLabel.name });
+          labelRepo.upsertChatLabelMapping(accountId, chatKeys, association.labelId);
+        } else {
+          labelRepo.removeChatLabelMapping(accountId, chatKeys, association.labelId);
         }
-      } else {
-        labelRepo.detachFromLead(lead.id, association.labelId, accountId);
-        const removedLabel = labelRepo.findById(association.labelId, accountId);
-        if (removedLabel && crmRepo.unenrollOnTriggerLabel(lead, removedLabel.name)) {
-          io.emit("crm:updated", { accountId, phone: lead.phone });
+
+        const lead =
+          leadRepo.findByJid(association.chatId, accountId) ??
+          leadRepo.findByJid(canonical.jid, accountId) ??
+          (canonical.phone.length >= 7 ? leadRepo.findByPhone(canonical.phone, accountId) : undefined);
+
+        if (!lead) {
+          const key = canonical.phone.length >= 7 ? canonical.phone : canonical.jid;
+          const list = rt.pendingLabelAssocs.get(key) ?? [];
+          list.push({ labelId: association.labelId, type: type === "add" ? "add" : "remove" });
+          rt.pendingLabelAssocs.set(key, list);
+          return;
         }
-      }
-      const labels = labelRepo.getForLead(lead.id);
-      io.emit("lead:updated", { accountId, lead: { ...lead, labels } });
+
+        if (type === "add") {
+          labelRepo.attachToLead(lead.id, association.labelId, accountId);
+          const addedLabel = labelRepo.listActive(accountId).find((l) => l.id === association.labelId);
+          if (addedLabel && lead.status !== "HISTORY_CHAT") {
+            crmRepo.enrollOnTriggerLabel(lead, addedLabel.name);
+            io.emit("crm:updated", { accountId, phone: lead.phone });
+          }
+          if (addedLabel) {
+            if (isOrderCompletionLabel(addedLabel.name, accountId)) {
+              const confirmed = orderRepo.confirmPendingForLead(lead.id);
+              for (const ord of confirmed) {
+                io.emit("order:updated", { accountId, order: ord });
+              }
+            }
+            void applyAutoLabelRules(lead.id, "on_label_assigned", { labelName: addedLabel.name });
+          }
+        } else {
+          labelRepo.detachFromLead(lead.id, association.labelId, accountId);
+          const removedLabel = labelRepo.findById(association.labelId, accountId);
+          if (removedLabel && crmRepo.unenrollOnTriggerLabel(lead, removedLabel.name)) {
+            io.emit("crm:updated", { accountId, phone: lead.phone });
+          }
+        }
+        const labels = labelRepo.getForLead(lead.id);
+        io.emit("lead:updated", { accountId, lead: { ...lead, labels } });
+      })().finally(() => {
+        rt.pendingAssocPromises.delete(task);
+      });
+      rt.pendingAssocPromises.add(task);
     });
 
     socket.ev.on("lid-mapping.update", async (mappings) => {
@@ -1092,7 +726,7 @@ export async function requestPairingCode(
   rawPhone: string,
   io?: SocketIOServer
 ): Promise<string> {
-  if (io) ioRef = io;
+  if (io) setWaIoRef(io);
   let phone = rawPhone.replace(/\D/g, "");
   if (phone.startsWith("0")) phone = `62${phone.slice(1)}`;
   else if (phone.startsWith("8")) phone = `62${phone}`;
@@ -1228,250 +862,6 @@ export async function logoutWhatsApp(accountId = 1): Promise<void> {
   }
 }
 
-export function isOrderCompletionLabel(labelName: string, accountId = 1): boolean {
-  const clean = labelName.trim().toLowerCase();
-  if (!clean) return false;
-  const crmTrigger = settingsRepo.get("auto_crm_require_label", accountId)?.trim().toLowerCase();
-  if (crmTrigger && clean === crmTrigger) return true;
-  const rawList =
-    settingsRepo.get("order_completion_labels", accountId) ?? "Order Selesai, RO 1, RO 2, RO 3";
-  const configured = rawList
-    .split(",")
-    .map((s) => s.trim().toLowerCase())
-    .filter(Boolean);
-  return configured.includes(clean);
-}
-
-export const STANDARD_WA_LABELS: Array<{ name: string; color: number }> = [
-  { name: "Order masuk", color: 1 },
-  { name: "Order Selesai", color: 2 },
-  { name: "CRM", color: 4 },
-  { name: "RO 1", color: 5 },
-  { name: "RO 2", color: 6 },
-  { name: "RO 3", color: 7 },
-];
-
-export async function ensureStandardWaLabels(accountId = 1): Promise<number> {
-  const rt = getRuntime(accountId);
-  if (!rt.sock || rt.state.status !== "connected") return 0;
-
-  const obsoleteNames = new Set(["order baru"]);
-  for (const lb of labelRepo.listActive(accountId)) {
-    if (obsoleteNames.has(lb.name.trim().toLowerCase())) {
-      try {
-        await syncDeleteWaLabel(lb, accountId);
-        logger.info({ accountId, labelId: lb.id, name: lb.name }, "Removed obsolete WA label automatically");
-        await new Promise((r) => setTimeout(r, 350));
-      } catch (err) {
-        logger.warn({ err, accountId, labelName: lb.name }, "Failed to remove obsolete WA label");
-      }
-    }
-  }
-
-  const existingByLower = new Map(
-    labelRepo.listActive(accountId).map((l) => [l.name.trim().toLowerCase(), l])
-  );
-
-  let created = 0;
-  for (const std of STANDARD_WA_LABELS) {
-    const key = std.name.trim().toLowerCase();
-    const existing = existingByLower.get(key);
-    if (existing) {
-      if (key === "order masuk" && existing.name.trim() !== std.name) {
-        try {
-          await syncCreateOrUpdateWaLabel(
-            {
-              id: existing.id,
-              name: std.name,
-              color: existing.color,
-            },
-            accountId
-          );
-          await new Promise((r) => setTimeout(r, 350));
-        } catch (err) {
-          logger.warn({ err, accountId, labelName: std.name }, "Failed to normalize Order masuk label casing");
-        }
-      }
-      continue;
-    }
-    try {
-      const saved = await syncCreateOrUpdateWaLabel({ name: std.name, color: std.color }, accountId);
-      existingByLower.set(key, saved);
-      created += 1;
-      await new Promise((r) => setTimeout(r, 350));
-    } catch (err) {
-      logger.warn({ err, accountId, labelName: std.name }, "Failed to create standard WA label");
-    }
-  }
-
-  if (created > 0) {
-    logger.info({ accountId, created }, "Standard WA labels provisioned automatically");
-  }
-  return created;
-}
-
-export async function syncCreateOrUpdateWaLabel(
-  input: {
-    id?: string;
-    name: string;
-    color: number;
-  },
-  accountId = 1
-): Promise<WaLabel> {
-  const id = input.id?.trim() || String(Date.now());
-  const cleanName = input.name.trim();
-  const color = Math.max(0, Math.min(19, Number(input.color) || 0));
-
-  const rt = getRuntime(accountId);
-  if (rt.sock && rt.state.status === "connected") {
-    const selfJid = rt.sock.user?.id ?? "";
-    await rt.sock.addLabel(selfJid, {
-      id,
-      name: cleanName,
-      color,
-      deleted: false,
-    });
-  }
-
-  const saved = labelRepo.upsert({ accountId, id, name: cleanName, color, deleted: false });
-  ioRef?.emit("labels:updated", { accountId, labels: labelRepo.listActive(accountId) });
-  return saved;
-}
-
-export async function syncDeleteWaLabel(label: WaLabel, accountId?: number): Promise<void> {
-  const targetAccountId = accountId ?? label.account_id ?? 1;
-  const rt = getRuntime(targetAccountId);
-  if (rt.sock && rt.state.status === "connected") {
-    const selfJid = rt.sock.user?.id ?? "";
-    await rt.sock.addLabel(selfJid, {
-      id: label.id,
-      name: label.name,
-      color: label.color,
-      deleted: true,
-    });
-  }
-
-  labelRepo.upsert({
-    accountId: targetAccountId,
-    id: label.id,
-    name: label.name,
-    color: label.color,
-    deleted: true,
-  });
-  ioRef?.emit("labels:updated", { accountId: targetAccountId, labels: labelRepo.listActive(targetAccountId) });
-}
-
-export async function syncAssignChatLabel(
-  jid: string,
-  leadId: number,
-  labelId: string,
-  assign: boolean,
-  skipLabelRules = false,
-  accountId?: number
-): Promise<WaLabel[]> {
-  const leadInitial = leadRepo.findById(leadId);
-  const resolvedAccountId = accountId ?? leadInitial?.account_id ?? 1;
-  const rt = getRuntime(resolvedAccountId);
-  if (rt.sock && rt.state.status === "connected") {
-    if (assign) {
-      await rt.sock.addChatLabel(jid, labelId);
-    } else {
-      await rt.sock.removeChatLabel(jid, labelId);
-    }
-  }
-
-  if (assign) {
-    labelRepo.attachToLead(leadId, labelId, resolvedAccountId);
-    const leadForCrm = leadRepo.findById(leadId);
-    const addedLabel = labelRepo.listActive(resolvedAccountId).find((l) => l.id === labelId);
-    if (leadForCrm && addedLabel) {
-      crmRepo.enrollOnTriggerLabel(leadForCrm, addedLabel.name);
-      if (isOrderCompletionLabel(addedLabel.name, resolvedAccountId)) {
-        const confirmed = orderRepo.confirmPendingForLead(leadId);
-        for (const ord of confirmed) {
-          ioRef?.emit("order:updated", { accountId: resolvedAccountId, order: ord });
-        }
-      }
-      if (!skipLabelRules) {
-        void applyAutoLabelRules(leadId, "on_label_assigned", { labelName: addedLabel.name });
-      }
-    }
-  } else {
-    labelRepo.detachFromLead(leadId, labelId, resolvedAccountId);
-    const leadForCrm = leadRepo.findById(leadId);
-    const removedLabel = labelRepo.findById(labelId, resolvedAccountId);
-    if (leadForCrm && removedLabel && crmRepo.unenrollOnTriggerLabel(leadForCrm, removedLabel.name)) {
-      ioRef?.emit("crm:updated", { accountId: resolvedAccountId, phone: leadForCrm.phone });
-    }
-  }
-
-  const labels = labelRepo.getForLead(leadId);
-  const lead = leadRepo.findById(leadId);
-  if (lead) {
-    ioRef?.emit("lead:updated", { accountId: resolvedAccountId, lead: { ...lead, labels } });
-  }
-  return labels;
-}
-
-async function executeWaLabelResync(rt: AccountRuntime, accountId: number): Promise<WaLabel[]> {
-  if (!rt.sock || rt.state.status !== "connected") {
-    throw new Error("WhatsApp belum terhubung");
-  }
-  if (rt.rateLimitUntilMs > Date.now()) {
-    throw new Error("Sinkronisasi label sedang jeda sementara (rate-limit WhatsApp). Coba lagi 1 menit.");
-  }
-  try {
-    if (rt.authKeysRef) {
-      await rt.authKeysRef.set({ "app-state-sync-version": { regular: null } });
-    }
-    await rt.sock.resyncAppState(["regular"], true);
-    rt.hasSyncedLabelsSinceConnect = true;
-
-    const newlyLabeledIds = labelRepo.sweepPendingChatLabelsForAccount(accountId);
-    for (const leadId of newlyLabeledIds) {
-      const lead = leadRepo.findById(leadId);
-      if (lead) {
-        const labels = labelRepo.getForLead(lead.id);
-        ioRef?.emit("lead:updated", { accountId, lead: { ...lead, labels } });
-      }
-    }
-
-    const labels = labelRepo.listActive(accountId);
-    ioRef?.emit("labels:updated", { accountId, labels });
-    return labels;
-  } catch (err) {
-    const msg = err instanceof Error ? err.message.toLowerCase() : String(err).toLowerCase();
-    const status = Number((err as { output?: { statusCode?: number }; data?: number })?.output?.statusCode ?? (err as { data?: number })?.data ?? 0);
-    if (status === 429 || msg.includes("429") || msg.includes("rate")) {
-      rt.rateLimitUntilMs = Date.now() + 60_000;
-      logger.warn({ accountId }, "WA label sync hit rate-limit (429), backing off 60s");
-    }
-    throw err;
-  }
-}
-
-export async function resyncWaLabels(accountId = 1, force = false): Promise<WaLabel[]> {
-  const rt = getRuntime(accountId);
-  if (rt.inFlightLabelSync) {
-    if (force) {
-      rt.pendingForcedLabelResync = true;
-    }
-    const existingLabels = await rt.inFlightLabelSync;
-    if (force && rt.pendingForcedLabelResync) {
-      rt.pendingForcedLabelResync = false;
-      return resyncWaLabels(accountId, false);
-    }
-    return existingLabels;
-  }
-
-  const run = executeWaLabelResync(rt, accountId).finally(() => {
-    if (rt.inFlightLabelSync === run) {
-      rt.inFlightLabelSync = null;
-    }
-  });
-  rt.inFlightLabelSync = run;
-  return run;
-}
 
 export async function saveWhatsAppContact(
   targetJid: string,
@@ -1495,3 +885,4 @@ export async function saveWhatsAppContact(
     ...(lidJid && lidJid.endsWith("@lid") ? { lidJid } : {}),
   });
 }
+

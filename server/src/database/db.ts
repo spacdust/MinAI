@@ -60,11 +60,16 @@ export const DEFAULT_ACCOUNT_SETTINGS: Record<string, string> = {
   followup_pending_hold_seconds: "10",
   followup_ai_fallback_message:
     "Halo Kak {nama} 😊 Ada yang masih ingin ditanyakan atau mau lanjut pesan?",
+  crm_ai_error_action: "crm_need_human",
   crm_ai_fallback_message:
     "Halo Kak {nama} 😊 Apa kabar? Ada yang bisa kami bantu atau ingin pesan lagi hari ini?",
   llm_temperature: "0.4",
-  llm_max_tokens: "600",
-  llm_followup_max_tokens: "220",
+  llm_max_tokens: "1500",
+  llm_followup_max_tokens: "800",
+  llm_context_messages: "14",
+  llm_crm_context_messages: "10",
+  auto_provision_standard_labels: "true",
+  standard_wa_labels: "Order masuk, Order Selesai, CRM, RO 1, RO 2, RO 3",
   order_completion_labels: "Order Selesai, RO 1, RO 2, RO 3",
   auto_crm_max_days_age: "35",
   send_cooldown_enabled: "true",

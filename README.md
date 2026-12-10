@@ -54,8 +54,10 @@
    npm run dev
    ```
 
-3. **Build & jalankan mode produksi**:
+3. **Build, uji, & jalankan mode produksi**:
    ```bash
+   npm run typecheck
+   npm test
    npm run build
    npm start
    ```

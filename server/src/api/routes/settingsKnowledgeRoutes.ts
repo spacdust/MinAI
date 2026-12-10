@@ -1,0 +1,225 @@
+import type { Router } from "express";
+import type { Server as SocketIOServer } from "socket.io";
+import { env } from "../../config/env.js";
+import { historySyncRepo, settingsRepo } from "../../database/repositories.js";
+import { ALLOWED_KNOWLEDGE_FILES, getKnowledge, isAllowedKnowledgeFile, updateKnowledgeFile } from "../../knowledge/loader.js";
+import { DEFAULT_DEEPSEEK_BASE_URL, scanAvailableModels, testKnowledgeChat } from "../../llm/deepseek.js";
+import { createBackupZipBuffer, getBackupInfo } from "../../utils/backup.js";
+import { saveOutgoingMediaBuffer } from "../../whatsapp/media.js";
+import { parseAccountId, uploadImage } from "./helpers.js";
+
+export function registerSettingsKnowledgeRoutes(apiRouter: Router, io: SocketIOServer): void {
+  apiRouter.get("/knowledge", (req, res) => {
+    const accountId = parseAccountId(req);
+    const bundle = getKnowledge(accountId);
+    res.json({
+      files: ALLOWED_KNOWLEDGE_FILES,
+      rawFiles: bundle.rawFiles,
+    });
+  });
+
+  apiRouter.put("/knowledge/:filename", (req, res) => {
+    const accountId = parseAccountId(req);
+    const { filename } = req.params;
+    if (!isAllowedKnowledgeFile(filename)) {
+      res.status(400).json({ error: "Nama file knowledge tidak diizinkan" });
+      return;
+    }
+    const { content } = req.body as { content?: string };
+    if (typeof content !== "string") {
+      res.status(400).json({ error: "Field content harus berupa string" });
+      return;
+    }
+
+    try {
+      const bundle = updateKnowledgeFile(filename, content, accountId);
+      io.emit("knowledge:updated", { accountId, filename, rawFiles: bundle.rawFiles });
+      res.json({ ok: true, filename, rawFiles: bundle.rawFiles });
+    } catch (err) {
+      res.status(400).json({
+        error: err instanceof Error ? err.message : "Gagal menyimpan file knowledge",
+      });
+    }
+  });
+
+  apiRouter.post("/knowledge/upload-image", uploadImage.single("image"), (req, res) => {
+    const file = req.file;
+    if (!file) {
+      res.status(400).json({ error: "File gambar tidak ditemukan" });
+      return;
+    }
+    const imageUrl = saveOutgoingMediaBuffer(file.buffer, file.mimetype, file.originalname);
+    res.json({ ok: true, imageUrl });
+  });
+
+  apiRouter.get("/settings", (req, res) => {
+    const accountId = parseAccountId(req);
+    const hasEnvDefaultKey = Boolean(
+      env.deepseekApiKey && !env.deepseekApiKey.includes("your-deepseek-api-key")
+    );
+    res.json({
+      settings: settingsRepo.getAll(accountId),
+      meta: {
+        hasEnvDefaultKey,
+        defaultBaseUrl: DEFAULT_DEEPSEEK_BASE_URL,
+        defaultModel: env.deepseekModel,
+      },
+    });
+  });
+
+  apiRouter.put("/settings", (req, res) => {
+    const accountId = parseAccountId(req);
+    const { settings } = req.body as { settings?: Record<string, string> };
+    if (!settings || typeof settings !== "object") {
+      res.status(400).json({ error: "Payload settings tidak valid" });
+      return;
+    }
+    for (const [key, value] of Object.entries(settings)) {
+      settingsRepo.set(key, String(value), accountId);
+    }
+    const allSettings = settingsRepo.getAll(accountId);
+    io.emit("settings:updated", { accountId, settings: allSettings });
+    res.json({ settings: allSettings });
+  });
+
+  apiRouter.get("/backup/info", (_req, res) => {
+    res.json(getBackupInfo());
+  });
+
+  apiRouter.get("/backup/config", (req, res) => {
+    const accountId = parseAccountId(req);
+    const dateStr = new Date().toISOString().slice(0, 10);
+    const payload = {
+      app: "MinAI",
+      type: "settings_and_knowledge",
+      version: 1,
+      exportedAt: new Date().toISOString(),
+      settings: settingsRepo.getAll(accountId),
+      knowledge: getKnowledge(accountId).rawFiles,
+    };
+    res.setHeader("Content-Type", "application/json; charset=utf-8");
+    res.setHeader(
+      "Content-Disposition",
+      `attachment; filename="minai-config-${dateStr}.json"`
+    );
+    res.send(JSON.stringify(payload, null, 2));
+  });
+
+  apiRouter.post("/backup/restore-config", (req, res) => {
+    const accountId = parseAccountId(req);
+    const body = req.body as {
+      type?: string;
+      settings?: Record<string, unknown>;
+      knowledge?: Record<string, unknown>;
+    };
+    if (
+      !body ||
+      typeof body !== "object" ||
+      (!body.settings && !body.knowledge)
+    ) {
+      res.status(400).json({ error: "File backup konfigurasi tidak valid" });
+      return;
+    }
+
+    let restoredSettingsCount = 0;
+    if (body.settings && typeof body.settings === "object") {
+      for (const [key, value] of Object.entries(body.settings)) {
+        if (!key.trim()) continue;
+        settingsRepo.set(key, value == null ? "" : String(value), accountId);
+        restoredSettingsCount += 1;
+      }
+      io.emit("settings:updated", { accountId, settings: settingsRepo.getAll(accountId) });
+    }
+
+    const restoredKnowledgeFiles: string[] = [];
+    if (body.knowledge && typeof body.knowledge === "object") {
+      let latestRawFiles: Record<string, string> | null = null;
+      for (const [filename, content] of Object.entries(body.knowledge)) {
+        if (!isAllowedKnowledgeFile(filename) || typeof content !== "string") continue;
+        const bundle = updateKnowledgeFile(filename, content, accountId);
+        latestRawFiles = bundle.rawFiles;
+        restoredKnowledgeFiles.push(filename);
+      }
+      if (latestRawFiles) {
+        io.emit("knowledge:updated", {
+          accountId,
+          filename: restoredKnowledgeFiles[restoredKnowledgeFiles.length - 1],
+          rawFiles: latestRawFiles,
+        });
+      }
+    }
+
+    res.json({
+      ok: true,
+      restoredSettingsCount,
+      restoredKnowledgeFiles,
+    });
+  });
+
+  apiRouter.post("/data/clear-contacts-chats", (req, res) => {
+    const accountId = parseAccountId(req);
+    const result = historySyncRepo.clearContactsAndChats(accountId);
+    io.emit("data:cleared", { accountId, scope: "contacts_chats" });
+    res.json({ ok: true, ...result });
+  });
+
+  apiRouter.get("/backup/download", (req, res) => {
+    const includeMedia = req.query.includeMedia !== "false";
+    try {
+      const { buffer, filename } = createBackupZipBuffer(includeMedia);
+      res.setHeader("Content-Type", "application/zip");
+      res.setHeader("Content-Disposition", `attachment; filename="${filename}"`);
+      res.setHeader("Content-Length", String(buffer.length));
+      res.send(buffer);
+    } catch (err) {
+      res.status(500).json({
+        error: err instanceof Error ? err.message : "Gagal membuat file backup",
+      });
+    }
+  });
+
+  apiRouter.post("/llm/models", async (req, res) => {
+    const { apiKey, baseUrl, useDefaultKey } = req.body as {
+      apiKey?: string;
+      baseUrl?: string;
+      useDefaultKey?: boolean;
+    };
+
+    try {
+      const models = await scanAvailableModels({
+        apiKey,
+        baseUrl,
+      });
+      res.json({ models });
+    } catch (err) {
+      res.status(400).json({
+        error:
+          err instanceof Error
+            ? err.message
+            : "Gagal melakukan scan model dari endpoint LLM",
+      });
+    }
+  });
+
+  apiRouter.post("/llm/test", async (req, res) => {
+    const accountId = parseAccountId(req);
+    const { message, adTitle } = req.body as {
+      message?: string;
+      adTitle?: string;
+    };
+    const text = message?.trim();
+    if (!text) {
+      res.status(400).json({ error: "Pesan simulasi tidak boleh kosong" });
+      return;
+    }
+
+    try {
+      const result = await testKnowledgeChat(text, adTitle, accountId);
+      res.json(result);
+    } catch (err) {
+      res.status(400).json({
+        error: err instanceof Error ? err.message : "Gagal menjalankan simulasi AI",
+      });
+    }
+  });
+}

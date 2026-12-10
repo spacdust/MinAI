@@ -22,9 +22,10 @@ export const DEFAULT_DEEPSEEK_BASE_URL = "https://api.deepseek.com";
 
 export function formatForWhatsApp(text: string): string {
   return text
+    .replace(/<tool_call\b[\s\S]*?<\/tool_call>/gi, "")
     .replace(/^\s*\[(?:Admin Manusia|Admin|Bot|AI|CS|Pelanggan)\]\s*:\s*/i, "")
+    .replace(/^#{1,6}\s+(.+)$/gm, (_m, heading: string) => `*${heading.replace(/^\*+|\*+$/g, "").trim()}*`)
     .replace(/\*\*([^*\n]+)\*\*/g, "*$1*")
-    .replace(/^#{1,6}\s+(.+)$/gm, "*$1*")
     .trim();
 }
 
@@ -191,11 +192,81 @@ export async function scanAvailableModels(override?: {
   return Array.from(new Set(models)).sort();
 }
 
+async function completeTextWithGuard(
+  client: OpenAI,
+  params: ChatCompletionCreateParamsNonStreaming,
+  priority: "high" | "normal"
+): Promise<{ text: string; tokensUsed: number; truncated: boolean }> {
+  const response = await createCompletionWithGuard(client, params, priority);
+  let totalTokens = response.usage?.total_tokens ?? 0;
+  const choice = response.choices[0];
+  let content = choice?.message?.content ?? "";
+  let truncated = choice?.finish_reason === "length";
+
+  if (truncated) {
+    const baseMax = params.max_tokens ?? 1000;
+    if (!content.trim()) {
+      logger.warn(
+        { model: params.model, maxTokens: baseMax },
+        "LLM hit max_tokens with empty content (thinking budget), retrying with larger limit"
+      );
+      const retryRes = await createCompletionWithGuard(
+        client,
+        {
+          ...params,
+          max_tokens: Math.min(8000, Math.max(baseMax * 2, 1800)),
+        },
+        priority
+      );
+      totalTokens += retryRes.usage?.total_tokens ?? 0;
+      const retryChoice = retryRes.choices[0];
+      content = retryChoice?.message?.content ?? "";
+      truncated = retryChoice?.finish_reason === "length";
+    } else {
+      logger.warn(
+        { model: params.model, maxTokens: baseMax },
+        "LLM reply truncated at max_tokens, requesting continuation"
+      );
+      const contRes = await createCompletionWithGuard(
+        client,
+        {
+          model: params.model,
+          temperature: params.temperature,
+          max_tokens: Math.min(4000, Math.max(800, baseMax)),
+          messages: [
+            ...params.messages,
+            { role: "assistant", content },
+            {
+              role: "user",
+              content:
+                "Lanjutkan bagian kalimat yang terpotong sebelumnya hingga tuntas secara singkat tanpa mengulang.",
+            },
+          ],
+        },
+        priority
+      );
+      totalTokens += contRes.usage?.total_tokens ?? 0;
+      const contChoice = contRes.choices[0];
+      const contText = contChoice?.message?.content?.trim() ?? "";
+      if (contText) {
+        content = `${content.trimEnd()} ${contText}`;
+      }
+      truncated = contChoice?.finish_reason === "length";
+    }
+  }
+
+  return {
+    text: formatForWhatsApp(content),
+    tokensUsed: totalTokens,
+    truncated,
+  };
+}
+
 export async function testKnowledgeChat(
   userMessage: string,
   adTitle?: string,
   accountId = 1
-): Promise<{ reply: string; tokensUsed: number; model: string }> {
+): Promise<{ reply: string; tokensUsed: number; model: string; truncated: boolean }> {
   const { apiKey, baseURL, model } = resolveLlmConfig();
   if (!apiKey) {
     throw new Error("API Key belum diisi di Pengaturan atau .env");
@@ -208,25 +279,127 @@ export async function testKnowledgeChat(
     ? `Customer ini masuk dari iklan Facebook: "${adTitle.trim()}".`
     : "Customer ini masuk via chat langsung.";
 
-  const response = await createCompletionWithGuard(
-    client,
-    {
-      model,
-      messages: [
-        { role: "system", content: systemPrompt },
-        { role: "system", content: `=== SIMULASI TEST ===\n${contextLine}` },
-        { role: "user", content: userMessage },
-      ],
-      temperature: llmParams.temperature,
-      max_tokens: llmParams.maxTokens,
-    },
-    "high"
-  );
+  const messages: ChatCompletionMessageParam[] = [
+    { role: "system", content: systemPrompt },
+    { role: "system", content: `=== SIMULASI TEST ===\n${contextLine}` },
+    { role: "user", content: userMessage },
+  ];
+
+  let totalTokens = 0;
+  let finalReply = "";
+  let truncated = false;
+  const simulatedCaptions: string[] = [];
+  const simulatedActions: string[] = [];
+
+  for (let round = 0; round < 2; round++) {
+    const response = await createCompletionWithGuard(
+      client,
+      {
+        model,
+        messages,
+        tools: DEEPSEEK_TOOLS,
+        temperature: llmParams.temperature,
+        max_tokens: llmParams.maxTokens,
+      },
+      "high"
+    );
+    totalTokens += response.usage?.total_tokens ?? 0;
+    const choice = response.choices[0];
+    const msg = choice?.message;
+    if (!msg) break;
+
+    if (msg.tool_calls && msg.tool_calls.length > 0) {
+      messages.push(msg);
+      for (const tc of msg.tool_calls) {
+        if (tc.type !== "function") continue;
+        let parsedArgs: Record<string, unknown> = {};
+        try {
+          parsedArgs = JSON.parse(tc.function.arguments || "{}") as Record<string, unknown>;
+        } catch {}
+
+        if (tc.function.name === "send_product_image") {
+          const cap = typeof parsedArgs.caption === "string" ? parsedArgs.caption.trim() : "";
+          simulatedCaptions.push(cap ? `📷 [Gambar Produk]\n${formatForWhatsApp(cap)}` : "📷 [Gambar Produk]");
+        } else {
+          simulatedActions.push(tc.function.name);
+        }
+
+        messages.push({
+          role: "tool",
+          tool_call_id: tc.id,
+          content: JSON.stringify({
+            ok: true,
+            simulated: true,
+            tool: tc.function.name,
+            note: "Simulasi berhasil (tidak disimpan ke DB).",
+          }),
+        });
+      }
+      continue;
+    }
+
+    if (choice?.finish_reason === "length") {
+      const recovered = await completeTextWithGuard(
+        client,
+        {
+          model,
+          messages: msg.content?.trim()
+            ? [
+                ...messages,
+                { role: "assistant", content: msg.content },
+                {
+                  role: "user",
+                  content:
+                    "Lanjutkan bagian kalimat yang terpotong sebelumnya hingga tuntas secara singkat tanpa mengulang.",
+                },
+              ]
+            : messages,
+          temperature: llmParams.temperature,
+          max_tokens: Math.min(8000, Math.max(llmParams.maxTokens * 2, 1800)),
+        },
+        "high"
+      );
+      totalTokens += recovered.tokensUsed;
+      finalReply = msg.content?.trim()
+        ? formatForWhatsApp(`${msg.content.trimEnd()} ${recovered.text}`)
+        : recovered.text;
+      truncated = recovered.truncated;
+    } else {
+      finalReply = formatForWhatsApp(msg.content ?? "");
+      truncated = false;
+    }
+    break;
+  }
+
+  if (!finalReply && messages[messages.length - 1]?.role === "tool") {
+    const closing = await completeTextWithGuard(
+      client,
+      {
+        model,
+        messages,
+        temperature: llmParams.temperature,
+        max_tokens: Math.min(8000, Math.max(llmParams.maxTokens, 1200)),
+      },
+      "high"
+    );
+    totalTokens += closing.tokensUsed;
+    finalReply = closing.text;
+    truncated = closing.truncated;
+  }
+
+  const combinedParts = [
+    ...simulatedCaptions,
+    finalReply,
+    ...(simulatedActions.length > 0 && !finalReply
+      ? [`[Simulasi Tool: ${simulatedActions.join(", ")}]`]
+      : []),
+  ].filter((p) => p && p.trim().length > 0);
 
   return {
-    reply: formatForWhatsApp(response.choices[0]?.message?.content ?? ""),
-    tokensUsed: response.usage?.total_tokens ?? 0,
+    reply: combinedParts.join("\n\n"),
+    tokensUsed: totalTokens,
     model,
+    truncated,
   };
 }
 
@@ -250,7 +423,8 @@ export async function processCustomerMessage(
     return;
   }
 
-  const recentMessages = messageRepo.getRecentForContext(lead.id, 14);
+  const llmParams = settingsRepo.getLlmParams(accountId);
+  const recentMessages = messageRepo.getRecentForContext(lead.id, llmParams.contextMessages);
   const messages: ChatCompletionMessageParam[] = buildDeepSeekMessages(
     lead,
     recentMessages,
@@ -260,7 +434,6 @@ export async function processCustomerMessage(
   let totalTokens = 0;
   let finalReply = "";
   const pendingImages: PendingProductImage[] = [];
-  const llmParams = settingsRepo.getLlmParams(accountId);
 
   try {
     for (let round = 0; round < 3; round++) {
@@ -299,8 +472,50 @@ export async function processCustomerMessage(
         continue;
       }
 
-      finalReply = formatForWhatsApp(msg.content ?? "");
+      if (choice?.finish_reason === "length") {
+        const recovered = await completeTextWithGuard(
+          client,
+          {
+            model,
+            messages: msg.content?.trim()
+              ? [
+                  ...messages,
+                  { role: "assistant", content: msg.content },
+                  {
+                    role: "user",
+                    content:
+                      "Lanjutkan bagian kalimat yang terpotong sebelumnya hingga tuntas secara singkat tanpa mengulang.",
+                  },
+                ]
+              : messages,
+            temperature: llmParams.temperature,
+            max_tokens: Math.min(8000, Math.max(llmParams.maxTokens * 2, 1800)),
+          },
+          "high"
+        );
+        totalTokens += recovered.tokensUsed;
+        finalReply = msg.content?.trim()
+          ? formatForWhatsApp(`${msg.content.trimEnd()} ${recovered.text}`)
+          : recovered.text;
+      } else {
+        finalReply = formatForWhatsApp(msg.content ?? "");
+      }
       break;
+    }
+
+    if (!finalReply && messages[messages.length - 1]?.role === "tool") {
+      const closing = await completeTextWithGuard(
+        client,
+        {
+          model,
+          messages,
+          temperature: llmParams.temperature,
+          max_tokens: Math.min(8000, Math.max(llmParams.maxTokens, 1200)),
+        },
+        "high"
+      );
+      totalTokens += closing.tokensUsed;
+      finalReply = closing.text;
     }
 
     if (!finalReply && pendingImages.length === 0) {
@@ -412,7 +627,8 @@ export async function generateFollowUpMessage(
   }
 
   const client = createLlmClient(apiKey, baseURL);
-  const recentMessages = messageRepo.getRecentForContext(lead.id, 14);
+  const llmParams = settingsRepo.getLlmParams(lead.account_id ?? 1);
+  const recentMessages = messageRepo.getRecentForContext(lead.id, llmParams.contextMessages);
   const history: ChatCompletionMessageParam[] = recentMessages.map((m) => ({
     role: m.sender_type === "customer" ? "user" : "assistant",
     content: m.content,
@@ -436,8 +652,7 @@ export async function generateFollowUpMessage(
     },
   ];
 
-  const llmParams = settingsRepo.getLlmParams(lead.account_id ?? 1);
-  const response = await createCompletionWithGuard(
+  const result = await completeTextWithGuard(
     client,
     {
       model,
@@ -448,10 +663,9 @@ export async function generateFollowUpMessage(
     "normal"
   );
 
-  const text = formatForWhatsApp(response.choices[0]?.message?.content ?? "");
   return {
-    text,
-    tokensUsed: response.usage?.total_tokens ?? 0,
+    text: result.text,
+    tokensUsed: result.tokensUsed,
   };
 }
 
@@ -470,8 +684,11 @@ export async function generateCrmMessage(
 
   const client = createLlmClient(apiKey, baseURL);
   const resolvedAccountId = accountIdOverride ?? lead?.account_id ?? 1;
+  const llmParams = settingsRepo.getLlmParams(resolvedAccountId);
   const catalogOptions = resolveCrmCatalogPromptOptions(resolvedAccountId, true);
-  const recentMessages = lead ? messageRepo.getRecentForContext(lead.id, 10) : [];
+  const recentMessages = lead
+    ? messageRepo.getRecentForContext(lead.id, llmParams.crmContextMessages)
+    : [];
   const history: ChatCompletionMessageParam[] = recentMessages.map((m) => ({
     role: m.sender_type === "customer" ? "user" : "assistant",
     content: m.content,
@@ -497,8 +714,7 @@ export async function generateCrmMessage(
     },
   ];
 
-  const llmParams = settingsRepo.getLlmParams(resolvedAccountId);
-  const response = await createCompletionWithGuard(
+  const result = await completeTextWithGuard(
     client,
     {
       model,
@@ -509,9 +725,8 @@ export async function generateCrmMessage(
     "normal"
   );
 
-  const text = formatForWhatsApp(response.choices[0]?.message?.content ?? "");
   return {
-    text,
-    tokensUsed: response.usage?.total_tokens ?? 0,
+    text: result.text,
+    tokensUsed: result.tokensUsed,
   };
 }

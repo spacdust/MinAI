@@ -25,6 +25,29 @@ Setiap bug yang sudah diperbaiki wajib dicatat menggunakan format berikut:
 
 ## Daftar Bug Teratasi
 
+### [BUG-026] Label Hantu (Sudah Dihapus di HP) Masih Tertinggal Saat Sinkronisasi WA & Bocor ke CRM
+- **Tanggal Ditemukan / Diperbaiki**: 2026-12-09
+- **Komponen**: `server/whatsapp/client.ts`, `server/database/repositories.ts`, `server/api/routes.ts`
+- **Tingkat Keparahan**: High
+- **Gejala (Symptom)**: Ketika label WA (seperti `Order selesai`) sudah dihapus langsung dari HP lalu user menekan **Sinkron Label WA** atau **Sinkron dari Pesanan & Label** di halaman CRM, kontak tersebut masih terbaca memiliki label lama dan tetap masuk ke daftar CRM.
+- **Akar Masalah (Root Cause)**:
+  1. Saat `executeWaLabelResync()` mereset `app-state-sync-version.regular` dan memanggil `resyncAppState(["regular"], true)`, Baileys hanya memancarkan event `labels.association` (`type: "add"`) untuk chat yang masih berlabel aktif, tanpa menghapus baris lama di `wa_chat_labels` dan `lead_labels` yang tidak lagi ada di snapshot WA.
+  2. Endpoint `POST /api/crm/contacts/sync-orders` langsung menjalankan `crmRepo.syncFromExistingOrders()` tanpa memicu `resyncWaLabels()` terlebih dahulu.
+- **Perbaikan (Fix)**:
+  1. Menambahkan `labelRepo.reconcileAccountChatLabels()` (`repositories.ts`) untuk memangkas baris `wa_chat_labels` dan `lead_labels` yang tidak ada di snapshot `resyncWaLabels()`, sekaligus memanggil `crmRepo.unenrollOnTriggerLabel()` bila label pemicu CRM dilepas.
+  2. Mengumpulkan snapshot `resyncSnapshotAssocs` selama `executeWaLabelResync()` (`client.ts`), menunggu seluruh handler `labels.association` selesai, lalu menjalankan rekonsiliasi dan memancarkan `lead:updated` + `crm:updated`.
+  3. Memanggil `await resyncWaLabels(accountId, true)` pada `POST /api/crm/contacts/sync-orders` (`routes.ts`) sebelum `syncFromExistingOrders()` bila WA terhubung.
+- **Status**: Resolved / Verified
+
+### [BUG-025] Kontak CRM Berstatus `CRM_NEED_HUMAN` / `NEED_HUMAN` Tetap Muncul di Tab "Siap Kirim"
+- **Tanggal Ditemukan / Diperbaiki**: 2026-12-09
+- **Komponen**: `server/database/repositories.ts`, `client/types/index.ts`, `client/pages/CrmPage.tsx`
+- **Tingkat Keparahan**: Medium
+- **Gejala (Symptom)**: Kontak CRM yang sudah jatuh tempo (misal `last_order_at` 5 hari lalu) tetap muncul di tab **Siap Kirim** dengan teks `"Siap kirim (menunggu jam aktif/antrean)"`, namun tidak terkirim otomatis oleh scheduler meskipun sudah lewat 60 detik.
+- **Akar Masalah (Root Cause)**: `crmScheduler.ts` (`sendCrmLayerToContact`) sengaja menahan pengiriman otomatis apabila lead terkait berstatus `CRM_NEED_HUMAN` atau `NEED_HUMAN` (menunggu balasan admin). Namun `crmRepo.list()` belum menyertakan `lead_status` sehingga `formatCrmCountdown()` di `CrmPage.tsx` tetap mengelompokkan kontak tersebut ke **Siap Kirim**.
+- **Perbaikan (Fix)**: Menambahkan `l.status as lead_status` pada query `crmRepo.list()` (`repositories.ts`) dan tipe `CrmContact` (`client/src/types/index.ts`), serta menampilkan status `"Menunggu balasan admin (Butuh Admin)"` di `formatCrmCountdown()` (`CrmPage.tsx`) agar kontak tersebut tidak lagi masuk tab **Siap Kirim**.
+- **Status**: Resolved / Verified
+
 ### [BUG-024] Infinite Loop Generate QR & Reconnect Error 408 pada Akun yang Belum Pernah Login
 - **Tanggal Ditemukan / Diperbaiki**: 2026-12-08
 - **Komponen**: `server/whatsapp/client.ts`
