@@ -1,32 +1,55 @@
 <div align="center">
   <img src="client/public/favicon.svg" alt="MinAI Logo" width="76" height="76" />
   <h1>MinAI</h1>
-  <p><strong>Admin AI WhatsApp CS Otomatis</strong> untuk menangani chat pelanggan, prospek iklan Facebook, pencatatan pesanan, dan sinkronisasi kontak WhatsApp.</p>
+  <p>Aplikasi admin WhatsApp berbasis AI untuk melayani chat pelanggan, melacak prospek iklan Facebook, mencatat pesanan, follow-up otomatis, dan mengelola repeat order CRM dalam satu dashboard.</p>
 </div>
 
 ---
 
 ## Fitur Utama
 
-- **Multi-Nomor WhatsApp Terisolasi, Kode Pairing, & Salin Pengaturan**: Kelola 1 atau banyak nomor WhatsApp dalam 1 aplikasi dengan **1 API Key AI** bersama, sementara chat, data pelanggan, pesanan, label WA, follow-up, CRM, dan pengaturan bot terisolasi per nomor lewat **Account Switcher** di top bar. Mendukung login via **Scan QR Code**, **Kode Pairing (8 digit)**, serta fitur **Salin Pengaturan dari Akun Lain** kapan saja dari tab Pengaturan.
-- **Kotak Masuk Real-Time**: Pantau dan balas chat WhatsApp pelanggan secara langsung (teks & media), lengkap dengan filter cepat (**Semua**, **Butuh Admin**, **AI**, **Dijeda**, **Follow-Up**, **CRM**, **Iklan FB**), label WhatsApp, status prospek/CRM (`Butuh Admin` merah vs `CRM Butuh Admin` oranye), serta ambil alih manual (*Jeda AI* / *Lanjutkan AI*).
-- **Balasan AI Berbasis Knowledge**: Bot AI menjawab pertanyaan pelanggan secara otomatis berdasarkan **Product Knowledge**, **FAQ**, **Aturan CS** (otomatis sinkron dengan identitas **Nama CS Bot**), dan **Pemetaan Iklan FB** yang dapat diedit langsung dari dashboard.
-- **Otomatisasi Order & Eskalasi**:
-  - Pencatatan pesanan otomatis ke database (`save_order`) dan pengalihan (*handover*) ke admin saat data order lengkap.
-  - Eskalasi otomatis ke admin jika pelanggan mengajukan pertanyaan di luar *Product Knowledge* & FAQ atau mengirim media non-teks (opsional).
-  - Opsi menggunakan nomor WhatsApp pelanggan secara otomatis pada format order.
-- **Follow-Up Prospek Terjadwal (Manual & AI)**:
-  - Follow-up bertahap untuk chat belum closing (maks 24 jam/layer, aktif 48 jam terakhir) dengan dukungan **lampiran gambar per layer**, **Jam Kirim WIB (format 24 jam)**, opsi **Lewati Chat Berlabel WA**, opsi **Reset Tahap Saat Dibalas**, tombol **Uji Preview AI**, serta **Kirim Sekarang / Jeda / Reset Tahap** langsung dari tabel Antrean ber-pagination.
-- **CRM Repeat Order (1–30 Hari), Skip Minggu, & Jam Kirim WIB**:
-  - Jadwal follow-up pelanggan bertahap hingga 30 hari setelah order/label pemicu (`auto_crm_require_label`), mendukung pesan manual maupun mode AI, lampiran gambar per layer, **Jam Kirim CRM (WIB 24 jam)**, opsi **Lewati Hari Minggu** (otomatis masuk antrean Senin), serta status **CRM Butuh Admin** (`CRM_NEED_HUMAN`) saat pelanggan CRM membalas.
-  - Sinkronisasi otomatis dari pesanan & label, ubah tahap per baris / massal, *quick chat drawer*, dan pagination.
-- **Auto-Labeling Dinamis & Label WA**:
-  - Aturan auto-labeling fleksibel di **Pengaturan → Auto-Labeling** (berdasarkan kata kunci, status, order ke-N / Repeat Order `RO 1..3`, layer Follow-Up/CRM, atau saat label WA dipasang) lengkap dengan preset 1-klik dan urut drag-and-drop, tersinkron dua arah dengan WhatsApp Business.
-- **Data Pelanggan & Profil Lengkap Customer**:
-  - Halaman **Data Pelanggan** dengan avatar WA, profil lengkap pelanggan (nama, no. WA, alamat, kota, email, catatan admin, total & riwayat pesanan, sumber iklan), pencarian hingga ke alamat/catatan, filter tanggal/status/label/simpan kontak, ekspor CSV & `.vcf`, serta simpan kontak langsung ke WhatsApp.
-  - Opsi **Sinkronisasi Kontak & Riwayat Chat Penuh** saat scan QR tanpa memicu balasan AI.
-- **Live Sync Multi-Halaman**: Semua halaman (**Ringkasan**, **Kotak Masuk**, **Data Pelanggan**, **Follow-Up**, **CRM**, **Produk & Aturan**, **Pengaturan**) tersinkron secara real-time via Socket.IO tanpa perlu refresh browser manual.
-- **Pengaturan Lengkap via Dashboard**: Konfigurasi API Key / Base URL / Model LLM (DeepSeek / OpenAI-compatible), perilaku bot, serta pairing **WhatsApp QR & Kode Pairing (Baileys)** dan backup ZIP langsung dari browser.
+### 1. Multi-Nomor WhatsApp dalam Satu Aplikasi
+- Jalankan satu atau beberapa nomor WhatsApp CS secara bersamaan dan berpindah akun lewat menu di bagian atas dashboard.
+- Data chat, pelanggan, pesanan, label WhatsApp, knowledge base, jadwal follow-up, CRM, dan pengaturan perilaku bot terisolasi per akun CS.
+- API Key, Base URL, dan Model AI cukup diatur satu kali di level aplikasi sehingga dipakai bersama oleh seluruh akun.
+- Mendukung koneksi lewat **Scan QR** maupun **Kode Pairing 8 digit**, plus fitur **Salin Pengaturan** dari akun lain dan **Cek Sisa Saldo API Key AI** (mendukung DeepSeek, DeepInfra, dan OpenRouter).
+
+### 2. Dashboard Ringkasan & Analitik
+- Memantau jumlah chat masuk, prospek aktif, pesanan, tingkat konversi, serta ringkasan performa iklan Facebook (CTWA).
+- Dilengkapi grafik performa per layer untuk Follow-Up dan CRM (hitungan per pesan dan per pelanggan lengkap dengan persentase).
+- Seluruh dashboard mendukung filter rentang waktu: **Hari Ini**, **7 Hari**, **30 Hari**, **Semua**, dan **Tanggal Custom**.
+
+### 3. Kotak Masuk Real-Time
+- Membalas chat langsung dari browser dengan dukungan teks, gambar (*drag & drop* atau *paste*), video, audio/voice note, dokumen, stiker, pembatas tanggal ala WhatsApp, serta notifikasi panggilan masuk.
+- Filter cepat berdasarkan status (`Butuh Admin`, `CRM Butuh Admin`, `AI`, `Dijeda`, `Follow-Up`, `CRM`, `Iklan FB`) dan label WhatsApp.
+- Jika admin membalas langsung dari HP, mode AI otomatis dijeda agar balasan manusia dan bot tidak bertabrakan.
+
+### 4. CS AI, Katalog Produk, & Pencatatan Order
+- AI menjawab pertanyaan pelanggan berdasarkan **Produk**, **FAQ**, **Aturan CS**, dan **Pemetaan Iklan FB** yang dapat diubah lewat form visual maupun mode teks.
+- Ketika data pemesanan pelanggan sudah lengkap, AI otomatis mencatat pesanan ke database, memperbarui nama pelanggan, dan mengalihkan percakapan ke admin beserta notifikasi WhatsApp.
+- Pertanyaan di luar knowledge atau pesan media non-teks dapat dialihkan otomatis ke admin.
+
+### 5. Follow-Up Prospek Terjadwal
+- Mengirim follow-up bertahap (mode template manual atau AI, bisa disertai gambar) untuk prospek yang belum order.
+- Menggunakan gerbang **Pending** saat kontak baru masuk atau sinkronisasi awal agar label WhatsApp dari HP terbaca penuh terlebih dahulu sebelum masuk antrean **Aktif** (mencegah follow-up terkirim ke chat yang sudah berlabel).
+- Menampilkan label WhatsApp dan waktu kirim layer terakhir di daftar antrean, lengkap dengan pengaturan jam kirim aktif, jeda antar pesan, opsi reset saat pelanggan membalas, serta preview AI.
+
+### 6. CRM Repeat Order (1–30 Hari)
+- Menjadwalkan pesan repeat order bertahap hingga 30 hari berdasarkan pesanan atau label pemicu WhatsApp.
+- Mendukung mode manual maupun AI, **katalog produk khusus CRM** (opsional jika harga/menu CRM berbeda dari CS utama), opsi mengaktifkan kembali AI setelah layer terkirim, dan fallback otomatis ke `CRM Butuh Admin` jika AI gagal.
+- Dilengkapi pengaturan jam kirim aktif, opsi **Lewati Hari Minggu**, tampilan label WhatsApp, waktu kirim layer terakhir, ubah tahap satuan/massal, serta *quick chat drawer*.
+
+### 7. Auto-Labeling Dinamis, Data Pelanggan, & Sinkronisasi Riwayat
+- Aturan pasang/lepas label WhatsApp otomatis berdasarkan kata kunci, status prospek, order ke-N (`RO 1..3`), layer Follow-Up/CRM, atau saat label tertentu dipasang, lengkap dengan preset 1-klik dan urut *drag-and-drop*.
+- Direktori **Data Pelanggan** menyimpan profil lengkap (nama, nomor WA, alamat, kota, email, link Sharelok Google Maps, catatan, riwayat order, label WA, status simpan kontak), mendukung simpan kontak ke buku alamat WA, serta ekspor CSV/JSON lengkap beserta riwayat chat dan file `.vcf`.
+- Opsi **Sinkronisasi Kontak & Riwayat Chat Penuh** saat scan QR menarik kontak (termasuk status tersimpan dari HP) dan riwayat chat lama dengan status `HISTORY_CHAT` serta mode AI dijeda otomatis agar bot tidak membalas chat lama.
+
+### 8. Backup & Pemulihan Data
+- **Backup Config JSON** per akun untuk menyimpan pengaturan dan knowledge base.
+- **Download Backup ZIP Lengkap** yang berisi snapshot database SQLite, seluruh folder knowledge semua akun, dan media.
+- Fitur **Bersihkan Data Kontak & Chat** per akun jika ingin mereset data chat tanpa menghapus daftar kontak CRM atau pengaturan bot.
+
+---
 
 ## Struktur Folder
 
@@ -34,11 +57,13 @@
 .
 ├── client/          # Frontend React + Vite + Tailwind CSS
 ├── server/          # Backend Express + Socket.IO + SQLite + Baileys
-├── docs/            # Dokumentasi arsitektur & catatan pengembangan
-├── knowledge/       # File pengetahuan toko (di-ignore Git agar tetap lokal)
+├── docs/            # Dokumentasi arsitektur, progress, & catatan perbaikan bug
+├── knowledge/       # File pengetahuan toko per akun (di-ignore Git agar tetap lokal)
 ├── data/            # Database SQLite, media, & sesi auth WA (di-ignore Git)
 └── package.json     # Script monorepo (install:all, dev, build, start)
 ```
+
+---
 
 ## Cara Menjalankan
 
@@ -54,7 +79,7 @@
    npm run dev
    ```
 
-3. **Build, uji, & jalankan mode produksi**:
+3. **Typecheck, uji QA, build, & jalankan mode produksi**:
    ```bash
    npm run typecheck
    npm test
@@ -62,9 +87,11 @@
    npm start
    ```
 
-4. **Konfigurasi awal di aplikasi**:
-   - Buka dashboard di browser, masuk ke menu **Pengaturan** untuk memasukkan API Key LLM dan scan QR WhatsApp.
-   - Masuk ke menu **Produk & Aturan** untuk mengisi daftar produk, FAQ, dan aturan CS toko Anda.
+4. **Pengaturan awal di dashboard**:
+   - Buka dashboard di browser, lalu masuk ke **Pengaturan** untuk mengisi API Key AI dan menghubungkan WhatsApp lewat QR atau Kode Pairing.
+   - Masuk ke **Produk & Aturan** untuk mengisi daftar produk, FAQ, dan aturan CS toko Anda.
+
+---
 
 ## Teknologi
 
@@ -72,4 +99,4 @@
 - **Backend**: Node.js, Express, TypeScript, Socket.IO
 - **Database**: SQLite (`node:sqlite`)
 - **WhatsApp**: `@whiskeysockets/baileys`
-- **LLM**: OpenAI SDK (DeepSeek / OpenAI-compatible endpoint)
+- **LLM**: OpenAI SDK (kompatibel dengan DeepSeek, DeepInfra, OpenRouter, dan endpoint OpenAI-compatible lainnya)

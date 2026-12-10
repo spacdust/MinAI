@@ -6,6 +6,7 @@ import { accountRepo, historySyncRepo, settingsRepo } from "../../database/repos
 import { deleteAccountKnowledge, initAccountKnowledge } from "../../knowledge/loader.js";
 import { getAllWaStates, getHistorySyncState, getWaState, logoutWhatsApp, requestPairingCode, startWhatsApp } from "../../whatsapp/client.js";
 import { getMediaDir } from "../../whatsapp/media.js";
+import { clearAccountQueue } from "../../whatsapp/sendQueue.js";
 import { parseAccountId } from "./helpers.js";
 
 export function registerAccountsRoutes(apiRouter: Router, io: SocketIOServer): void {
@@ -114,6 +115,16 @@ export function registerAccountsRoutes(apiRouter: Router, io: SocketIOServer): v
   apiRouter.delete("/accounts/:id", async (req, res) => {
     const id = Number(req.params.id);
     try {
+      const allAccounts = accountRepo.list();
+      if (allAccounts.length <= 1) {
+        res.status(400).json({ error: "Minimal harus ada 1 akun WhatsApp aktif." });
+        return;
+      }
+      if (!allAccounts.some((a) => a.id === id)) {
+        res.status(404).json({ error: "Akun tidak ditemukan" });
+        return;
+      }
+      clearAccountQueue(id);
       await logoutWhatsApp(id);
       const ok = accountRepo.deleteById(id);
       if (!ok) {

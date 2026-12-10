@@ -145,3 +145,15 @@ export function enqueueCrm(task: () => Promise<void>, accountId = 1): Promise<vo
     void drainQueue(accountId);
   });
 }
+
+export function clearAccountQueue(accountId: number): void {
+  const q = accountQueues.get(accountId);
+  if (!q) return;
+  for (const item of [...q.highQueue, ...q.normalQueue, ...q.crmQueue]) {
+    item.resolve();
+  }
+  q.highQueue.length = 0;
+  q.normalQueue.length = 0;
+  q.crmQueue.length = 0;
+  accountQueues.delete(accountId);
+}

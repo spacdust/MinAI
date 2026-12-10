@@ -15,6 +15,10 @@ const promptMod = await import(pathToFileURL(path.join(distDir, "llm", "promptBu
 const deepseekMod = await import(pathToFileURL(path.join(distDir, "llm", "deepseek.js")).href);
 const notifyMod = await import(pathToFileURL(path.join(distDir, "whatsapp", "adminNotify.js")).href);
 const clientMod = await import(pathToFileURL(path.join(distDir, "whatsapp", "client.js")).href);
+const backupMod = await import(pathToFileURL(path.join(distDir, "utils", "backup.js")).href);
+const toolsMod = await import(pathToFileURL(path.join(distDir, "llm", "tools.js")).href);
+const debouncerMod = await import(pathToFileURL(path.join(distDir, "whatsapp", "debouncer.js")).href);
+const sendQueueMod = await import(pathToFileURL(path.join(distDir, "whatsapp", "sendQueue.js")).href);
 
 const { initDatabase, DEFAULT_ACCOUNT_SETTINGS } = dbMod;
 const {
@@ -340,5 +344,71 @@ describe("MinAI Enterprise Consistency & QA Suite", () => {
     assert.equal(cfg2.apiKey, cfg1.apiKey);
     assert.equal(cfg2.baseURL, cfg1.baseURL);
     assert.equal(cfg2.model, cfg1.model);
+  });
+
+  it("includes per-account knowledge subfolders in full ZIP backup", () => {
+    initAccountKnowledge(tempAccountId);
+    updateKnowledgeFile("faq.md", "# FAQ Akun Backup Test", tempAccountId);
+    const { buffer } = backupMod.createBackupZipBuffer(false);
+    assert.ok(buffer.includes(Buffer.from(`knowledge/accounts/${tempAccountId}/faq.md`)));
+  });
+
+  it("applies both on_order and on_status auto-labeling rules sequentially during save_order", async () => {
+    const phone = "6281111119201";
+    const lead = leadRepo.upsertFromIncoming({
+      accountId: tempAccountId,
+      jid: `${phone}@s.whatsapp.net`,
+      phone,
+      pushName: "Pembeli QA",
+    });
+    labelRepo.upsert({ accountId: tempAccountId, id: "qa-lbl-order", name: "QA Order", color: 1 });
+    labelRepo.upsert({ accountId: tempAccountId, id: "qa-lbl-status", name: "QA Status", color: 2 });
+    settingsRepo.set(
+      "auto_labeling_rules",
+      JSON.stringify([
+        { id: "r1", enabled: true, trigger: "on_order", triggerValue: "", labelName: "QA Order", removeLabelName: "" },
+        { id: "r2", enabled: true, trigger: "on_status", triggerValue: "ORDERED", labelName: "QA Status", removeLabelName: "" },
+      ]),
+      tempAccountId
+    );
+
+    const emittedEvents = [];
+    const mockIo = { emit: (ev, payload) => emittedEvents.push({ ev, payload }) };
+    const resultJson = await toolsMod.executeToolCall(
+      "save_order",
+      JSON.stringify({
+        customer_name: "Pembeli QA",
+        phone,
+        address: "Jl. Durian No. 99",
+        items_summary: "Montong 2kg",
+      }),
+      { lead, io: mockIo }
+    );
+    const parsed = JSON.parse(resultJson);
+    assert.equal(parsed.ok, true);
+
+    const assignedNames = labelRepo.getForLead(lead.id).map((l) => l.name).sort();
+    assert.deepEqual(assignedNames, ["QA Order", "QA Status"]);
+  });
+
+  it("handles debouncer async flush errors safely and clears account sendQueue cleanly", async () => {
+    settingsRepo.set("debounce_ms", "15", tempAccountId);
+    let flushed = false;
+    const debouncer = new debouncerMod.MessageDebouncer(async () => {
+      flushed = true;
+      throw new Error("Simulated flush error");
+    });
+    debouncer.enqueue("6281111119202@s.whatsapp.net", 999999, "Halo", tempAccountId);
+    await new Promise((r) => setTimeout(r, 60));
+    assert.equal(flushed, true);
+
+    settingsRepo.set("send_cooldown_enabled", "true", tempAccountId);
+    settingsRepo.set("followup_cooldown_seconds", "10", tempAccountId);
+    const p1 = sendQueueMod.enqueueFollowUp(async () => {
+      await new Promise((r) => setTimeout(r, 40));
+    }, tempAccountId);
+    const p2 = sendQueueMod.enqueueFollowUp(async () => {}, tempAccountId);
+    sendQueueMod.clearAccountQueue(tempAccountId);
+    await Promise.all([p1, p2]);
   });
 });

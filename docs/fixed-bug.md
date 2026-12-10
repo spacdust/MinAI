@@ -25,6 +25,34 @@ Setiap bug yang sudah diperbaiki wajib dicatat menggunakan format berikut:
 
 ## Daftar Bug Teratasi
 
+### [BUG-031] Aturan Auto-Label `on_status` (`ORDERED`) Terlewat Saat `save_order` Berjalan Bersamaan dengan `on_order`
+- **Tanggal Ditemukan / Diperbaiki**: 2026-12-10
+- **Komponen**: `server/llm/tools.ts`, `server/whatsapp/debouncer.ts`, `server/whatsapp/client.ts`
+- **Tingkat Keparahan**: Medium
+- **Gejala (Symptom)**:
+  1. Saat AI memanggil tool `save_order`, jika akun memiliki aturan Auto-Labeling `on_order` dan `on_status` (`ORDERED`) sekaligus, aturan `on_status` bisa ter-skip diam-diam.
+  2. `MessageDebouncer` belum memiliki `.catch()` untuk flush error, dan `historySyncIdleTimer` belum di-clear saat logout/reconnect.
+- **Akar Masalah (Root Cause)**: `applyAutoLabelRules(..., "on_order")` dipanggil tanpa `await` sebelum `applyAutoLabelRules(..., "on_status")`, sehingga guard `activeLabelRuleLeads` memblokir panggilan kedua yang berjalan serentak. Selain itu `lead:updated` di `save_order` di-emit sebelum `auto_label_on_order_name` selesai dipasang.
+- **Perbaikan (Fix)**: Menjalankan kedua `applyAutoLabelRules` secara berurutan (`await`), meng-emit `lead:updated` beserta `labels` terbaru setelah `auto_label_on_order_name` terpasang, menambahkan `.catch()` di `debouncer.ts`, dan membersihkan `rt.historySyncIdleTimer` di `client.ts`.
+- **Status**: Resolved / Verified
+
+### [BUG-030] Backup Knowledge Multi-Akun, Race Condition Scheduler AI, & Validasi Hapus Akun
+- **Tanggal Ditemukan / Diperbaiki**: 2026-12-10
+- **Komponen**: `server/utils/backup.ts`, `server/whatsapp/followUpScheduler.ts`, `server/whatsapp/crmScheduler.ts`, `server/whatsapp/sendQueue.ts`, `server/api/routes/accountsRoutes.ts`, `server/llm/deepseek.ts`
+- **Tingkat Keparahan**: High
+- **Gejala (Symptom)**:
+  1. `createBackupZipBuffer()` dan `getBackupInfo()` hanya membaca file level-atas di `knowledge/`, sehingga folder `knowledge/accounts/<id>/` milik akun CS ke-2+ tidak ikut ter-backup.
+  2. Jika customer membalas chat atau status lead/CRM berubah saat AI sedang men-generate pesan Follow-Up/CRM, pesan terjadwal masih berpotensi terkirim sesaat setelah respons LLM selesai.
+  3. `DELETE /api/accounts/:id` memanggil `logoutWhatsApp(id)` sebelum memvalidasi apakah akun masih > 1 atau ditemukan, dan belum membersihkan `sendQueue` akun yang dihapus.
+  4. `createLlmClient()` belum memiliki timeout eksplisit sehingga 1 slot paralel berpotensi tertahan lama saat provider AI hang.
+- **Akar Masalah (Root Cause)**: Pembacaan folder knowledge tidak rekursif, kurangnya re-verifikasi DB tepat sebelum kirim WA di scheduler, urutan validasi hapus akun, serta belum adanya `timeout` pada instance `OpenAI`.
+- **Perbaikan (Fix)**:
+  1. Menambahkan `collectFilesRecursive()` di `backup.ts` agar semua sub-folder `knowledge/accounts/*` ikut terhitung dan ter-backup ke ZIP.
+  2. Menambahkan re-verifikasi `leadRepo.findById()` / `crmRepo.findById()` (status, jeda, `last_message_at`, `step`) tepat sebelum `sendWhatsAppImage` / `sendWhatsAppText` di `followUpScheduler.ts` dan `crmScheduler.ts`.
+  3. Memvalidasi daftar akun sebelum `logoutWhatsApp(id)` di `accountsRoutes.ts` dan menambahkan `clearAccountQueue()` di `sendQueue.ts`.
+  4. Menambahkan `timeout: 45_000` di `createLlmClient()` (`deepseek.ts`).
+- **Status**: Resolved / Verified
+
 ### [BUG-029] Kebocoran Event Socket.IO Lintas Akun CS di 4 Halaman Frontend
 - **Tanggal Ditemukan / Diperbaiki**: 2026-12-10
 - **Komponen**: `client/src/pages/LeadsOrdersPage.tsx`, `client/src/pages/KnowledgePage.tsx`, `client/src/pages/SettingsPage.tsx`, `client/src/pages/InboxPage.tsx`

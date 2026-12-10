@@ -179,8 +179,8 @@ export async function executeToolCall(
     leadRepo.updateCustomName(ctx.lead.id, customerName);
     leadRepo.updateStatus(ctx.lead.id, "ORDERED");
     const orderCount = orderRepo.countForLead(ctx.lead.id);
-    void applyAutoLabelRules(ctx.lead.id, "on_order", { orderCount });
-    void applyAutoLabelRules(ctx.lead.id, "on_status", { status: "ORDERED" });
+    await applyAutoLabelRules(ctx.lead.id, "on_order", { orderCount });
+    await applyAutoLabelRules(ctx.lead.id, "on_status", { status: "ORDERED" });
     void maybeAutoSaveLeadContact(ctx.lead.id, "on_order", {
       overrideName: customerName,
       io: ctx.io,
@@ -213,8 +213,6 @@ export async function executeToolCall(
       );
     }
 
-    const updatedLead = leadRepo.findById(ctx.lead.id);
-
     const autoOrderLabelName = settingsRepo.get("auto_label_on_order_name", accountId)?.trim();
     if (autoOrderLabelName) {
       const orderLabel = labelRepo.findByName(autoOrderLabelName, accountId);
@@ -225,10 +223,14 @@ export async function executeToolCall(
       }
     }
 
+    const updatedLead = leadRepo.findById(ctx.lead.id);
     ctx.io.emit("order:created", { accountId, order });
     ctx.io.emit("crm:updated", { accountId, source: "order" });
     if (updatedLead) {
-      ctx.io.emit("lead:updated", { accountId, lead: updatedLead });
+      ctx.io.emit("lead:updated", {
+        accountId,
+        lead: { ...updatedLead, labels: labelRepo.getForLead(ctx.lead.id) },
+      });
     }
 
     logger.info({ orderId: order.id, leadId: ctx.lead.id, autoHandoverOrder }, "Order saved via DeepSeek tool");

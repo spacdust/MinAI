@@ -104,6 +104,7 @@ export async function sendFollowUpToLead(
   io: SocketIOServer
 ): Promise<Lead> {
   const accountId = freshLead.account_id ?? 1;
+  const initialLastMsgAt = freshLead.last_message_at;
   const customerName =
     freshLead.custom_name?.trim() || freshLead.push_name?.trim() || "Kak";
   let text = "";
@@ -133,6 +134,24 @@ export async function sendFollowUpToLead(
 
   const imgUrl = rule.imageUrl?.trim();
   if (!text && !imgUrl) return freshLead;
+
+  // Re-check lead state right before sending to prevent race condition if customer replied during AI call
+  const latestLead = leadRepo.findById(freshLead.id);
+  if (
+    !latestLead ||
+    leadRepo.isCurrentlyPaused(latestLead) ||
+    (latestLead.followup_step ?? 0) !== step ||
+    latestLead.last_message_at !== initialLastMsgAt ||
+    latestLead.status === "ORDERED" ||
+    latestLead.status === "NEED_HUMAN" ||
+    latestLead.status === "CRM_NEED_HUMAN"
+  ) {
+    logger.info(
+      { accountId, leadId: freshLead.id },
+      "Aborted follow-up send because lead state or message changed during generation"
+    );
+    return latestLead ?? freshLead;
+  }
 
   let waMessageId: string | null = null;
   let savedType: "text" | "image" = "text";

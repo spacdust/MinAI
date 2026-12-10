@@ -63,6 +63,7 @@ function createLlmClient(apiKey: string, baseURL: string): OpenAI {
   return new OpenAI({
     apiKey,
     baseURL,
+    timeout: 45_000,
   });
 }
 

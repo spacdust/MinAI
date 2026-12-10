@@ -274,6 +274,10 @@ export async function startWhatsApp(
     clearTimeout(rt.reconnectTimer);
     rt.reconnectTimer = null;
   }
+  if (rt.historySyncIdleTimer) {
+    clearTimeout(rt.historySyncIdleTimer);
+    rt.historySyncIdleTimer = null;
+  }
 
   try {
     const authDir = getAuthDir(accountId);
@@ -827,6 +831,10 @@ export async function logoutWhatsApp(accountId = 1): Promise<void> {
   if (rt.reconnectTimer) {
     clearTimeout(rt.reconnectTimer);
     rt.reconnectTimer = null;
+  }
+  if (rt.historySyncIdleTimer) {
+    clearTimeout(rt.historySyncIdleTimer);
+    rt.historySyncIdleTimer = null;
   }
   rt.reconnectAttempts = 0;
   rt.consecutive405Count = 0;

@@ -1,4 +1,5 @@
 import { settingsRepo } from "../database/repositories.js";
+import { logger } from "../utils/logger.js";
 
 export interface DebouncedPayload {
   accountId: number;
@@ -47,12 +48,19 @@ export class MessageDebouncer {
     entry.timer = setTimeout(() => {
       this.buffers.delete(key);
       const combinedText = entry.texts.join("\n");
-      void this.onFlush({
-        accountId: entry.accountId,
-        jid: entry.jid,
-        leadId: entry.leadId,
-        combinedText,
-        messageCount: entry.texts.length,
+      void Promise.resolve(
+        this.onFlush({
+          accountId: entry.accountId,
+          jid: entry.jid,
+          leadId: entry.leadId,
+          combinedText,
+          messageCount: entry.texts.length,
+        })
+      ).catch((err) => {
+        logger.error(
+          { err, accountId: entry.accountId, leadId: entry.leadId },
+          "Debounced message flush failed"
+        );
       });
     }, delayMs);
   }

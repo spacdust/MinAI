@@ -103,6 +103,22 @@ function buildZipBuffer(entries: ZipEntry[]): Buffer {
   return Buffer.concat([...localParts, ...centralParts, endRecord]);
 }
 
+function collectFilesRecursive(dir: string, baseRelative = ""): Array<{ relPath: string; fullPath: string }> {
+  if (!fs.existsSync(dir)) return [];
+  const results: Array<{ relPath: string; fullPath: string }> = [];
+  for (const entry of fs.readdirSync(dir, { withFileTypes: true })) {
+    if (entry.name === ".gitkeep") continue;
+    const fullPath = path.join(dir, entry.name);
+    const relPath = baseRelative ? `${baseRelative}/${entry.name}` : entry.name;
+    if (entry.isDirectory()) {
+      results.push(...collectFilesRecursive(fullPath, relPath));
+    } else if (entry.isFile()) {
+      results.push({ relPath, fullPath });
+    }
+  }
+  return results;
+}
+
 export function getBackupInfo(): {
   dbSizeBytes: number;
   knowledgeCount: number;
@@ -113,12 +129,7 @@ export function getBackupInfo(): {
   const dbSizeBytes = fs.existsSync(dbPath) ? fs.statSync(dbPath).size : 0;
 
   const knowledgeDir = path.join(env.rootDir, "knowledge");
-  let knowledgeCount = 0;
-  if (fs.existsSync(knowledgeDir)) {
-    knowledgeCount = fs
-      .readdirSync(knowledgeDir)
-      .filter((f) => f !== ".gitkeep" && fs.statSync(path.join(knowledgeDir, f)).isFile()).length;
-  }
+  const knowledgeCount = collectFilesRecursive(knowledgeDir).length;
 
   const mediaDir = path.join(env.rootDir, "data", "media");
   let mediaCount = 0;
@@ -163,17 +174,11 @@ export function createBackupZipBuffer(includeMedia = true): {
   }
 
   const knowledgeDir = path.join(env.rootDir, "knowledge");
-  if (fs.existsSync(knowledgeDir)) {
-    for (const file of fs.readdirSync(knowledgeDir)) {
-      if (file === ".gitkeep") continue;
-      const full = path.join(knowledgeDir, file);
-      if (fs.statSync(full).isFile()) {
-        entries.push({
-          name: `knowledge/${file}`,
-          data: fs.readFileSync(full),
-        });
-      }
-    }
+  for (const item of collectFilesRecursive(knowledgeDir)) {
+    entries.push({
+      name: `knowledge/${item.relPath}`,
+      data: fs.readFileSync(item.fullPath),
+    });
   }
 
   if (includeMedia) {

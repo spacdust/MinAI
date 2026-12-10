@@ -156,6 +156,25 @@ export async function sendCrmLayerToContact(
   const imgUrl = rule.imageUrl?.trim();
   if (!text && !imgUrl) return;
 
+  // Re-check CRM & lead state right before sending to prevent race condition during AI call
+  const latestCrm = crmRepo.findById(fresh.id);
+  if (!latestCrm || !latestCrm.crm_enabled || (latestCrm.crm_step ?? 0) !== (fresh.crm_step ?? layerIndex)) {
+    return;
+  }
+  const latestLead = linkedLead ? leadRepo.findById(linkedLead.id) : undefined;
+  if (
+    latestLead &&
+    (latestLead.status === "NEED_HUMAN" ||
+      latestLead.status === "CRM_NEED_HUMAN" ||
+      (linkedLead?.last_message_at && latestLead.last_message_at !== linkedLead.last_message_at))
+  ) {
+    logger.info(
+      { accountId, contactId: fresh.id, leadId: latestLead.id },
+      "Aborted CRM send because lead status or message changed during generation"
+    );
+    return;
+  }
+
   const targetJid = linkedLead?.jid ?? `${cleanPhone}@s.whatsapp.net`;
   let waMessageId: string | null = null;
   let savedType: "text" | "image" = "text";
