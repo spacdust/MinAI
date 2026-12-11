@@ -257,8 +257,10 @@ async function runFollowUpTick(io: SocketIOServer): Promise<void> {
 
       const pendingHoldMs = getPendingHoldMs(accountId);
       const candidates = leadRepo.listFollowUpCandidates(accountId);
+      let enqueuedCount = 0;
 
       for (const lead of candidates) {
+        if (enqueuedCount >= 50) break;
         if (inFlightLeadIds.has(lead.id)) continue;
         if (leadRepo.isCurrentlyPaused(lead)) continue;
         if (skipLabeled) {
@@ -292,6 +294,7 @@ async function runFollowUpTick(io: SocketIOServer): Promise<void> {
         if (elapsedMs < Math.max(pendingHoldMs, rule.delayMinutes * 60_000)) continue;
 
         inFlightLeadIds.add(lead.id);
+        enqueuedCount += 1;
         void enqueueFollowUp(async () => {
           if (settingsRepo.get("bot_enabled", accountId) === "false") return;
           if (settingsRepo.get("auto_followup_enabled", accountId) !== "true") return;

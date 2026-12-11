@@ -19,6 +19,7 @@ const backupMod = await import(pathToFileURL(path.join(distDir, "utils", "backup
 const toolsMod = await import(pathToFileURL(path.join(distDir, "llm", "tools.js")).href);
 const debouncerMod = await import(pathToFileURL(path.join(distDir, "whatsapp", "debouncer.js")).href);
 const sendQueueMod = await import(pathToFileURL(path.join(distDir, "whatsapp", "sendQueue.js")).href);
+const sqliteAuthMod = await import(pathToFileURL(path.join(distDir, "whatsapp", "sqliteAuthState.js")).href);
 
 const { initDatabase, DEFAULT_ACCOUNT_SETTINGS } = dbMod;
 const {
@@ -410,5 +411,71 @@ describe("MinAI Enterprise Consistency & QA Suite", () => {
     const p2 = sendQueueMod.enqueueFollowUp(async () => {}, tempAccountId);
     sendQueueMod.clearAccountQueue(tempAccountId);
     await Promise.all([p1, p2]);
+  });
+
+  it("persists Baileys auth creds/keys in SQLite and migrates legacy JSON auth dir", async () => {
+    const legacyDir = fs.mkdtempSync(path.join(rootDir, "data", "qa-legacy-auth-"));
+    try {
+      const { BufferJSON } = await import("@whiskeysockets/baileys");
+      fs.writeFileSync(
+        path.join(legacyDir, "creds.json"),
+        JSON.stringify({ me: { id: "62899999999@s.whatsapp.net", name: "QA Legacy" }, registered: true }, BufferJSON.replacer)
+      );
+      fs.writeFileSync(
+        path.join(legacyDir, "pre-key-1.json"),
+        JSON.stringify({ private: Buffer.from([1, 2, 3, 4]) }, BufferJSON.replacer)
+      );
+
+      const { state, saveCreds } = await sqliteAuthMod.useSqliteAuthState(tempAccountId, legacyDir);
+      assert.equal(state.creds.me?.id, "62899999999@s.whatsapp.net");
+      assert.equal(state.creds.registered, true);
+
+      const keysRes = await state.keys.get("pre-key", ["1"]);
+      assert.ok(Buffer.isBuffer(keysRes["1"]?.private));
+      assert.deepEqual(Array.from(keysRes["1"].private), [1, 2, 3, 4]);
+
+      await state.keys.set({ session: { "628111": { chain: Buffer.from([9, 8, 7]) } } });
+      await saveCreds();
+      const sessionRes = await state.keys.get("session", ["628111"]);
+      assert.ok(Buffer.isBuffer(sessionRes["628111"]?.chain));
+
+      sqliteAuthMod.clearSqliteAuthState(tempAccountId);
+      const afterClear = await sqliteAuthMod.useSqliteAuthState(tempAccountId);
+      assert.equal(afterClear.state.creds.registered, false);
+    } finally {
+      fs.rmSync(legacyDir, { recursive: true, force: true });
+    }
+  });
+
+  it("searches leads quickly via SQLite FTS5 and falls back cleanly for phone substrings", () => {
+    const phone = "6281111119301";
+    const lead = leadRepo.upsertFromIncoming({
+      accountId: tempAccountId,
+      jid: `${phone}@s.whatsapp.net`,
+      phone,
+      pushName: "Siti FTS",
+    });
+    leadRepo.updateProfile(lead.id, {
+      custom_name: "Siti Durianlover",
+      address: "Jl. Kemang Raya No. 12, Jakarta Selatan",
+      city: "Jakarta Selatan",
+      notes: "Langganan Montong",
+    });
+
+    const byName = leadRepo.query({ accountId: tempAccountId, search: "Durianlover" });
+    assert.equal(byName.leads.length, 1);
+    assert.equal(byName.leads[0].id, lead.id);
+
+    const byCity = leadRepo.query({ accountId: tempAccountId, search: "Jakarta Selatan" });
+    assert.equal(byCity.leads.length, 1);
+    assert.equal(byCity.leads[0].id, lead.id);
+
+    const byPunct = leadRepo.query({ accountId: tempAccountId, search: "Jl. Kemang" });
+    assert.equal(byPunct.leads.length, 1);
+    assert.equal(byPunct.leads[0].id, lead.id);
+
+    const byPhoneSub = leadRepo.query({ accountId: tempAccountId, search: "9301" });
+    assert.equal(byPhoneSub.leads.length, 1);
+    assert.equal(byPhoneSub.leads[0].id, lead.id);
   });
 });

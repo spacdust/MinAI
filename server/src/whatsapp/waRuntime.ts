@@ -1,6 +1,6 @@
 import fs from "node:fs";
 import path from "node:path";
-import type { useMultiFileAuthState, WASocket } from "@whiskeysockets/baileys";
+import type { AuthenticationState, WASocket } from "@whiskeysockets/baileys";
 import type { Server as SocketIOServer } from "socket.io";
 import { env } from "../config/env.js";
 import { accountRepo, type WaLabel } from "../database/repositories.js";
@@ -31,7 +31,7 @@ export interface HistorySyncState {
 export interface AccountRuntime {
   accountId: number;
   sock: WASocket | null;
-  authKeysRef: Awaited<ReturnType<typeof useMultiFileAuthState>>["state"]["keys"] | null;
+  authKeysRef: AuthenticationState["keys"] | null;
   reconnectTimer: ReturnType<typeof setTimeout> | null;
   isStarting: boolean;
   reconnectAttempts: number;

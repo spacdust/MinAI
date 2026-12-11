@@ -8,7 +8,6 @@ import makeWASocket, {
   fetchLatestWaWebVersion,
   jidNormalizedUser,
   proto,
-  useMultiFileAuthState,
   type WAMessage,
   type WASocket,
 } from "@whiskeysockets/baileys";
@@ -33,6 +32,7 @@ import { applyAutoLabelRules } from "./autoLabeler.js";
 import { handleIncomingMessages, parseIncomingMessage } from "./messageHandler.js";
 
 import { registerWaHistorySyncHandlers } from "./waHistorySync.js";
+import { clearSqliteAuthState, useSqliteAuthState } from "./sqliteAuthState.js";
 import {
   createDefaultHistorySyncState,
   emitState,
@@ -281,16 +281,13 @@ export async function startWhatsApp(
 
   try {
     const authDir = getAuthDir(accountId);
-    if (!fs.existsSync(authDir)) {
-      fs.mkdirSync(authDir, { recursive: true });
-    }
 
     rt.state.status = "connecting";
     rt.state.qr = null;
     rt.state.pairingCode = null;
     emitState(rt);
 
-    const { state: authState, saveCreds } = await useMultiFileAuthState(authDir);
+    const { state: authState, saveCreds } = await useSqliteAuthState(accountId, authDir);
     rt.authKeysRef = authState.keys;
     let version: [number, number, number] = [2, 3000, 1027934701];
     try {
@@ -313,6 +310,14 @@ export async function startWhatsApp(
       }
     }
 
+    // Abort if account was deleted or logged out while awaiting version/auth
+    if (!accountRepo.findById(accountId) || !rt.isStarting) {
+      rt.isStarting = false;
+      rt.state.status = "disconnected";
+      emitState(rt);
+      return;
+    }
+
     const syncFullHistory = settingsRepo.get("sync_full_history", accountId) !== "false";
 
     const socket = makeWASocket({
@@ -333,9 +338,6 @@ export async function startWhatsApp(
 
     socket.ev.on("creds.update", (credsPatch) => {
       if (rt.sock !== socket) return;
-      if (!fs.existsSync(authDir)) {
-        fs.mkdirSync(authDir, { recursive: true });
-      }
       void saveCreds().catch((err) => {
         logger.debug({ err, accountId }, "saveCreds skipped");
       });
@@ -457,8 +459,9 @@ export async function startWhatsApp(
             void startWhatsApp(ioRef!, accountId);
           }, delayMs);
         } else if (isLoggedOut) {
+          clearSqliteAuthState(accountId);
           fs.rmSync(authDir, { recursive: true, force: true });
-          logger.warn({ accountId }, "WhatsApp logged out, auth folder cleared");
+          logger.warn({ accountId }, "WhatsApp logged out, SQLite auth state cleared");
         } else if (isQrTimeout) {
           logger.info(
             { accountId },
@@ -859,6 +862,7 @@ export async function logoutWhatsApp(accountId = 1): Promise<void> {
       // ignore
     }
     rt.sock = null;
+    clearSqliteAuthState(accountId);
     fs.rmSync(authDir, { recursive: true, force: true });
     rt.state.status = "disconnected";
     rt.state.qr = null;

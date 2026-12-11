@@ -123,11 +123,23 @@ export const leadRepo = {
     const params: Array<string | number> = [accountId];
 
     if (opts.search?.trim()) {
-      const q = `%${opts.search.trim()}%`;
-      conditions.push(
-        `(l.custom_name LIKE ? OR l.push_name LIKE ? OR l.phone LIKE ? OR l.ad_title LIKE ? OR l.address LIKE ? OR l.city LIKE ? OR l.notes LIKE ?)`
-      );
-      params.push(q, q, q, q, q, q, q);
+      const rawSearch = opts.search.trim();
+      const tokens = rawSearch
+        .split(/[^\p{L}\p{N}_]+/u)
+        .filter((t) => t.length >= 2);
+      const isPhoneOrEmailQuery = /^\+?[\d\s\-()]+$/.test(rawSearch) || rawSearch.includes("@");
+
+      if (tokens.length > 0 && !isPhoneOrEmailQuery) {
+        const ftsMatch = tokens.map((t) => `"${t}"*`).join(" AND ");
+        conditions.push(`l.id IN (SELECT rowid FROM leads_fts WHERE leads_fts MATCH ?)`);
+        params.push(ftsMatch);
+      } else {
+        const q = `%${rawSearch}%`;
+        conditions.push(
+          `(l.custom_name LIKE ? OR l.push_name LIKE ? OR l.phone LIKE ? OR l.ad_title LIKE ? OR l.address LIKE ? OR l.city LIKE ? OR l.notes LIKE ?)`
+        );
+        params.push(q, q, q, q, q, q, q);
+      }
     }
     if (opts.status && opts.status !== "ALL") {
       conditions.push(`l.status = ?`);

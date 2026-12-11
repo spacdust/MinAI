@@ -479,7 +479,15 @@ export function initDatabase(): DatabaseSync {
         ALTER TABLE orders ADD COLUMN account_id INTEGER NOT NULL DEFAULT 1;
         ALTER TABLE automation_logs ADD COLUMN account_id INTEGER NOT NULL DEFAULT 1;
 
-        CREATE INDEX IF NOT EXISTS idx_leads_account_last ON leads(account_id, last_message_at DESC);
+        CREATE TABLE IF NOT EXISTS wa_auth_state (
+      account_id INTEGER NOT NULL,
+      key_id TEXT NOT NULL,
+      value TEXT NOT NULL,
+      updated_at TEXT NOT NULL DEFAULT (datetime('now')),
+      PRIMARY KEY (account_id, key_id)
+    );
+
+    CREATE INDEX IF NOT EXISTS idx_leads_account_last ON leads(account_id, last_message_at DESC);
         CREATE INDEX IF NOT EXISTS idx_orders_account_created ON orders(account_id, id DESC);
         CREATE INDEX IF NOT EXISTS idx_crm_account_order ON crm_contacts(account_id, last_order_at DESC);
         CREATE INDEX IF NOT EXISTS idx_automation_logs_account_channel ON automation_logs(account_id, channel, sent_at);
@@ -494,6 +502,14 @@ export function initDatabase(): DatabaseSync {
   }
 
   db.exec(`
+    CREATE TABLE IF NOT EXISTS wa_auth_state (
+      account_id INTEGER NOT NULL,
+      key_id TEXT NOT NULL,
+      value TEXT NOT NULL,
+      updated_at TEXT NOT NULL DEFAULT (datetime('now')),
+      PRIMARY KEY (account_id, key_id)
+    );
+
     CREATE INDEX IF NOT EXISTS idx_leads_account_last ON leads(account_id, last_message_at DESC);
     CREATE INDEX IF NOT EXISTS idx_leads_account_jid ON leads(account_id, jid);
     CREATE INDEX IF NOT EXISTS idx_leads_account_phone ON leads(account_id, phone);
@@ -510,8 +526,49 @@ export function initDatabase(): DatabaseSync {
     CREATE INDEX IF NOT EXISTS idx_crm_account_phone ON crm_contacts(account_id, phone);
     CREATE INDEX IF NOT EXISTS idx_crm_lead_id ON crm_contacts(lead_id);
     CREATE INDEX IF NOT EXISTS idx_automation_logs_account_channel ON automation_logs(account_id, channel, sent_at);
+
+    CREATE VIRTUAL TABLE IF NOT EXISTS leads_fts USING fts5(
+      custom_name,
+      push_name,
+      phone,
+      ad_title,
+      address,
+      city,
+      notes,
+      content='leads',
+      content_rowid='id',
+      tokenize='unicode61'
+    );
+
+    CREATE TRIGGER IF NOT EXISTS leads_fts_ai AFTER INSERT ON leads BEGIN
+      INSERT INTO leads_fts(rowid, custom_name, push_name, phone, ad_title, address, city, notes)
+      VALUES (new.id, COALESCE(new.custom_name,''), COALESCE(new.push_name,''), COALESCE(new.phone,''), COALESCE(new.ad_title,''), COALESCE(new.address,''), COALESCE(new.city,''), COALESCE(new.notes,''));
+    END;
+
+    CREATE TRIGGER IF NOT EXISTS leads_fts_ad AFTER DELETE ON leads BEGIN
+      INSERT INTO leads_fts(leads_fts, rowid, custom_name, push_name, phone, ad_title, address, city, notes)
+      VALUES ('delete', old.id, COALESCE(old.custom_name,''), COALESCE(old.push_name,''), COALESCE(old.phone,''), COALESCE(old.ad_title,''), COALESCE(old.address,''), COALESCE(old.city,''), COALESCE(old.notes,''));
+    END;
+
+    CREATE TRIGGER IF NOT EXISTS leads_fts_au AFTER UPDATE OF custom_name, push_name, phone, ad_title, address, city, notes ON leads BEGIN
+      INSERT INTO leads_fts(leads_fts, rowid, custom_name, push_name, phone, ad_title, address, city, notes)
+      VALUES ('delete', old.id, COALESCE(old.custom_name,''), COALESCE(old.push_name,''), COALESCE(old.phone,''), COALESCE(old.ad_title,''), COALESCE(old.address,''), COALESCE(old.city,''), COALESCE(old.notes,''));
+      INSERT INTO leads_fts(rowid, custom_name, push_name, phone, ad_title, address, city, notes)
+      VALUES (new.id, COALESCE(new.custom_name,''), COALESCE(new.push_name,''), COALESCE(new.phone,''), COALESCE(new.ad_title,''), COALESCE(new.address,''), COALESCE(new.city,''), COALESCE(new.notes,''));
+    END;
+
     PRAGMA optimize;
   `);
+
+  const ftsBuilt = db
+    .prepare(`SELECT value FROM bot_settings WHERE key = 'leads_fts_v1_built' LIMIT 1`)
+    .get() as { value: string } | undefined;
+  if (!ftsBuilt) {
+    db.exec(`INSERT INTO leads_fts(leads_fts) VALUES('rebuild');`);
+    db.prepare(
+      `INSERT OR REPLACE INTO bot_settings (key, value, updated_at) VALUES ('leads_fts_v1_built', '1', datetime('now'))`
+    ).run();
+  }
 
   // Salin pengaturan non-global dari bot_settings ke account_settings untuk semua akun yang belum terisi
   const allAccounts = db.prepare(`SELECT id FROM accounts`).all() as Array<{ id: number }>;

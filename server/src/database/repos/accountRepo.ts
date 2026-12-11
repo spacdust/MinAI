@@ -113,6 +113,7 @@ export const accountRepo = {
       db.prepare(`DELETE FROM orders WHERE account_id = ?`).run(id);
       db.prepare(`DELETE FROM messages WHERE account_id = ?`).run(id);
       db.prepare(`DELETE FROM leads WHERE account_id = ?`).run(id);
+      db.prepare(`DELETE FROM wa_auth_state WHERE account_id = ?`).run(id);
       db.prepare(`DELETE FROM account_settings WHERE account_id = ?`).run(id);
       const res = db.prepare(`DELETE FROM accounts WHERE id = ?`).run(id);
       db.exec("COMMIT");

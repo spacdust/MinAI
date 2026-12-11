@@ -1,4 +1,4 @@
-import { useEffect, useRef, useState } from "react";
+import { useEffect, useLayoutEffect, useRef, useState } from "react";
 import { createPortal } from "react-dom";
 import { ExternalLink, MessageSquare, Send, X } from "lucide-react";
 import { Button } from "@/components/ui/button";
@@ -23,9 +23,12 @@ export function ChatQuickDrawer({ leadId, onClose, onOpenInInbox }: ChatQuickDra
   const [loading, setLoading] = useState(false);
   const [replyText, setReplyText] = useState("");
   const [sending, setSending] = useState(false);
+  const scrollContainerRef = useRef<HTMLDivElement | null>(null);
   const bottomRef = useRef<HTMLDivElement | null>(null);
+  const initialScrollDoneRef = useRef(false);
 
   useEffect(() => {
+    initialScrollDoneRef.current = false;
     if (!leadId) {
       setLead(null);
       setMessages([]);
@@ -69,9 +72,29 @@ export function ChatQuickDrawer({ leadId, onClose, onOpenInInbox }: ChatQuickDra
     };
   }, [leadId, toast]);
 
-  useEffect(() => {
+  useLayoutEffect(() => {
+    if (!leadId || loading || messages.length === 0) return;
+    if (!initialScrollDoneRef.current) {
+      const el = scrollContainerRef.current;
+      if (el) {
+        el.scrollTop = el.scrollHeight;
+      } else {
+        bottomRef.current?.scrollIntoView({ behavior: "auto" });
+      }
+      initialScrollDoneRef.current = true;
+      return;
+    }
     bottomRef.current?.scrollIntoView({ behavior: "smooth" });
-  }, [messages.length]);
+  }, [leadId, loading, messages.length]);
+
+  useEffect(() => {
+    if (!leadId) return;
+    const onKeyDown = (e: KeyboardEvent) => {
+      if (e.key === "Escape") onClose();
+    };
+    window.addEventListener("keydown", onKeyDown);
+    return () => window.removeEventListener("keydown", onKeyDown);
+  }, [leadId, onClose]);
 
   if (!leadId) return null;
 
@@ -101,10 +124,10 @@ export function ChatQuickDrawer({ leadId, onClose, onOpenInInbox }: ChatQuickDra
   return createPortal(
     <div className="fixed inset-0 z-50 flex justify-end bg-black/40 backdrop-blur-[1px]">
       <div className="fixed inset-0" onClick={onClose} />
-      <div className="relative z-10 flex h-full w-full max-w-md flex-col border-l border-border bg-card shadow-2xl">
-        <div className="flex items-center justify-between gap-2 border-b border-border px-4 py-3">
+      <div className="relative z-10 flex h-full w-full max-w-2xl flex-col border-l border-border bg-card shadow-2xl">
+        <div className="flex items-center justify-between gap-2 border-b border-border px-5 py-3.5">
           <div className="min-w-0">
-            <h3 className="truncate text-sm font-semibold">{displayName}</h3>
+            <h3 className="truncate text-base font-semibold">{displayName}</h3>
             <p className="font-mono text-xs text-muted-foreground">{lead?.phone ?? ""}</p>
           </div>
           <div className="flex shrink-0 items-center gap-1.5">
@@ -133,7 +156,7 @@ export function ChatQuickDrawer({ leadId, onClose, onOpenInInbox }: ChatQuickDra
           </div>
         </div>
 
-        <div className="flex-1 space-y-2.5 overflow-y-auto p-4">
+        <div ref={scrollContainerRef} className="flex-1 space-y-3 overflow-y-auto p-5">
           {loading ? (
             <p className="py-10 text-center text-xs text-muted-foreground">Memuat percakapan...</p>
           ) : messages.length === 0 ? (
@@ -161,7 +184,7 @@ export function ChatQuickDrawer({ leadId, onClose, onOpenInInbox }: ChatQuickDra
                   >
                   <div
                     className={cn(
-                      "max-w-[85%] rounded-lg px-3 py-2 text-xs shadow-xs",
+                      "max-w-[78%] rounded-xl px-3.5 py-2.5 text-[13px] shadow-xs",
                       isCustomer
                         ? "border border-border bg-background text-foreground"
                         : m.sender_type === "bot"
@@ -195,15 +218,15 @@ export function ChatQuickDrawer({ leadId, onClose, onOpenInInbox }: ChatQuickDra
           <div ref={bottomRef} />
         </div>
 
-        <form onSubmit={handleSend} className="flex items-center gap-2 border-t border-border p-3">
+        <form onSubmit={handleSend} className="flex items-center gap-2.5 border-t border-border p-4">
           <Input
             value={replyText}
             onChange={(e) => setReplyText(e.target.value)}
             placeholder="Balas cepat sebagai admin..."
-            className="h-9 text-xs"
+            className="h-10 text-sm"
           />
-          <Button type="submit" size="sm" disabled={!replyText.trim() || sending}>
-            <Send className="h-3.5 w-3.5" />
+          <Button type="submit" size="sm" className="h-10 px-4" disabled={!replyText.trim() || sending}>
+            <Send className="h-4 w-4" />
           </Button>
         </form>
       </div>

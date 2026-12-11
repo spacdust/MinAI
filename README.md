@@ -83,6 +83,7 @@
    ```bash
    npm run typecheck
    npm test
+   npm run test:realcase
    npm run build
    npm start
    ```

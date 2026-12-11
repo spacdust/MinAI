@@ -25,6 +25,24 @@ Setiap bug yang sudah diperbaiki wajib dicatat menggunakan format berikut:
 
 ## Daftar Bug Teratasi
 
+### [BUG-033] Socket Baileys Tetap Berjalan Saat Akun Dihapus/Logout di Tengah Proses Startup
+- **Tanggal Ditemukan / Diperbaiki**: 2026-12-11
+- **Komponen**: `server/whatsapp/client.ts` (`startWhatsApp`)
+- **Tingkat Keparahan**: Medium
+- **Gejala (Symptom)**: Jika akun CS baru dibuat lalu langsung dihapus/di-logout sebelum `fetchLatestWaWebVersion()` selesai, `startWhatsApp()` tetap melanjutkan `makeWASocket()` dan memancarkan QR code untuk akun yang sudah dihapus hingga timeout.
+- **Akar Masalah (Root Cause)**: Tidak ada pengecekan ulang `accountRepo.findById(accountId)` dan `rt.isStarting` setelah proses `await` asinkron sebelum memanggil `makeWASocket()`.
+- **Perbaikan (Fix)**: Menambahkan guard `if (!accountRepo.findById(accountId) || !rt.isStarting)` tepat sebelum `makeWASocket()` di `client.ts`.
+- **Status**: Resolved / Verified
+
+### [BUG-032] Drawer Preview Chat (`ChatQuickDrawer`) Terbuka dari Atas Lalu Scroll ke Bawah
+- **Tanggal Ditemukan / Diperbaiki**: 2026-12-10
+- **Komponen**: `client/src/components/ChatQuickDrawer.tsx`
+- **Tingkat Keparahan**: Low
+- **Gejala (Symptom)**: Saat tombol **Chat** diklik di halaman CRM atau Follow-Up, drawer terbuka di posisi paling atas lalu terlihat *scroll* turun ke pesan terakhir. Ukuran drawer juga terasa sempit (`max-w-md`).
+- **Akar Masalah (Root Cause)**: `useEffect` memanggil `bottomRef.current?.scrollIntoView({ behavior: "smooth" })` saat data pesan awal dimuat.
+- **Perbaikan (Fix)**: Menggunakan `useLayoutEffect` + `scrollContainerRef.current.scrollTop = scrollHeight` secara instan saat pembukaan awal drawer, `behavior: "smooth"` hanya untuk pesan baru berikutnya, melebarkan drawer menjadi `max-w-2xl` dengan tipografi & input lebih lega, serta mendukung tutup cepat via tombol `Escape`.
+- **Status**: Resolved / Verified
+
 ### [BUG-031] Aturan Auto-Label `on_status` (`ORDERED`) Terlewat Saat `save_order` Berjalan Bersamaan dengan `on_order`
 - **Tanggal Ditemukan / Diperbaiki**: 2026-12-10
 - **Komponen**: `server/llm/tools.ts`, `server/whatsapp/debouncer.ts`, `server/whatsapp/client.ts`

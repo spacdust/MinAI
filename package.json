@@ -11,7 +11,8 @@
     "build": "npm --prefix client run build && npm --prefix server run build",
     "start": "npm --prefix server run start",
     "typecheck": "npm --prefix server run typecheck && npm --prefix client run typecheck",
-    "test": "npm --prefix server run test"
+    "test": "npm --prefix server run test",
+    "test:realcase": "npm --prefix server run test:realcase"
   },
   "devDependencies": {
     "concurrently": "^9.1.2"

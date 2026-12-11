@@ -347,8 +347,10 @@ async function runCrmTick(io: SocketIOServer): Promise<void> {
             );
 
       const contacts = crmRepo.listActiveForScheduler(accountId);
+      let enqueuedCount = 0;
 
       for (const contact of contacts) {
+        if (enqueuedCount >= 50) break;
         if (inFlightCrmIds.has(contact.id)) continue;
         const step = contact.crm_step ?? 0;
         if (step < 0 || step >= rules.length) continue;
@@ -364,6 +366,7 @@ async function runCrmTick(io: SocketIOServer): Promise<void> {
         if (daysElapsedLocal > maxDaysAge) continue;
 
         inFlightCrmIds.add(contact.id);
+        enqueuedCount += 1;
         void enqueueCrm(async () => {
           if (settingsRepo.get("auto_crm_enabled", accountId) !== "true") return;
           if (getWaState(accountId).status !== "connected") return;
