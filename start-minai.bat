@@ -1,37 +1,86 @@
 @echo off
 setlocal enabledelayedexpansion
 cd /d "%~dp0"
-title MinAI - Live Server
+chcp 65001 >nul
+color 0F
+title MinAI - Live Server Launcher
 
-echo ==========================================
-echo   MinAI - Cek Update, Build, ^& Start Live
-echo ==========================================
+:: Baca PORT dari .env jika ada, default 3001
+set "APP_PORT=3001"
+if exist ".env" (
+  for /f "usebackq tokens=1,* delims==" %%A in (".env") do (
+    set "K=%%A"
+    set "V=%%B"
+    if /i "!K!"=="PORT" if not "!V!"=="" set "APP_PORT=!V!"
+  )
+)
+if not defined NODE_ENV set "NODE_ENV=production"
+
+cls
+echo ============================================================
+echo   MinAI - WhatsApp CS AI ^(Mode Live Produksi^)
+echo ============================================================
+echo   Folder    : %CD%
+echo   Dashboard : http://localhost:!APP_PORT!
+echo   Mode      : !NODE_ENV!
+echo ============================================================
+echo.
+echo   Pilih aksi ^(otomatis lanjut [1] dalam 5 detik^):
+echo     [1] Cek Update GitHub ^+ Build ^+ Start Live  ^(Rekomendasi^)
+echo     [2] Start Live Langsung ^(tanpa pull ^& build^)
+echo     [3] Cek Update ^+ Build ^+ Start Live ^+ Buka Browser
+echo     [4] Keluar
+echo.
+choice /C 1234 /N /T 5 /D 1 /M "  Pilihan Anda [1-4]: "
+set "MENU_CHOICE=!errorlevel!"
 echo.
 
+if "!MENU_CHOICE!"=="4" (
+  echo [INFO] Dibatalkan oleh pengguna.
+  exit /b 0
+)
+
+set "OPEN_BROWSER=0"
+if "!MENU_CHOICE!"=="3" set "OPEN_BROWSER=1"
+
+if "!MENU_CHOICE!"=="2" (
+  if not exist "server\dist\index.js" (
+    echo [PERINGATAN] File build server\dist\index.js belum ada. Menjalankan build dulu...
+    goto :step_deps
+  )
+  goto :step_start
+)
+
+:: --- STEP 1: Cek Update GitHub ---
 where git >nul 2>nul
 if errorlevel 1 (
-  echo [INFO] Git tidak ditemukan, melewati cek update GitHub.
-  goto :check_deps
+  echo [1/4] Git tidak ditemukan, melewati cek update GitHub.
+  goto :step_deps
 )
-
 if not exist ".git" (
-  echo [INFO] Folder .git tidak ditemukan, melewati cek update GitHub.
-  goto :check_deps
+  echo [1/4] Folder .git tidak ditemukan, melewati cek update GitHub.
+  goto :step_deps
 )
 
-echo [1/4] Mengecek update dari GitHub...
-for /f "delims=" %%H in ('git rev-parse HEAD 2^>nul') do set "OLD_HEAD=%%H"
+echo [1/4] Mengecek update terbaru dari GitHub...
+for /f "delims=" %%H in ('git rev-parse --short HEAD 2^>nul') do set "OLD_HEAD=%%H"
 git pull --ff-only
 if errorlevel 1 (
-  echo [PERINGATAN] Gagal pull otomatis ^(mungkin offline atau ada perubahan lokal^).
-  echo              Melanjutkan dengan kode lokal saat ini...
+  echo [PERINGATAN] Gagal pull otomatis ^(offline atau ada perubahan lokal^).
+  echo              Melanjutkan dengan kode lokal ^(!OLD_HEAD!^).
   set "NEW_HEAD=!OLD_HEAD!"
 ) else (
-  for /f "delims=" %%H in ('git rev-parse HEAD 2^>nul') do set "NEW_HEAD=%%H"
+  for /f "delims=" %%H in ('git rev-parse --short HEAD 2^>nul') do set "NEW_HEAD=%%H"
+  if "!OLD_HEAD!"=="!NEW_HEAD!" (
+    echo [OK] Sudah versi terbaru ^(!NEW_HEAD!^).
+  ) else (
+    echo [OK] Berhasil update: !OLD_HEAD! --^> !NEW_HEAD!
+  )
 )
 echo.
 
-:check_deps
+:step_deps
+:: --- STEP 2: Cek Dependensi ---
 set "NEED_INSTALL=0"
 if not exist "node_modules" set "NEED_INSTALL=1"
 if not exist "server\node_modules" set "NEED_INSTALL=1"
@@ -50,12 +99,13 @@ if "!NEED_INSTALL!"=="1" (
     pause
     exit /b 1
   )
-  echo.
+  echo [OK] Dependensi selesai diinstall.
 ) else (
-  echo [2/4] Dependensi sudah siap, melewati npm install.
-  echo.
+  echo [2/4] Dependensi sudah siap.
 )
+echo.
 
+:: --- STEP 3: Build ---
 echo [3/4] Membangun aplikasi ^(build client ^& server^)...
 call npm run build
 if errorlevel 1 (
@@ -63,16 +113,26 @@ if errorlevel 1 (
   pause
   exit /b 1
 )
+echo [OK] Build selesai.
 echo.
 
-echo [4/4] Menjalankan MinAI mode live ^(npm start^)...
-echo       Tekan Ctrl+C untuk menghentikan server.
-echo ==========================================
+:step_start
+:: --- STEP 4: Start Live Server ---
+echo ============================================================
+echo   [4/4] Menjalankan MinAI Live Server...
+echo   Buka di browser : http://localhost:!APP_PORT!
+echo   Tekan Ctrl+C untuk menghentikan server.
+echo ============================================================
 echo.
+
+if "!OPEN_BROWSER!"=="1" (
+  start "" "http://localhost:!APP_PORT!"
+)
+
 call npm start
 if errorlevel 1 (
   echo.
-  echo [ERROR] Server berhenti dengan kode error %errorlevel%.
+  echo [ERROR] Server berhenti dengan kode error !errorlevel!.
   pause
 )
 endlocal
