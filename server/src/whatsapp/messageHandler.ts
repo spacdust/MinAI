@@ -32,6 +32,7 @@ export type DebouncedMessageProcessor = (
 let customProcessor: DebouncedMessageProcessor | null = null;
 let ioRef: SocketIOServer | null = null;
 const processingWaMessageIds = new Set<string>();
+const recoveringLeadIds = new Set<number>();
 
 export function registerMessageProcessor(processor: DebouncedMessageProcessor): void {
   customProcessor = processor;
@@ -539,4 +540,59 @@ export async function handleIncomingMessages(
       }
     }
   }
+}
+
+export async function recoverRecentUnansweredLeads(
+  accountId: number,
+  io: SocketIOServer,
+  windowMinutes = 10
+): Promise<number> {
+  if (!customProcessor) return 0;
+  if (settingsRepo.get("bot_enabled", accountId) === "false") return 0;
+  if (getWaState(accountId).status !== "connected") return 0;
+
+  const candidates = leadRepo.listRecentUnansweredLeads(accountId, windowMinutes);
+  let recovered = 0;
+
+  for (const lead of candidates) {
+    if (recoveringLeadIds.has(lead.id)) continue;
+    if (debouncer.hasPending(lead.jid, accountId)) continue;
+    if (leadRepo.isCurrentlyPaused(lead)) continue;
+
+    const recent = messageRepo.getRecentForContext(lead.id, 15);
+    const trailingTexts: string[] = [];
+    for (let i = recent.length - 1; i >= 0; i--) {
+      if (recent[i].sender_type !== "customer") break;
+      const text = recent[i].content?.trim();
+      if (text) trailingTexts.unshift(text);
+    }
+    const combinedText = trailingTexts.join("\n").trim();
+    if (!combinedText) continue;
+
+    recoveringLeadIds.add(lead.id);
+    recovered += 1;
+    void Promise.resolve(
+      customProcessor(
+        {
+          accountId,
+          jid: lead.jid,
+          leadId: lead.id,
+          combinedText,
+          messageCount: trailingTexts.length,
+        },
+        io
+      )
+    )
+      .catch((err) => {
+        logger.warn({ err, accountId, leadId: lead.id }, "Crash-recovery auto-reply failed");
+      })
+      .finally(() => {
+        recoveringLeadIds.delete(lead.id);
+      });
+  }
+
+  if (recovered > 0) {
+    logger.info({ accountId, recovered, windowMinutes }, "Recovered recent unanswered customer chats after reconnect");
+  }
+  return recovered;
 }

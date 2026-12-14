@@ -4,10 +4,16 @@ import { env } from "../../config/env.js";
 import { historySyncRepo, settingsRepo } from "../../database/repositories.js";
 import { ALLOWED_KNOWLEDGE_FILES, getKnowledge, isAllowedKnowledgeFile, updateKnowledgeFile } from "../../knowledge/loader.js";
 import { DEFAULT_DEEPSEEK_BASE_URL, fetchLlmBalance, scanAvailableModels, testKnowledgeChat } from "../../llm/deepseek.js";
-import { createBackupZipBuffer, getBackupInfo } from "../../utils/backup.js";
+import {
+  createBackupZipBuffer,
+  createConfigZipBuffer,
+  getBackupInfo,
+  parseZipBuffer,
+  restoreMediaFilesFromZip,
+} from "../../utils/backup.js";
 import { logActivity, maskSensitiveValue } from "../../utils/activityLogger.js";
 import { saveOutgoingMediaBuffer } from "../../whatsapp/media.js";
-import { parseAccountId, uploadImage } from "./helpers.js";
+import { parseAccountId, uploadBackupZip, uploadImage } from "./helpers.js";
 
 export function registerSettingsKnowledgeRoutes(apiRouter: Router, io: SocketIOServer): void {
   apiRouter.get("/knowledge", (req, res) => {
@@ -125,6 +131,59 @@ export function registerSettingsKnowledgeRoutes(apiRouter: Router, io: SocketIOS
     res.send(JSON.stringify(payload, null, 2));
   });
 
+  const applyRestoredConfig = (
+    accountId: number,
+    settings?: Record<string, unknown>,
+    knowledge?: Record<string, unknown>
+  ): { restoredSettingsCount: number; restoredKnowledgeFiles: string[] } => {
+    let restoredSettingsCount = 0;
+    if (settings && typeof settings === "object") {
+      for (const [key, value] of Object.entries(settings)) {
+        if (!key.trim()) continue;
+        settingsRepo.set(key, value == null ? "" : String(value), accountId);
+        restoredSettingsCount += 1;
+      }
+      io.emit("settings:updated", { accountId, settings: settingsRepo.getAll(accountId) });
+    }
+
+    const restoredKnowledgeFiles: string[] = [];
+    if (knowledge && typeof knowledge === "object") {
+      let latestRawFiles: Record<string, string> | null = null;
+      for (const [filename, content] of Object.entries(knowledge)) {
+        if (!isAllowedKnowledgeFile(filename) || typeof content !== "string") continue;
+        const bundle = updateKnowledgeFile(filename, content, accountId);
+        latestRawFiles = bundle.rawFiles;
+        restoredKnowledgeFiles.push(filename);
+      }
+      if (latestRawFiles) {
+        io.emit("knowledge:updated", {
+          accountId,
+          filename: restoredKnowledgeFiles[restoredKnowledgeFiles.length - 1],
+          rawFiles: latestRawFiles,
+        });
+      }
+    }
+    return { restoredSettingsCount, restoredKnowledgeFiles };
+  };
+
+  apiRouter.get("/backup/config-zip", (req, res) => {
+    const accountId = parseAccountId(req);
+    try {
+      const { buffer, filename } = createConfigZipBuffer(
+        accountId,
+        settingsRepo.getAll(accountId),
+        getKnowledge(accountId).rawFiles
+      );
+      res.setHeader("Content-Type", "application/zip");
+      res.setHeader("Content-Disposition", `attachment; filename="${filename}"`);
+      res.send(buffer);
+    } catch (err) {
+      res.status(500).json({
+        error: err instanceof Error ? err.message : "Gagal membuat file template backup",
+      });
+    }
+  });
+
   apiRouter.post("/backup/restore-config", (req, res) => {
     const accountId = parseAccountId(req);
     const body = req.body as {
@@ -141,33 +200,11 @@ export function registerSettingsKnowledgeRoutes(apiRouter: Router, io: SocketIOS
       return;
     }
 
-    let restoredSettingsCount = 0;
-    if (body.settings && typeof body.settings === "object") {
-      for (const [key, value] of Object.entries(body.settings)) {
-        if (!key.trim()) continue;
-        settingsRepo.set(key, value == null ? "" : String(value), accountId);
-        restoredSettingsCount += 1;
-      }
-      io.emit("settings:updated", { accountId, settings: settingsRepo.getAll(accountId) });
-    }
-
-    const restoredKnowledgeFiles: string[] = [];
-    if (body.knowledge && typeof body.knowledge === "object") {
-      let latestRawFiles: Record<string, string> | null = null;
-      for (const [filename, content] of Object.entries(body.knowledge)) {
-        if (!isAllowedKnowledgeFile(filename) || typeof content !== "string") continue;
-        const bundle = updateKnowledgeFile(filename, content, accountId);
-        latestRawFiles = bundle.rawFiles;
-        restoredKnowledgeFiles.push(filename);
-      }
-      if (latestRawFiles) {
-        io.emit("knowledge:updated", {
-          accountId,
-          filename: restoredKnowledgeFiles[restoredKnowledgeFiles.length - 1],
-          rawFiles: latestRawFiles,
-        });
-      }
-    }
+    const { restoredSettingsCount, restoredKnowledgeFiles } = applyRestoredConfig(
+      accountId,
+      body.settings,
+      body.knowledge
+    );
 
     res.json({
       ok: true,
@@ -182,6 +219,58 @@ export function registerSettingsKnowledgeRoutes(apiRouter: Router, io: SocketIOS
       summary: `Admin me-restore konfigurasi (${restoredSettingsCount} setingan, ${restoredKnowledgeFiles.length} knowledge)`,
       detail: restoredKnowledgeFiles.join(", "),
     });
+  });
+
+  apiRouter.post("/backup/restore-config-zip", uploadBackupZip.single("file"), (req, res) => {
+    const accountId = parseAccountId(req);
+    if (!req.file?.buffer) {
+      res.status(400).json({ error: "File .zip backup tidak ditemukan" });
+      return;
+    }
+
+    try {
+      const entries = parseZipBuffer(req.file.buffer);
+      const configEntry = entries.find((e) => e.name.replace(/\\/g, "/") === "config.json");
+      if (!configEntry) {
+        res.status(400).json({ error: "File config.json tidak ditemukan di dalam ZIP" });
+        return;
+      }
+
+      const parsed = JSON.parse(configEntry.data.toString("utf8")) as {
+        settings?: Record<string, unknown>;
+        knowledge?: Record<string, unknown>;
+      };
+      if (!parsed || typeof parsed !== "object" || (!parsed.settings && !parsed.knowledge)) {
+        res.status(400).json({ error: "Isi config.json di dalam ZIP tidak valid" });
+        return;
+      }
+
+      const restoredMediaFiles = restoreMediaFilesFromZip(entries);
+      const { restoredSettingsCount, restoredKnowledgeFiles } = applyRestoredConfig(
+        accountId,
+        parsed.settings,
+        parsed.knowledge
+      );
+
+      res.json({
+        ok: true,
+        restoredSettingsCount,
+        restoredKnowledgeFiles,
+        restoredMediaCount: restoredMediaFiles.length,
+      });
+      logActivity({
+        accountId,
+        actor: "admin",
+        category: "data",
+        action: "restore_config_zip",
+        summary: `Admin me-restore template ZIP (${restoredSettingsCount} setingan, ${restoredKnowledgeFiles.length} knowledge, ${restoredMediaFiles.length} foto)`,
+        detail: restoredKnowledgeFiles.join(", "),
+      });
+    } catch (err) {
+      res.status(400).json({
+        error: err instanceof Error ? err.message : "File ZIP backup konfigurasi tidak valid",
+      });
+    }
   });
 
   apiRouter.post("/data/clear-contacts-chats", (req, res) => {

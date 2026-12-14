@@ -25,6 +25,10 @@ export class MessageDebouncer {
     this.onFlush = onFlush;
   }
 
+  hasPending(jid: string, accountId = 1): boolean {
+    return this.buffers.has(`${accountId}:${jid}`);
+  }
+
   enqueue(jid: string, leadId: number, text: string, accountId = 1): void {
     const key = `${accountId}:${jid}`;
     const existing = this.buffers.get(key);

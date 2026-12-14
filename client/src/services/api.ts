@@ -484,6 +484,30 @@ export const api = {
       method: "POST",
       body: JSON.stringify({ accountId: activeAccountId, ...payload }),
     }),
+  restoreConfigZipBackup: async (file: File) => {
+    const formData = new FormData();
+    formData.append("file", file);
+    const res = await fetch(`/api/backup/restore-config-zip?accountId=${activeAccountId}`, {
+      method: "POST",
+      body: formData,
+    });
+    const data = (await res.json()) as {
+      ok?: boolean;
+      restoredSettingsCount?: number;
+      restoredKnowledgeFiles?: string[];
+      restoredMediaCount?: number;
+      error?: string;
+    };
+    if (!res.ok) {
+      throw new Error(data.error || "Gagal restore template ZIP");
+    }
+    return {
+      ok: Boolean(data.ok),
+      restoredSettingsCount: Number(data.restoredSettingsCount ?? 0),
+      restoredKnowledgeFiles: data.restoredKnowledgeFiles ?? [],
+      restoredMediaCount: Number(data.restoredMediaCount ?? 0),
+    };
+  },
 
   getActivityLogs: (opts?: {
     date?: string;

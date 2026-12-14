@@ -323,4 +323,101 @@ describe("MinAI Stress Test & Regression QA Suite", () => {
     activityMod.deleteAccountActivityLogs(1);
     activityMod.deleteAccountActivityLogs(2);
   });
+
+  it("handles 3,000+ leads/CRM under worst-case boundary load (1,500 blocked upfront, 29d/365d spread, streaming export, & write burst)", async () => {
+    const db = getDb();
+    const acc3 = 3;
+
+    // Seed 3,000 leads & 3,000 CRM contacts on Account #3:
+    // - 1,500 upfront blockers (NEED_HUMAN / CRM_NEED_HUMAN / completed / paused)
+    // - 1,500 valid candidates spread across 1..29 days (Follow-Up) and 1..365 days (CRM)
+    const insertLead = db.prepare(
+      `INSERT INTO leads (account_id, jid, phone, push_name, status, is_paused, followup_step, last_message_at)
+       VALUES (?, ?, ?, ?, ?, ?, ?, datetime('now', ?))`
+    );
+    const insertMsg = db.prepare(
+      `INSERT INTO messages (account_id, lead_id, sender_type, message_type, content, created_at)
+       VALUES (?, ?, 'bot', 'text', 'Halo kak', datetime('now', ?))`
+    );
+    const insertCrm = db.prepare(
+      `INSERT INTO crm_contacts (account_id, phone, name, source, lead_id, last_order_at, crm_step, crm_enabled)
+       VALUES (?, ?, ?, 'order', ?, datetime('now', ?), ?, 1)`
+    );
+
+    db.exec("BEGIN");
+    try {
+      for (let i = 0; i < 3000; i++) {
+        const phone = `628777${String(i).padStart(6, "0")}`;
+        const jid = `${phone}@s.whatsapp.net`;
+        const isBlocker = i < 1500;
+        const status = isBlocker
+          ? i % 3 === 0
+            ? "CRM_NEED_HUMAN"
+            : i % 3 === 1
+              ? "NEED_HUMAN"
+              : "HISTORY_CHAT"
+          : "ASKING";
+        const isPaused = isBlocker ? 1 : 0;
+        const fuStep = isBlocker ? 3 : 0;
+        const fuAgeDays = `-${(i % 29) + 1} days`;
+        const crmAgeDays = `-${(i % 365) + 1} days`;
+        const crmStep = isBlocker ? 4 : i % 4;
+
+        const leadRes = insertLead.run(acc3, jid, phone, `Boundary ${i}`, status, isPaused, fuStep, fuAgeDays);
+        const leadId = Number(leadRes.lastInsertRowid);
+        insertMsg.run(acc3, leadId, fuAgeDays);
+        insertCrm.run(acc3, phone, `Boundary ${i}`, leadId, crmAgeDays, crmStep);
+      }
+      db.exec("COMMIT");
+    } catch (err) {
+      db.exec("ROLLBACK");
+      throw err;
+    }
+
+    const tFuStart = performance.now();
+    const fuCandidates = leadRepo.listFollowUpCandidates(acc3, 37, 3);
+    const fuElapsed = performance.now() - tFuStart;
+    assert.equal(fuCandidates.length, 1500, "All 1,500 valid 1..29d Follow-Up leads must be returned without -48h drop or blocker leakage");
+    assert.ok(fuElapsed < 500, `Follow-Up candidate query took too long: ${fuElapsed.toFixed(1)}ms`);
+
+    const tCrmStart = performance.now();
+    const crmCandidates = crmRepo.listActiveForScheduler(acc3, 4);
+    const crmElapsed = performance.now() - tCrmStart;
+    assert.equal(crmCandidates.length, 1500, "All 1,500 valid 1..365d CRM contacts must be returned with zero starvation");
+    assert.ok(crmElapsed < 500, `CRM scheduler query took too long: ${crmElapsed.toFixed(1)}ms`);
+
+    // Streaming CSV export across 3,000+ leads on Account #3
+    const tExpStart = performance.now();
+    const exportRes = await fetch(`${apiBaseUrl}/leads/export?accountId=${acc3}&date=all`);
+    assert.equal(exportRes.status, 200);
+    const exportCsv = await exportRes.text();
+    const exportElapsed = performance.now() - tExpStart;
+    const exportLines = exportCsv.trim().split(/\r?\n/);
+    assert.ok(exportLines.length >= 3001, `Expected >=3001 exported CSV lines, got ${exportLines.length}`);
+    assert.ok(exportElapsed < 3000, `Streaming CSV export took too long: ${exportElapsed.toFixed(1)}ms`);
+
+    // Multi-account concurrent write burst (SQLite WAL + JSONL logger)
+    const tBurstStart = performance.now();
+    await Promise.all(
+      Array.from({ length: 120 }, (_, idx) => {
+        const targetAcc = (idx % 3) + 1;
+        return Promise.resolve().then(() => {
+          activityMod.logActivity({
+            accountId: targetAcc,
+            actor: "system",
+            category: "system",
+            action: "stress_burst",
+            summary: `Burst #${idx}`,
+          });
+        });
+      })
+    );
+    await activityMod.flushActivityLogs();
+    const burstElapsed = performance.now() - tBurstStart;
+    assert.ok(burstElapsed < 1000, `Write burst took too long: ${burstElapsed.toFixed(1)}ms`);
+
+    for (const acc of [1, 2, 3]) {
+      activityMod.deleteAccountActivityLogs(acc);
+    }
+  });
 });

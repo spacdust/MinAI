@@ -18,6 +18,8 @@ const fuMod = await import(pathToFileURL(path.join(distDir, "whatsapp", "followU
 const crmMod = await import(pathToFileURL(path.join(distDir, "whatsapp", "crmScheduler.js")).href);
 const waLabelsMod = await import(pathToFileURL(path.join(distDir, "whatsapp", "waLabels.js")).href);
 const promptMod = await import(pathToFileURL(path.join(distDir, "llm", "promptBuilder.js")).href);
+const backupMod = await import(pathToFileURL(path.join(distDir, "utils", "backup.js")).href);
+const envMod = await import(pathToFileURL(path.join(distDir, "config", "env.js")).href);
 
 const { getDb, initDatabase } = dbMod;
 const {
@@ -279,11 +281,107 @@ describe("MinAI Boundary & Invariant Test Suite (BUG-001 to BUG-056)", () => {
     assert.equal(String(msgsStep1[0].content).includes("Paket Khusus CRM Layer 2"), false);
 
     // After Layer #2 sent (crm_step = 2 >= 2), buildDeepSeekMessages MUST inject custom CRM catalog
+    // while preserving main products.md shipping/payment/operational info
     crmRepo.markCrmSent(crm.id, 2);
     const msgsStep2 = promptMod.buildDeepSeekMessages(lead, [], "Mau repeat order");
     assert.equal(String(msgsStep2[0].content).includes("Paket Khusus CRM Layer 2"), true);
+    assert.equal(String(msgsStep2[0].content).includes("Informasi Pengiriman"), true);
 
     settingsRepo.set("auto_crm_custom_catalog_min_layer", "1", accountId);
     settingsRepo.set("auto_crm_custom_catalog_enabled", "false", accountId);
+  });
+
+  it("recovers recent unanswered customer chats within crash-recovery window without touching stale/paused leads", () => {
+    const recentLead = leadRepo.upsertFromIncoming({
+      accountId,
+      jid: "628888000001@s.whatsapp.net",
+      phone: "628888000001",
+      pushName: "Recent Unanswered",
+    });
+    messageRepo.create({ accountId, leadId: recentLead.id, senderType: "customer", content: "Halo kak" });
+    getDb()
+      .prepare(`UPDATE leads SET last_message_at = datetime('now', '-2 minutes'), status = 'ASKING', is_paused = 0 WHERE id = ?`)
+      .run(recentLead.id);
+
+    // Stale (15m > 10m window) must NOT be recovered
+    const staleLead = leadRepo.upsertFromIncoming({
+      accountId,
+      jid: "628888000002@s.whatsapp.net",
+      phone: "628888000002",
+      pushName: "Stale Unanswered",
+    });
+    messageRepo.create({ accountId, leadId: staleLead.id, senderType: "customer", content: "Chat lama" });
+    getDb()
+      .prepare(`UPDATE leads SET last_message_at = datetime('now', '-15 minutes'), status = 'ASKING', is_paused = 0 WHERE id = ?`)
+      .run(staleLead.id);
+
+    // Paused or already bot-replied must NOT be recovered
+    const pausedLead = leadRepo.upsertFromIncoming({
+      accountId,
+      jid: "628888000003@s.whatsapp.net",
+      phone: "628888000003",
+      pushName: "Paused Lead",
+    });
+    messageRepo.create({ accountId, leadId: pausedLead.id, senderType: "customer", content: "Halo" });
+    getDb()
+      .prepare(`UPDATE leads SET last_message_at = datetime('now', '-1 minutes'), status = 'ASKING', is_paused = 1 WHERE id = ?`)
+      .run(pausedLead.id);
+
+    const repliedLead = leadRepo.upsertFromIncoming({
+      accountId,
+      jid: "628888000004@s.whatsapp.net",
+      phone: "628888000004",
+      pushName: "Replied Lead",
+    });
+    messageRepo.create({ accountId, leadId: repliedLead.id, senderType: "customer", content: "Halo" });
+    messageRepo.create({ accountId, leadId: repliedLead.id, senderType: "bot", content: "Hai kak!" });
+
+    const recovered = leadRepo.listRecentUnansweredLeads(accountId, 10);
+    const ids = new Set(recovered.map((l) => l.id));
+    assert.equal(ids.has(recentLead.id), true, "2-minute unanswered customer chat must be recovered");
+    assert.equal(ids.has(staleLead.id), false, "15-minute stale chat must NOT be recovered");
+    assert.equal(ids.has(pausedLead.id), false, "Paused lead must NOT be recovered");
+    assert.equal(ids.has(repliedLead.id), false, "Already replied lead must NOT be recovered");
+  });
+
+  it("packages clean config+knowledge+product-media ZIP without chat DB or unreferenced chat media", () => {
+    const origRoot = envMod.env.rootDir;
+    const fakeRoot = fs.mkdtempSync(path.join(tmpDir, "root-"));
+    const mediaDir = path.join(fakeRoot, "data", "media");
+    fs.mkdirSync(mediaDir, { recursive: true });
+    const prodImgBytes = Buffer.from([0x89, 0x50, 0x4e, 0x47, 1, 2, 3, 4]);
+    fs.writeFileSync(path.join(mediaDir, "prod-durian.png"), prodImgBytes);
+    fs.writeFileSync(path.join(mediaDir, "customer-chat-unused.jpg"), Buffer.from("chat-media"));
+
+    envMod.env.rootDir = fakeRoot;
+    try {
+      const bundle = backupMod.createConfigZipBuffer(
+        2,
+        {
+          auto_crm_custom_catalog: "- Foto: /api/media/prod-durian.png",
+          auto_followup_rules: "[]",
+        },
+        {
+          "products.md": "### Durian\n- Gambar Produk: /api/media/prod-durian.png",
+          "faq.md": "Q: Ready?",
+        }
+      );
+
+      assert.deepEqual(bundle.mediaFiles, ["prod-durian.png"]);
+      const entries = backupMod.parseZipBuffer(bundle.buffer);
+      const entryNames = entries.map((e) => e.name);
+      assert.equal(entryNames.includes("config.json"), true);
+      assert.equal(entryNames.includes("media/prod-durian.png"), true);
+      assert.equal(entryNames.includes("media/customer-chat-unused.jpg"), false, "Unreferenced chat media must NOT be included");
+      assert.equal(entryNames.includes("data/bot.db"), false, "Clean template ZIP must NOT include bot.db");
+
+      // Delete original media then test restoreMediaFilesFromZip
+      fs.unlinkSync(path.join(mediaDir, "prod-durian.png"));
+      const restoredMedia = backupMod.restoreMediaFilesFromZip(entries);
+      assert.deepEqual(restoredMedia, ["prod-durian.png"]);
+      assert.deepEqual(fs.readFileSync(path.join(mediaDir, "prod-durian.png")), prodImgBytes);
+    } finally {
+      envMod.env.rootDir = origRoot;
+    }
   });
 });

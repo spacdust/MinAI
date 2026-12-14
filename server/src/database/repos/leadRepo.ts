@@ -772,6 +772,30 @@ export const leadRepo = {
     return stmt.all(...params) as unknown as Lead[];
   },
 
+  listRecentUnansweredLeads(accountId: number, windowMinutes = 10, limit = 50): Lead[] {
+    const safeMinutes = Math.max(1, Math.floor(Number(windowMinutes) || 10));
+    const safeLimit = Math.max(1, Math.min(200, Math.floor(Number(limit) || 50)));
+    return getDb()
+      .prepare(
+        `SELECT l.*
+         FROM leads l
+         WHERE l.account_id = ?
+           AND l.is_paused = 0
+           AND l.status NOT IN ('ORDERED', 'NEED_HUMAN', 'CRM_NEED_HUMAN', 'HISTORY_CHAT')
+           AND l.last_message_at >= datetime('now', ?)
+           AND (
+             SELECT m.sender_type
+             FROM messages m
+             WHERE m.lead_id = l.id
+             ORDER BY m.created_at DESC, m.id DESC
+             LIMIT 1
+           ) = 'customer'
+         ORDER BY l.last_message_at ASC
+         LIMIT ?`
+      )
+      .all(accountId, `-${safeMinutes} minutes`, safeLimit) as unknown as Lead[];
+  },
+
   markFollowUpSent(id: number, nextStep: number): Lead | undefined {
     getDb()
       .prepare(

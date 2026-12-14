@@ -9,6 +9,17 @@ import {
 } from "../database/repositories.js";
 import { getKnowledge } from "../knowledge/loader.js";
 
+function extractShippingPaymentSection(productsMd: string): string {
+  const match = productsMd.match(/(?:^|\n)(##\s*Informasi Pengiriman[^\n]*[\s\S]*?)(?=\n##\s+|$)/i);
+  return match ? match[1].trim() : "";
+}
+
+function stripShippingPaymentSection(productsMd: string): string {
+  return productsMd
+    .replace(/(?:^|\n)##\s*Informasi Pengiriman[^\n]*[\s\S]*?(?=\n##\s+|$)/gi, "")
+    .trim();
+}
+
 export function buildStaticSystemPrompt(options?: {
   accountId?: number;
   useCustomProducts?: boolean;
@@ -18,10 +29,18 @@ export function buildStaticSystemPrompt(options?: {
   const productSectionTitle = options?.useCustomProducts
     ? "=== PRODUCT KNOWLEDGE (KHUSUS CRM) ==="
     : "=== PRODUCT KNOWLEDGE ===";
-  const productContent = options?.useCustomProducts
-    ? options.customProductsMarkdown?.trim() ||
-      "(Katalog khusus CRM aktif, namun daftar produk CRM belum diisi.)"
-    : products;
+  let productContent: string;
+  if (options?.useCustomProducts) {
+    const customBody = stripShippingPaymentSection(options.customProductsMarkdown ?? "");
+    const mainShippingSection = extractShippingPaymentSection(products);
+    const parts = [
+      customBody || "(Katalog khusus CRM aktif, namun daftar produk CRM belum diisi.)",
+      ...(mainShippingSection ? [mainShippingSection] : []),
+    ];
+    productContent = parts.join("\n\n");
+  } else {
+    productContent = products;
+  }
 
   return [
     "=== ATURAN FORMAT WHATSAPP (WAJIB) ===",

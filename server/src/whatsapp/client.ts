@@ -30,7 +30,11 @@ import { logActivity } from "../utils/activityLogger.js";
 import { logger } from "../utils/logger.js";
 import { extractPhoneFromJid, isPrivateUserJid } from "../utils/phone.js";
 import { applyAutoLabelRules } from "./autoLabeler.js";
-import { handleIncomingMessages, parseIncomingMessage } from "./messageHandler.js";
+import {
+  handleIncomingMessages,
+  parseIncomingMessage,
+  recoverRecentUnansweredLeads,
+} from "./messageHandler.js";
 
 import { registerWaHistorySyncHandlers } from "./waHistorySync.js";
 import { clearSqliteAuthState, useSqliteAuthState } from "./sqliteAuthState.js";
@@ -383,6 +387,13 @@ export async function startWhatsApp(
         rt.state.name = socket.user?.name ?? null;
         emitState(rt);
         logger.info({ accountId, phone: rt.state.phone, name: rt.state.name }, "WhatsApp connected");
+
+        setTimeout(() => {
+          if (rt.sock !== socket || rt.state.status !== "connected" || !ioRef) return;
+          void recoverRecentUnansweredLeads(accountId, ioRef, 10).catch((err) =>
+            logger.warn({ err, accountId }, "Recover recent unanswered leads failed")
+          );
+        }, 4000);
 
         if (labelRepo.listActive(accountId).length <= 1) {
           void resyncWaLabels(accountId)

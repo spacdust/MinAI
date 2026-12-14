@@ -4,7 +4,7 @@ cd /d "%~dp0"
 title MinAI - Live Server
 
 echo ==========================================
-echo   MinAI - Cek Update, Build, & Start Live
+echo   MinAI - Cek Update, Build, ^& Start Live
 echo ==========================================
 echo.
 

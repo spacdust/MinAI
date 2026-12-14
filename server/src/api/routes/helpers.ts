@@ -6,6 +6,11 @@ export const uploadImage = multer({
   limits: { fileSize: 15 * 1024 * 1024 },
 });
 
+export const uploadBackupZip = multer({
+  storage: multer.memoryStorage(),
+  limits: { fileSize: 50 * 1024 * 1024 },
+});
+
 export function parseAccountId(req: Request): number {
   const fromQuery = (req.query as Record<string, unknown> | undefined)?.accountId;
   const fromBody = (req.body as Record<string, unknown> | undefined)?.accountId;

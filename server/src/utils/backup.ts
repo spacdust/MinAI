@@ -5,7 +5,7 @@ import zlib from "node:zlib";
 import { env } from "../config/env.js";
 import { getDb } from "../database/db.js";
 
-interface ZipEntry {
+export interface ZipEntry {
   name: string;
   data: Buffer;
 }
@@ -202,4 +202,141 @@ export function createBackupZipBuffer(includeMedia = true): {
     filename: `minai-backup-${dateStr}.zip`,
     fileCount: entries.length,
   };
+}
+
+export function parseZipBuffer(zipBuffer: Buffer): ZipEntry[] {
+  const entries: ZipEntry[] = [];
+  // Locate End of Central Directory (EOCD) signature 0x06054b50
+  let eocdOffset = -1;
+  const minOffset = Math.max(0, zipBuffer.length - 65557);
+  for (let i = zipBuffer.length - 22; i >= minOffset; i--) {
+    if (zipBuffer.readUInt32LE(i) === 0x06054b50) {
+      eocdOffset = i;
+      break;
+    }
+  }
+  if (eocdOffset < 0) {
+    throw new Error("File ZIP tidak valid (EOCD tidak ditemukan)");
+  }
+
+  const totalEntries = zipBuffer.readUInt16LE(eocdOffset + 10);
+  let cdOffset = zipBuffer.readUInt32LE(eocdOffset + 16);
+
+  for (let idx = 0; idx < totalEntries; idx++) {
+    if (cdOffset + 46 > zipBuffer.length || zipBuffer.readUInt32LE(cdOffset) !== 0x02014b50) {
+      throw new Error("Header ZIP rusak");
+    }
+    const method = zipBuffer.readUInt16LE(cdOffset + 10);
+    const compressedSize = zipBuffer.readUInt32LE(cdOffset + 20);
+    const nameLen = zipBuffer.readUInt16LE(cdOffset + 28);
+    const extraLen = zipBuffer.readUInt16LE(cdOffset + 30);
+    const commentLen = zipBuffer.readUInt16LE(cdOffset + 32);
+    const localHeaderOffset = zipBuffer.readUInt32LE(cdOffset + 42);
+    const name = zipBuffer.toString("utf8", cdOffset + 46, cdOffset + 46 + nameLen);
+    cdOffset += 46 + nameLen + extraLen + commentLen;
+
+    if (name.endsWith("/")) continue;
+    if (localHeaderOffset + 30 > zipBuffer.length || zipBuffer.readUInt32LE(localHeaderOffset) !== 0x04034b50) {
+      throw new Error("Local file header ZIP rusak");
+    }
+    const localNameLen = zipBuffer.readUInt16LE(localHeaderOffset + 26);
+    const localExtraLen = zipBuffer.readUInt16LE(localHeaderOffset + 28);
+    const dataStart = localHeaderOffset + 30 + localNameLen + localExtraLen;
+    const rawSlice = zipBuffer.subarray(dataStart, dataStart + compressedSize);
+
+    let data: Buffer;
+    if (method === 0) {
+      data = Buffer.from(rawSlice);
+    } else if (method === 8) {
+      data = zlib.inflateRawSync(rawSlice);
+    } else {
+      throw new Error(`Metode kompresi ZIP tidak didukung (${method})`);
+    }
+    entries.push({ name, data });
+  }
+
+  return entries;
+}
+
+export function collectReferencedMediaFiles(
+  settings: Record<string, string>,
+  knowledgeRawFiles: Record<string, string>
+): string[] {
+  const mediaDir = path.join(env.rootDir, "data", "media");
+  const texts: string[] = [
+    ...Object.values(knowledgeRawFiles),
+    settings.auto_crm_custom_catalog ?? "",
+    settings.auto_followup_rules ?? "",
+    settings.auto_crm_rules ?? "",
+  ];
+  const seen = new Set<string>();
+  const regex = /\/api\/media\/([^\s)"'\\>]+)/gi;
+  for (const text of texts) {
+    if (!text) continue;
+    let match: RegExpExecArray | null;
+    while ((match = regex.exec(text)) !== null) {
+      const fileName = path.basename(decodeURIComponent(match[1]));
+      if (!fileName || fileName === "." || fileName === "..") continue;
+      if (fs.existsSync(path.join(mediaDir, fileName))) {
+        seen.add(fileName);
+      }
+    }
+  }
+  return Array.from(seen).sort();
+}
+
+export function createConfigZipBuffer(
+  accountId: number,
+  settings: Record<string, string>,
+  knowledgeRawFiles: Record<string, string>
+): { buffer: Buffer; filename: string; mediaFiles: string[] } {
+  const mediaDir = path.join(env.rootDir, "data", "media");
+  const mediaFiles = collectReferencedMediaFiles(settings, knowledgeRawFiles);
+  const configPayload = {
+    app: "MinAI",
+    type: "settings_and_knowledge_bundle",
+    version: 2,
+    exportedAt: new Date().toISOString(),
+    settings,
+    knowledge: knowledgeRawFiles,
+    mediaFiles,
+  };
+
+  const entries: ZipEntry[] = [
+    {
+      name: "config.json",
+      data: Buffer.from(JSON.stringify(configPayload, null, 2), "utf8"),
+    },
+  ];
+  for (const fileName of mediaFiles) {
+    const full = path.join(mediaDir, fileName);
+    if (fs.existsSync(full) && fs.statSync(full).isFile()) {
+      entries.push({
+        name: `media/${fileName}`,
+        data: fs.readFileSync(full),
+      });
+    }
+  }
+
+  const dateStr = new Date().toISOString().slice(0, 10);
+  return {
+    buffer: buildZipBuffer(entries),
+    filename: `minai-template-cs${accountId}-${dateStr}.zip`,
+    mediaFiles,
+  };
+}
+
+export function restoreMediaFilesFromZip(entries: ZipEntry[]): string[] {
+  const mediaDir = path.join(env.rootDir, "data", "media");
+  fs.mkdirSync(mediaDir, { recursive: true });
+  const restored: string[] = [];
+  for (const entry of entries) {
+    const normalized = entry.name.replace(/\\/g, "/");
+    if (!normalized.startsWith("media/")) continue;
+    const safeName = path.basename(normalized);
+    if (!safeName || safeName === "." || safeName === "..") continue;
+    fs.writeFileSync(path.join(mediaDir, safeName), entry.data);
+    restored.push(safeName);
+  }
+  return restored;
 }

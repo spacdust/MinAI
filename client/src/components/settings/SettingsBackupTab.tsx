@@ -31,11 +31,13 @@ export function SettingsBackupTab({
   const [includeMediaBackup, setIncludeMediaBackup] = useState(true);
   const [downloadingBackup, setDownloadingBackup] = useState(false);
   const [downloadingConfigBackup, setDownloadingConfigBackup] = useState(false);
+  const [downloadingConfigZip, setDownloadingConfigZip] = useState(false);
   const [restoringConfig, setRestoringConfig] = useState(false);
   const [pendingRestorePayload, setPendingRestorePayload] = useState<{
     filename: string;
     settings?: Record<string, unknown>;
     knowledge?: Record<string, unknown>;
+    zipFile?: File;
   } | null>(null);
   const [clearingContactsChats, setClearingContactsChats] = useState(false);
   const [confirmClearData, setConfirmClearData] = useState(false);
@@ -44,30 +46,75 @@ export function SettingsBackupTab({
     <>
           <div className="grid max-w-5xl gap-6 lg:grid-cols-2">
             <Card>
-              <CardHeader className="flex flex-row items-center gap-2">
-                <FileJson className="h-4 w-4 text-primary" />
+              <CardHeader className="flex flex-row items-start gap-2.5">
+                <FileJson className="mt-0.5 h-4 w-4 shrink-0 text-primary" />
                 <div>
                   <CardTitle>Backup &amp; Restore Pengaturan &amp; Knowledge</CardTitle>
                   <p className="text-xs text-muted-foreground">
-                    Ekspor atau pulihkan seluruh pengaturan bot (AI, CRM, Auto-Labeling, Follow-Up) &amp; Produk Knowledge dalam 1 file <code>.json</code>.
+                    Ekspor atau pulihkan template pengaturan bot (AI, CRM, Auto-Labeling, Follow-Up), Produk Knowledge, beserta foto produk untuk nomor CS baru.
                   </p>
                 </div>
               </CardHeader>
               <CardContent className="space-y-4">
                 <div className="rounded-md border border-border bg-secondary/20 p-3 text-xs text-muted-foreground">
-                  <p className="font-medium text-foreground">Isi file konfigurasi (.json):</p>
-                  <p className="mt-1">• Seluruh pengaturan AI, Perilaku Bot, Follow-Up, CRM 1–30 Hari, &amp; Auto-Labeling</p>
+                  <p className="font-medium text-foreground">Isi template bersih (tanpa chat &amp; kontak):</p>
+                  <p className="mt-1">• Seluruh pengaturan AI, Perilaku Bot, Follow-Up, CRM, &amp; Auto-Labeling</p>
                   <p>• Seluruh file Knowledge (<code>products.md</code>, <code>system-rules.md</code>, <code>faq.md</code>, <code>ads-mapping.json</code>)</p>
+                  <p>• <strong>Backup (.zip + Foto)</strong> juga menyertakan foto produk &amp; gambar layer Follow-Up/CRM</p>
                   <p className="mt-2 text-[11px]">
-                    Restore hanya mengganti pengaturan &amp; knowledge — riwayat chat, kontak, dan sesi WA tetap aman.
+                    Restore hanya mengganti pengaturan, knowledge, &amp; foto produk — riwayat chat, kontak, dan sesi WA tetap aman.
                   </p>
                 </div>
 
-                <div className="grid gap-2 sm:grid-cols-2">
+                <div className="space-y-2">
+                  <div className="grid gap-2 sm:grid-cols-2">
+                    <Button
+                      type="button"
+                      className="w-full whitespace-nowrap"
+                      disabled={downloadingConfigZip || downloadingConfigBackup}
+                    onClick={async () => {
+                      setDownloadingConfigZip(true);
+                      try {
+                        const accId = getActiveAccountId();
+                        const res = await fetch(`/api/backup/config-zip?accountId=${accId}`);
+                        if (!res.ok) throw new Error("Gagal mengunduh template backup ZIP");
+                        const blob = await res.blob();
+                        const url = URL.createObjectURL(blob);
+                        const a = document.createElement("a");
+                        a.href = url;
+                        a.download = `minai-template-cs${accId}-${new Date().toISOString().slice(0, 10)}.zip`;
+                        document.body.appendChild(a);
+                        a.click();
+                        a.remove();
+                        URL.revokeObjectURL(url);
+                        toast({
+                          type: "success",
+                          title: "Template ZIP (+ Foto Produk) diunduh",
+                        });
+                      } catch (err) {
+                        toast({
+                          type: "error",
+                          title: "Gagal mengunduh template ZIP",
+                          description: err instanceof Error ? err.message : undefined,
+                        });
+                      } finally {
+                        setDownloadingConfigZip(false);
+                      }
+                    }}
+                  >
+                    {downloadingConfigZip ? (
+                      <Loader2 className="h-4 w-4 animate-spin" />
+                    ) : (
+                      <Download className="h-4 w-4" />
+                    )}
+                    Backup (.zip + Foto)
+                  </Button>
+
                   <Button
                     type="button"
                     variant="outline"
-                    disabled={downloadingConfigBackup}
+                    className="w-full whitespace-nowrap"
+                    disabled={downloadingConfigBackup || downloadingConfigZip}
                     onClick={async () => {
                       setDownloadingConfigBackup(true);
                       try {
@@ -104,19 +151,27 @@ export function SettingsBackupTab({
                     )}
                     Backup (.json)
                   </Button>
+                  </div>
 
-                  <label className="inline-flex h-9 cursor-pointer items-center justify-center gap-2 rounded-md border border-input bg-background px-3 text-xs font-medium transition-colors hover:bg-accent">
-                    <Upload className="h-4 w-4 text-primary" />
-                    <span>Restore (.json)</span>
+                  <label className="inline-flex h-9 w-full cursor-pointer items-center justify-center gap-2 whitespace-nowrap rounded-md border border-input bg-background px-3 text-xs font-medium transition-colors hover:bg-accent">
+                    <Upload className="h-4 w-4 shrink-0 text-primary" />
+                    <span>Restore (.zip / .json)</span>
                     <input
                       type="file"
-                      accept=".json,application/json"
+                      accept=".zip,.json,application/zip,application/json"
                       className="hidden"
                       onChange={async (e) => {
                         const file = e.target.files?.[0];
                         e.target.value = "";
                         if (!file) return;
                         try {
+                          if (file.name.toLowerCase().endsWith(".zip")) {
+                            setPendingRestorePayload({
+                              filename: file.name,
+                              zipFile: file,
+                            });
+                            return;
+                          }
                           const raw = await file.text();
                           const parsed = JSON.parse(raw) as {
                             settings?: Record<string, unknown>;
@@ -374,17 +429,28 @@ export function SettingsBackupTab({
                   onClick={async () => {
                     setRestoringConfig(true);
                     try {
-                      const res = await api.restoreConfigBackup({
-                        settings: pendingRestorePayload.settings,
-                        knowledge: pendingRestorePayload.knowledge,
-                      });
-                      setPendingRestorePayload(null);
-                      void api.getBackupInfo().then(setBackupInfo).catch(() => {});
-                      toast({
-                        type: "success",
-                        title: "Restore berhasil",
-                        description: `${res.restoredSettingsCount} pengaturan & ${res.restoredKnowledgeFiles.length} file knowledge dipulihkan.`,
-                      });
+                      if (pendingRestorePayload.zipFile) {
+                        const res = await api.restoreConfigZipBackup(pendingRestorePayload.zipFile);
+                        setPendingRestorePayload(null);
+                        void api.getBackupInfo().then(setBackupInfo).catch(() => {});
+                        toast({
+                          type: "success",
+                          title: "Restore template ZIP berhasil",
+                          description: `${res.restoredSettingsCount} pengaturan, ${res.restoredKnowledgeFiles.length} knowledge, & ${res.restoredMediaCount} foto dipulihkan.`,
+                        });
+                      } else {
+                        const res = await api.restoreConfigBackup({
+                          settings: pendingRestorePayload.settings,
+                          knowledge: pendingRestorePayload.knowledge,
+                        });
+                        setPendingRestorePayload(null);
+                        void api.getBackupInfo().then(setBackupInfo).catch(() => {});
+                        toast({
+                          type: "success",
+                          title: "Restore berhasil",
+                          description: `${res.restoredSettingsCount} pengaturan & ${res.restoredKnowledgeFiles.length} file knowledge dipulihkan.`,
+                        });
+                      }
                     } catch (err) {
                       toast({
                         type: "error",

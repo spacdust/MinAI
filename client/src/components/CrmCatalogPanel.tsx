@@ -629,45 +629,6 @@ export function CrmCatalogPanel({
               </Card>
             ))
           )}
-
-          {/* Extra store info for CRM */}
-          <Card>
-            <CardHeader className="pb-2">
-              <CardTitle className="text-sm">Info Pengiriman, Pembayaran &amp; Jam Operasional CRM</CardTitle>
-            </CardHeader>
-            <CardContent className="grid gap-3 sm:grid-cols-3">
-              <div className="space-y-1">
-                <label className="text-[11px] font-medium text-muted-foreground">
-                  Area Pengiriman
-                </label>
-                <Input
-                  value={productsData.shippingArea}
-                  onChange={(e) => updateVisual({ ...productsData, shippingArea: e.target.value })}
-                  placeholder="Same Day / Ekspedisi Reguler..."
-                />
-              </div>
-              <div className="space-y-1">
-                <label className="text-[11px] font-medium text-muted-foreground">
-                  Metode Pembayaran
-                </label>
-                <Input
-                  value={productsData.paymentMethods}
-                  onChange={(e) => updateVisual({ ...productsData, paymentMethods: e.target.value })}
-                  placeholder="COD / Transfer..."
-                />
-              </div>
-              <div className="space-y-1">
-                <label className="text-[11px] font-medium text-muted-foreground">
-                  Jam Operasional
-                </label>
-                <Input
-                  value={productsData.operatingHours}
-                  onChange={(e) => updateVisual({ ...productsData, operatingHours: e.target.value })}
-                  placeholder="08:00 - 21:00"
-                />
-              </div>
-            </CardContent>
-          </Card>
         </div>
       )}
 

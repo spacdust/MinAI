@@ -6,9 +6,10 @@ import express from "express";
 import { Server as SocketIOServer } from "socket.io";
 import { createApiRouter } from "./api/routes.js";
 import { env } from "./config/env.js";
-import { initDatabase } from "./database/db.js";
+import { getDb, initDatabase } from "./database/db.js";
 import { loadKnowledge } from "./knowledge/loader.js";
 import { processCustomerMessage } from "./llm/deepseek.js";
+import { flushActivityLogs } from "./utils/activityLogger.js";
 import { logger } from "./utils/logger.js";
 import { getAllWaStates, startAllWhatsApp, startWaLabelSyncLoop } from "./whatsapp/client.js";
 import { startCrmScheduler } from "./whatsapp/crmScheduler.js";
@@ -87,4 +88,34 @@ server.listen(env.port, () => {
   startWaLabelSyncLoop();
   startFollowUpScheduler(io);
   startCrmScheduler(io);
+});
+
+let isShuttingDown = false;
+async function gracefulShutdown(signal: string): Promise<void> {
+  if (isShuttingDown) return;
+  isShuttingDown = true;
+  logger.info({ signal }, "Shutting down MinAI gracefully...");
+  const forceTimer = setTimeout(() => process.exit(0), 3000);
+  forceTimer.unref();
+  try {
+    await flushActivityLogs();
+  } catch {
+    // ignore
+  }
+  try {
+    getDb().close();
+  } catch {
+    // ignore
+  }
+  server.close(() => {
+    clearTimeout(forceTimer);
+    process.exit(0);
+  });
+}
+
+process.on("SIGINT", () => {
+  void gracefulShutdown("SIGINT");
+});
+process.on("SIGTERM", () => {
+  void gracefulShutdown("SIGTERM");
 });
