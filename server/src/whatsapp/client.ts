@@ -970,3 +970,15 @@ export async function saveWhatsAppContact(
   });
 }
 
+export async function removeWhatsAppContact(
+  targetJid: string,
+  accountId = 1
+): Promise<boolean> {
+  const rt = getRuntime(accountId);
+  if (!rt.sock || rt.state.status !== "connected") {
+    return false;
+  }
+  await rt.sock.removeContact(targetJid);
+  return true;
+}
+

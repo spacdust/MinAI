@@ -8,6 +8,7 @@ import {
   type HistorySyncContactInput,
   type HistorySyncMessageInput,
 } from "../database/repositories.js";
+import { logActivity } from "../utils/activityLogger.js";
 import { logger } from "../utils/logger.js";
 import { extractPhoneFromJid, isPrivateUserJid } from "../utils/phone.js";
 import { parseIncomingMessage } from "./messageHandler.js";
@@ -109,6 +110,14 @@ export function registerWaHistorySyncHandlers(
         }
       } catch (err) {
         logger.warn({ err, accountId }, "Failed to sync chats.upsert");
+      }
+    });
+
+    socket.ev.on("chats.delete", async (deletedJids) => {
+      try {
+        await handleWaChatsDeleted(accountId, deletedJids, io, resolveCanonicalJidAndPhone);
+      } catch (err) {
+        logger.warn({ err, accountId }, "Failed to sync chats.delete");
       }
     });
 
@@ -290,5 +299,64 @@ export function registerWaHistorySyncHandlers(
         logger.warn({ err, accountId }, "Failed to ingest messaging-history.set chunk");
       }
     });
+}
 
+export async function handleWaChatsDeleted(
+  accountId: number,
+  deletedJids: string[],
+  io: SocketIOServer,
+  resolveCanonicalJidAndPhone?: WaHistorySyncDeps["resolveCanonicalJidAndPhone"]
+): Promise<number> {
+  let deletedCount = 0;
+  for (const rawJid of deletedJids) {
+    if (!rawJid || !isPrivateUserJid(rawJid)) continue;
+
+    let lead = leadRepo.findByJid(rawJid, accountId);
+    let canonicalJid = rawJid;
+    let canonicalPhone = extractPhoneFromJid(rawJid);
+
+    if (!lead && resolveCanonicalJidAndPhone) {
+      const canonical = await resolveCanonicalJidAndPhone(rawJid).catch(() => ({
+        jid: rawJid,
+        phone: extractPhoneFromJid(rawJid),
+      }));
+      canonicalJid = canonical.jid;
+      canonicalPhone = canonical.phone;
+      lead =
+        leadRepo.findByJid(canonicalJid, accountId) ??
+        (canonicalPhone ? leadRepo.findByPhone(canonicalPhone, accountId) : undefined);
+    } else if (!lead && canonicalPhone) {
+      lead = leadRepo.findByPhone(canonicalPhone, accountId);
+    }
+
+    if (!lead) continue;
+
+    const chatKeys = Array.from(
+      new Set(
+        [
+          rawJid,
+          canonicalJid,
+          lead.jid,
+          lead.phone,
+          lead.phone ? `${lead.phone}@s.whatsapp.net` : "",
+          ...labelRepo.getLeadLids(accountId, lead.id),
+        ].filter(Boolean)
+      )
+    );
+    labelRepo.clearChatLabelsForKeys(accountId, chatKeys);
+
+    if (leadRepo.deleteById(lead.id)) {
+      deletedCount += 1;
+      io.emit("lead:deleted", { accountId, leadId: lead.id });
+      logActivity({
+        accountId,
+        actor: "device",
+        category: "chat",
+        action: "device_delete_chat",
+        summary: `HP Utama menghapus chat ${lead.custom_name || lead.push_name || lead.phone}`,
+        target: lead.phone,
+      });
+    }
+  }
+  return deletedCount;
 }

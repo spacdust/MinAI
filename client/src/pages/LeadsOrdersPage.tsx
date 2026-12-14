@@ -12,16 +12,21 @@ import {
   Filter,
   Loader2,
   MapPin,
+  MessageSquare,
   Package,
   RefreshCw,
   Save,
   Search,
+  Trash2,
+  UserMinus,
   UserPlus,
   X,
 } from "lucide-react";
+import { ChatQuickDrawer } from "@/components/ChatQuickDrawer";
 import { LeadAvatar } from "@/components/LeadAvatar";
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
+import { ConfirmDialog } from "@/components/ui/confirm-dialog";
 import { CustomSelect } from "@/components/ui/custom-select";
 import { DateRangeInlineInputs, defaultCustomDateRange } from "@/components/ui/date-range-control";
 import { Input } from "@/components/ui/input";
@@ -35,9 +40,10 @@ import type { Lead, LeadStatus, Order, WaLabel } from "@/types";
 
 interface LeadsOrdersPageProps {
   onOrderUpdated: (order: Order) => void;
+  onOpenInInbox?: (leadId: number) => void;
 }
 
-export function LeadsOrdersPage(_props: LeadsOrdersPageProps) {
+export function LeadsOrdersPage({ onOpenInInbox }: LeadsOrdersPageProps) {
   const { toast } = useToast();
   const [search, setSearch] = useState("");
   const [dateRange, setDateRange] = useState<"today" | "7d" | "30d" | "all" | "custom">("all");
@@ -62,6 +68,11 @@ export function LeadsOrdersPage(_props: LeadsOrdersPageProps) {
   const [bulkSaving, setBulkSaving] = useState(false);
   const [confirmBulkSaveOpen, setConfirmBulkSaveOpen] = useState(false);
   const [confirmSingleSaveLead, setConfirmSingleSaveLead] = useState<Lead | null>(null);
+  const [confirmUnsaveLead, setConfirmUnsaveLead] = useState<Lead | null>(null);
+  const [unsavingLead, setUnsavingLead] = useState(false);
+  const [confirmDeleteLead, setConfirmDeleteLead] = useState<Lead | null>(null);
+  const [deletingLead, setDeletingLead] = useState(false);
+  const [drawerLeadId, setDrawerLeadId] = useState<number | null>(null);
   const [syncingLabels, setSyncingLabels] = useState(false);
   const [exportMenuOpen, setExportMenuOpen] = useState(false);
 
@@ -758,16 +769,52 @@ export function LeadsOrdersPage(_props: LeadsOrdersPageProps) {
                       className="px-4 py-3 text-right align-middle"
                       onClick={(e) => e.stopPropagation()}
                     >
-                      <Button
-                        type="button"
-                        size="sm"
-                        variant="ghost"
-                        onClick={() => void openCustomerDetail(l)}
-                        className="h-7 px-2 text-xs"
-                      >
-                        <Eye className="h-3.5 w-3.5" />
-                        Detail
-                      </Button>
+                      <div className="inline-flex items-center justify-end gap-1">
+                        <Button
+                          type="button"
+                          size="sm"
+                          variant="ghost"
+                          title="Preview & Balas Chat"
+                          onClick={() => setDrawerLeadId(l.id)}
+                          className="h-7 px-2 text-xs text-primary hover:text-primary"
+                        >
+                          <MessageSquare className="h-3.5 w-3.5" />
+                          Chat
+                        </Button>
+                        <Button
+                          type="button"
+                          size="sm"
+                          variant="ghost"
+                          title="Lihat Detail Pelanggan"
+                          onClick={() => void openCustomerDetail(l)}
+                          className="h-7 px-2 text-xs"
+                        >
+                          <Eye className="h-3.5 w-3.5" />
+                          Detail
+                        </Button>
+                        {l.contact_saved_at && (
+                          <Button
+                            type="button"
+                            size="sm"
+                            variant="ghost"
+                            title="Unsave Kontak WA"
+                            onClick={() => setConfirmUnsaveLead(l)}
+                            className="h-7 px-2 text-xs text-amber-600 hover:text-amber-700 dark:text-amber-400"
+                          >
+                            <UserMinus className="h-3.5 w-3.5" />
+                          </Button>
+                        )}
+                        <Button
+                          type="button"
+                          size="sm"
+                          variant="ghost"
+                          title="Hapus Data Kontak & Chat"
+                          onClick={() => setConfirmDeleteLead(l)}
+                          className="h-7 px-2 text-xs text-destructive hover:text-destructive"
+                        >
+                          <Trash2 className="h-3.5 w-3.5" />
+                        </Button>
+                      </div>
                     </td>
                   </tr>
                   );
@@ -856,6 +903,85 @@ export function LeadsOrdersPage(_props: LeadsOrdersPageProps) {
         bulkSaving={bulkSaving}
         selectedIds={selectedIds}
         handleBulkSaveContacts={handleBulkSaveContacts}
+      />
+
+      <ChatQuickDrawer
+        leadId={drawerLeadId}
+        onClose={() => setDrawerLeadId(null)}
+        onOpenInInbox={onOpenInInbox}
+      />
+
+      <ConfirmDialog
+        open={Boolean(confirmUnsaveLead)}
+        title="Unsave Kontak WhatsApp?"
+        description={`Kontak "${confirmUnsaveLead?.custom_name || confirmUnsaveLead?.push_name || confirmUnsaveLead?.phone || ""}" akan dihapus dari status tersimpan (dan buku alamat WA bila terhubung). Riwayat chat tetap aman.`}
+        confirmLabel="Ya, Unsave Kontak"
+        variant="default"
+        loading={unsavingLead}
+        onCancel={() => setConfirmUnsaveLead(null)}
+        onConfirm={async () => {
+          if (!confirmUnsaveLead) return;
+          setUnsavingLead(true);
+          try {
+            const res = await api.unsaveLeadContact(confirmUnsaveLead.id);
+            setLeads((prev) =>
+              prev.map((item) => (item.id === res.lead.id ? { ...item, ...res.lead } : item))
+            );
+            setSelectedLead((prev) => (prev && prev.id === res.lead.id ? { ...prev, ...res.lead } : prev));
+            setConfirmUnsaveLead(null);
+            toast({
+              type: "success",
+              title: "Kontak di-unsave",
+              description: res.removedFromWa
+                ? "Kontak dihapus dari WA dan status lokal."
+                : "Status tersimpan lokal dihapus.",
+            });
+          } catch (err) {
+            toast({
+              type: "error",
+              title: "Gagal unsave kontak",
+              description: err instanceof Error ? err.message : undefined,
+            });
+          } finally {
+            setUnsavingLead(false);
+          }
+        }}
+      />
+
+      <ConfirmDialog
+        open={Boolean(confirmDeleteLead)}
+        title="Hapus Data Kontak & Chat?"
+        description={`Seluruh riwayat chat, label, dan data kontak "${confirmDeleteLead?.custom_name || confirmDeleteLead?.push_name || confirmDeleteLead?.phone || ""}" akan dihapus permanen dari aplikasi.`}
+        confirmLabel="Ya, Hapus Permanen"
+        variant="danger"
+        loading={deletingLead}
+        onCancel={() => setConfirmDeleteLead(null)}
+        onConfirm={async () => {
+          if (!confirmDeleteLead) return;
+          setDeletingLead(true);
+          try {
+            const targetId = confirmDeleteLead.id;
+            await api.deleteLead(targetId);
+            setLeads((prev) => prev.filter((item) => item.id !== targetId));
+            setSelectedIds((prev) => prev.filter((id) => id !== targetId));
+            setSelectedLead((prev) => (prev?.id === targetId ? null : prev));
+            if (drawerLeadId === targetId) setDrawerLeadId(null);
+            setConfirmDeleteLead(null);
+            toast({
+              type: "success",
+              title: "Data kontak dihapus",
+            });
+            void fetchData();
+          } catch (err) {
+            toast({
+              type: "error",
+              title: "Gagal menghapus kontak",
+              description: err instanceof Error ? err.message : undefined,
+            });
+          } finally {
+            setDeletingLead(false);
+          }
+        }}
       />
     </div>
   );

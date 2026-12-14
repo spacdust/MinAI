@@ -770,7 +770,14 @@ function DashboardShell() {
 
           {visitedTabs.has("leads") && (
             <div className={activeTab === "leads" ? "animate-page-enter" : "hidden"}>
-              <LeadsOrdersPage key={activeAccountId} onOrderUpdated={handleOrderUpdated} />
+              <LeadsOrdersPage
+                key={activeAccountId}
+                onOrderUpdated={handleOrderUpdated}
+                onOpenInInbox={(leadId) => {
+                  setFocusedInboxLeadId(leadId);
+                  setActiveTab("inbox");
+                }}
+              />
             </div>
           )}
 

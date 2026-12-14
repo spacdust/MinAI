@@ -3,7 +3,12 @@ import type { Server as SocketIOServer } from "socket.io";
 import { crmRepo, labelRepo, leadRepo, messageRepo, orderRepo, settingsRepo, type LeadStatus, type OrderStatus } from "../../database/repositories.js";
 import { applyAutoLabelRules } from "../../whatsapp/autoLabeler.js";
 import { getWaState, resyncWaLabels, sendWhatsAppImage, sendWhatsAppText, syncAssignChatLabel, syncCreateOrUpdateWaLabel, syncDeleteWaLabel } from "../../whatsapp/client.js";
-import { formatWhatsAppContactName, maybeAutoSaveLeadContact, syncLeadToWhatsAppContact } from "../../whatsapp/contactSync.js";
+import {
+  formatWhatsAppContactName,
+  maybeAutoSaveLeadContact,
+  syncLeadToWhatsAppContact,
+  unsyncLeadFromWhatsAppContact,
+} from "../../whatsapp/contactSync.js";
 import { logActivity } from "../../utils/activityLogger.js";
 import { saveOutgoingMediaBuffer } from "../../whatsapp/media.js";
 import { parseAccountId, uploadImage } from "./helpers.js";
@@ -253,6 +258,27 @@ export function registerLeadsOrdersRoutes(apiRouter: Router, io: SocketIOServer)
     } catch (err) {
       res.status(400).json({
         error: err instanceof Error ? err.message : "Gagal menyimpan kontak ke WhatsApp",
+      });
+    }
+  });
+
+  apiRouter.post("/leads/:id/unsave-contact", async (req, res) => {
+    const leadId = Number(req.params.id);
+    try {
+      const result = await unsyncLeadFromWhatsAppContact(leadId, { io });
+      logActivity({
+        accountId: result.lead.account_id,
+        actor: "admin",
+        category: "wa",
+        action: "unsave_lead_contact",
+        summary: `Admin meng-unsave kontak WA ${result.lead.custom_name || result.lead.push_name || result.lead.phone}`,
+        target: result.lead.phone,
+        detail: result.removedFromWa ? "Dihapus dari kontak WA & status lokal" : "Dihapus dari status lokal",
+      });
+      res.json({ ok: true, ...result });
+    } catch (err) {
+      res.status(400).json({
+        error: err instanceof Error ? err.message : "Gagal meng-unsave kontak",
       });
     }
   });

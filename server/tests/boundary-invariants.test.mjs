@@ -20,6 +20,7 @@ const waLabelsMod = await import(pathToFileURL(path.join(distDir, "whatsapp", "w
 const promptMod = await import(pathToFileURL(path.join(distDir, "llm", "promptBuilder.js")).href);
 const backupMod = await import(pathToFileURL(path.join(distDir, "utils", "backup.js")).href);
 const envMod = await import(pathToFileURL(path.join(distDir, "config", "env.js")).href);
+const historySyncMod = await import(pathToFileURL(path.join(distDir, "whatsapp", "waHistorySync.js")).href);
 
 const { getDb, initDatabase } = dbMod;
 const {
@@ -383,5 +384,46 @@ describe("MinAI Boundary & Invariant Test Suite (BUG-001 to BUG-056)", () => {
     } finally {
       envMod.env.rootDir = origRoot;
     }
+  });
+
+  it("syncs chats.delete from WhatsApp phone to delete lead, chat labels, and emit lead:deleted", async () => {
+    const phone = "628999000111";
+    const jid = `${phone}@s.whatsapp.net`;
+    const lid = "999888777@lid";
+    const lead = leadRepo.upsertFromIncoming({ accountId, jid, phone, pushName: "Hapus Dari HP" });
+    labelRepo.recordLeadLid(accountId, lead.id, lid);
+    labelRepo.upsert({ accountId, id: "wa-del-chat-lbl", name: "Test Del", color: 1 });
+    labelRepo.upsertChatLabelMapping(accountId, [jid, lid, phone], "wa-del-chat-lbl");
+    labelRepo.attachToLead(lead.id, "wa-del-chat-lbl", accountId);
+
+    const emitted = [];
+    const mockIo = { emit: (ev, payload) => emitted.push({ ev, payload }) };
+    const deletedCount = await historySyncMod.handleWaChatsDeleted(accountId, [lid], mockIo, async () => ({
+      jid,
+      phone,
+    }));
+
+    assert.equal(deletedCount, 1);
+    assert.equal(leadRepo.findById(lead.id), undefined);
+    assert.equal(labelRepo.hasChatLabelForKeys(accountId, [jid, lid, phone]), false);
+    assert.equal(
+      emitted.some((e) => e.ev === "lead:deleted" && e.payload.accountId === accountId && e.payload.leadId === lead.id),
+      true
+    );
+  });
+
+  it("clears contact_saved_at on markContactUnsaved without deleting lead or labels", () => {
+    const lead = leadRepo.upsertFromIncoming({
+      accountId,
+      jid: "628999000222@s.whatsapp.net",
+      phone: "628999000222",
+      pushName: "Unsave Test",
+    });
+    const saved = leadRepo.markContactSaved(lead.id);
+    assert.ok(saved?.contact_saved_at);
+
+    const unsaved = leadRepo.markContactUnsaved(lead.id);
+    assert.equal(unsaved?.contact_saved_at, null);
+    assert.equal(unsaved?.phone, "628999000222");
   });
 });

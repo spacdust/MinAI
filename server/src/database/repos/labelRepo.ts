@@ -80,6 +80,15 @@ export const labelRepo = {
       .run(accountId, labelId, ...cleanKeys);
   },
 
+  clearChatLabelsForKeys(accountId: number, chatKeys: string[]): void {
+    const cleanKeys = Array.from(new Set(chatKeys.map((k) => k.trim()).filter(Boolean)));
+    if (cleanKeys.length === 0) return;
+    const placeholders = cleanKeys.map(() => "?").join(",");
+    getDb()
+      .prepare(`DELETE FROM wa_chat_labels WHERE account_id = ? AND chat_key IN (${placeholders})`)
+      .run(accountId, ...cleanKeys);
+  },
+
   reconcileAccountChatLabels(
     accountId: number,
     activePairs: Set<string>

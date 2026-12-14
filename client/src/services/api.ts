@@ -197,6 +197,11 @@ export const api = {
       `/api/leads/${leadId}/save-contact`,
       { method: "POST" }
     ),
+  unsaveLeadContact: (leadId: number) =>
+    requestJson<{ ok: boolean; removedFromWa: boolean; lead: Lead }>(
+      `/api/leads/${leadId}/unsave-contact`,
+      { method: "POST" }
+    ),
   deleteLead: (leadId: number) =>
     requestJson<{ ok: boolean; leadId: number }>(`/api/leads/${leadId}`, {
       method: "DELETE",

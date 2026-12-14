@@ -1,7 +1,7 @@
 import type { Server as SocketIOServer } from "socket.io";
 import { leadRepo, settingsRepo, type Lead } from "../database/repositories.js";
 import { logger } from "../utils/logger.js";
-import { getWaState, saveWhatsAppContact } from "./client.js";
+import { getWaState, removeWhatsAppContact, saveWhatsAppContact } from "./client.js";
 
 export type ContactSaveTrigger = "on_order" | "on_name_known" | "on_new_chat";
 
@@ -66,6 +66,32 @@ export async function syncLeadToWhatsAppContact(
     "Synced lead to WhatsApp contacts"
   );
   return { lead: updated, formattedName };
+}
+
+export async function unsyncLeadFromWhatsAppContact(
+  leadId: number,
+  options?: { io?: SocketIOServer }
+): Promise<{ lead: Lead; removedFromWa: boolean }> {
+  const lead = leadRepo.findById(leadId);
+  if (!lead) {
+    throw new Error("Prospek tidak ditemukan");
+  }
+  const accountId = lead.account_id ?? 1;
+  const cleanDigits = lead.phone.replace(/\D/g, "");
+  const targetJid = cleanDigits ? `${cleanDigits}@s.whatsapp.net` : lead.jid;
+  let removedFromWa = false;
+  try {
+    removedFromWa = await removeWhatsAppContact(targetJid, accountId);
+  } catch (err) {
+    logger.warn({ err, leadId, targetJid, accountId }, "Failed to remove contact from WA addressbook; clearing local saved status");
+  }
+
+  const updated = leadRepo.markContactUnsaved(lead.id) ?? { ...lead, contact_saved_at: null };
+  if (options?.io) {
+    options.io.emit("lead:updated", { accountId, lead: updated });
+  }
+  logger.info({ leadId: lead.id, phone: lead.phone, removedFromWa }, "WhatsApp contact unsaved");
+  return { lead: updated, removedFromWa };
 }
 
 export async function maybeAutoSaveLeadContact(

@@ -708,6 +708,11 @@ export const leadRepo = {
     return this.findById(id);
   },
 
+  markContactUnsaved(id: number): Lead | undefined {
+    getDb().prepare(`UPDATE leads SET contact_saved_at = NULL WHERE id = ?`).run(id);
+    return this.findById(id);
+  },
+
   deleteById(id: number): boolean {
     const db = getDb();
     db.prepare(`UPDATE crm_contacts SET lead_id = NULL WHERE lead_id = ?`).run(id);
