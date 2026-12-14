@@ -154,7 +154,7 @@ export const orderRepo = {
   },
 
   exportCsv(opts: OrderQueryOptions = {}): string {
-    const { orders } = this.query({ ...opts, page: 1, limit: 5000 });
+    const { orders } = this.query({ ...opts, page: 1, limit: 50000, forExport: true });
     const header = ["ID", "Nama Penerima", "No. HP", "Pesanan", "Alamat", "Catatan", "Status", "Tanggal"];
     const rows = orders.map((o) =>
       [

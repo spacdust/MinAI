@@ -5,6 +5,7 @@ import { historySyncRepo, settingsRepo } from "../../database/repositories.js";
 import { ALLOWED_KNOWLEDGE_FILES, getKnowledge, isAllowedKnowledgeFile, updateKnowledgeFile } from "../../knowledge/loader.js";
 import { DEFAULT_DEEPSEEK_BASE_URL, fetchLlmBalance, scanAvailableModels, testKnowledgeChat } from "../../llm/deepseek.js";
 import { createBackupZipBuffer, getBackupInfo } from "../../utils/backup.js";
+import { logActivity, maskSensitiveValue } from "../../utils/activityLogger.js";
 import { saveOutgoingMediaBuffer } from "../../whatsapp/media.js";
 import { parseAccountId, uploadImage } from "./helpers.js";
 
@@ -34,6 +35,14 @@ export function registerSettingsKnowledgeRoutes(apiRouter: Router, io: SocketIOS
     try {
       const bundle = updateKnowledgeFile(filename, content, accountId);
       io.emit("knowledge:updated", { accountId, filename, rawFiles: bundle.rawFiles });
+      logActivity({
+        accountId,
+        actor: "admin",
+        category: "knowledge",
+        action: "update_knowledge",
+        summary: `Admin memperbarui file knowledge "${filename}"`,
+        target: filename,
+      });
       res.json({ ok: true, filename, rawFiles: bundle.rawFiles });
     } catch (err) {
       res.status(400).json({
@@ -74,11 +83,22 @@ export function registerSettingsKnowledgeRoutes(apiRouter: Router, io: SocketIOS
       res.status(400).json({ error: "Payload settings tidak valid" });
       return;
     }
+    const changedDetails: string[] = [];
     for (const [key, value] of Object.entries(settings)) {
-      settingsRepo.set(key, String(value), accountId);
+      const strVal = String(value);
+      settingsRepo.set(key, strVal, accountId);
+      changedDetails.push(`${key}=${maskSensitiveValue(key, strVal)}`);
     }
     const allSettings = settingsRepo.getAll(accountId);
     io.emit("settings:updated", { accountId, settings: allSettings });
+    logActivity({
+      accountId,
+      actor: "admin",
+      category: "settings",
+      action: "update_settings",
+      summary: `Admin menyimpan ${changedDetails.length} pengaturan`,
+      detail: changedDetails.slice(0, 12).join(", "),
+    });
     res.json({ settings: allSettings });
   });
 
@@ -154,12 +174,27 @@ export function registerSettingsKnowledgeRoutes(apiRouter: Router, io: SocketIOS
       restoredSettingsCount,
       restoredKnowledgeFiles,
     });
+    logActivity({
+      accountId,
+      actor: "admin",
+      category: "data",
+      action: "restore_config",
+      summary: `Admin me-restore konfigurasi (${restoredSettingsCount} setingan, ${restoredKnowledgeFiles.length} knowledge)`,
+      detail: restoredKnowledgeFiles.join(", "),
+    });
   });
 
   apiRouter.post("/data/clear-contacts-chats", (req, res) => {
     const accountId = parseAccountId(req);
     const result = historySyncRepo.clearContactsAndChats(accountId);
     io.emit("data:cleared", { accountId, scope: "contacts_chats" });
+    logActivity({
+      accountId,
+      actor: "admin",
+      category: "data",
+      action: "clear_contacts_chats",
+      summary: `Admin membersihkan data kontak & chat (${result.leadsDeleted} lead, ${result.messagesDeleted} pesan)`,
+    });
     res.json({ ok: true, ...result });
   });
 

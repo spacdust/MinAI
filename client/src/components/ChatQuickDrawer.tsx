@@ -60,7 +60,15 @@ export function ChatQuickDrawer({ leadId, onClose, onOpenInInbox }: ChatQuickDra
     };
     const onLeadUpdated = (payload: { lead: Lead }) => {
       if (payload.lead.id === leadId) {
-        setLead((prev) => (prev ? { ...prev, ...payload.lead } : payload.lead));
+        setLead((prev) =>
+          prev
+            ? {
+                ...prev,
+                ...payload.lead,
+                labels: payload.lead.labels ?? prev.labels ?? [],
+              }
+            : payload.lead
+        );
       }
     };
 

@@ -4,6 +4,7 @@ import type { Server as SocketIOServer } from "socket.io";
 import { env } from "../config/env.js";
 import { accountRepo, automationLogRepo, crmRepo, labelRepo, leadRepo, messageRepo, settingsRepo } from "../database/repositories.js";
 import { generateCrmMessage } from "../llm/deepseek.js";
+import { logActivity } from "../utils/activityLogger.js";
 import { logger } from "../utils/logger.js";
 import { notifyAccountAdmins } from "./adminNotify.js";
 import { applyAutoLabelRules } from "./autoLabeler.js";
@@ -96,7 +97,8 @@ export async function sendCrmLayerToContact(
         rule.delayDays,
         rule.message,
         linkedLead,
-        accountId
+        accountId,
+        layerIndex + 1
       );
       text = generated.text;
       tokensUsed = generated.tokensUsed;
@@ -139,6 +141,14 @@ export async function sendCrmLayerToContact(
           },
           "crm ai error"
         );
+        logActivity({
+          accountId,
+          actor: "bot",
+          category: "crm",
+          action: "crm_ai_error_escalate",
+          summary: `Bot mengalihkan ${displayName} ke CRM Butuh Admin karena AI CRM error`,
+          target: cleanPhone,
+        });
         return;
       }
       logger.warn({ aiErr, contactId: fresh.id, day: rule.delayDays }, "AI CRM message failed, using template fallback");
@@ -231,6 +241,7 @@ export async function sendCrmLayerToContact(
     crmContactId: fresh.id,
     phone: cleanPhone,
     layer: layerIndex + 1,
+    mode: rule.mode,
     messageId: savedMsgId,
   });
   if (updated) {
@@ -238,6 +249,7 @@ export async function sendCrmLayerToContact(
   }
 
   if (linkedLead) {
+    await applyAutoLabelRules(linkedLead.id, "on_crm_layer", { layerNumber: layerIndex + 1 });
     if (
       settingsRepo.get("auto_crm_resume_ai", accountId) === "true" &&
       linkedLead.status !== "NEED_HUMAN" &&
@@ -245,10 +257,12 @@ export async function sendCrmLayerToContact(
     ) {
       const resumedLead = leadRepo.setPaused(linkedLead.id, false);
       if (resumedLead) {
-        io.emit("lead:updated", { accountId, lead: resumedLead });
+        io.emit("lead:updated", {
+          accountId,
+          lead: { ...resumedLead, labels: labelRepo.getForLead(resumedLead.id) },
+        });
       }
     }
-    void applyAutoLabelRules(linkedLead.id, "on_crm_layer", { layerNumber: layerIndex + 1 });
   }
 
   if (layerIndex === 0 && linkedLead) {
@@ -267,6 +281,15 @@ export async function sendCrmLayerToContact(
     { accountId, contactId: fresh.id, phone: cleanPhone, layer: layerIndex + 1, delayDays: rule.delayDays },
     "CRM repeat-order message sent"
   );
+  logActivity({
+    accountId,
+    actor: "bot",
+    category: "crm",
+    action: "send_crm_layer",
+    summary: `Bot mengirim CRM Layer #${layerIndex + 1} (${rule.mode.toUpperCase()}) ke ${displayName}`,
+    target: cleanPhone,
+    detail: text ? text.slice(0, 120) : "(gambar)",
+  });
 }
 
 let isCrmTickRunning = false;
@@ -346,7 +369,8 @@ async function runCrmTick(io: SocketIOServer): Promise<void> {
               maxRuleDay + 5
             );
 
-      const contacts = crmRepo.listActiveForScheduler(accountId);
+      const requireLabel = settingsRepo.get("auto_crm_require_label", accountId)?.trim();
+      const contacts = crmRepo.listActiveForScheduler(accountId, rules.length);
       let enqueuedCount = 0;
 
       for (const contact of contacts) {
@@ -364,6 +388,18 @@ async function runCrmTick(io: SocketIOServer): Promise<void> {
 
         // Skip contacts older than configured maxDaysAge since last_order_at
         if (daysElapsedLocal > maxDaysAge) continue;
+
+        if (requireLabel && contact.source === "order") {
+          const cleanPhone = contact.phone.replace(/\D/g, "");
+          const linkedLead =
+            (contact.lead_id ? leadRepo.findById(contact.lead_id) : undefined) ??
+            (cleanPhone ? leadRepo.findByPhone(cleanPhone, accountId) : undefined);
+          if (!linkedLead) continue;
+          const hasTrigger = labelRepo
+            .getForLead(linkedLead.id)
+            .some((lb) => lb.name.trim().toLowerCase() === requireLabel.toLowerCase());
+          if (!hasTrigger) continue;
+        }
 
         inFlightCrmIds.add(contact.id);
         enqueuedCount += 1;

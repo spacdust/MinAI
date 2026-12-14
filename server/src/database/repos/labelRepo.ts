@@ -129,11 +129,29 @@ export const labelRepo = {
     const delLeadLabelStmt = db.prepare(
       `DELETE FROM lead_labels WHERE account_id = ? AND lead_id = ? AND label_id = ?`
     );
-    const affectedLeadIds = new Set<number>();
-    let detachedLeadLabels = 0;
+    // Also purge any lead_labels / wa_chat_labels pointing to deleted WA labels
+    const deletedLabelRows = db
+      .prepare(
+        `SELECT ll.lead_id, ll.label_id
+         FROM lead_labels ll
+         JOIN wa_labels w ON w.id = ll.label_id AND w.account_id = ll.account_id
+         WHERE ll.account_id = ? AND w.deleted = 1`
+      )
+      .all(accountId) as Array<{ lead_id: number; label_id: string }>;
+    db.prepare(
+      `DELETE FROM wa_chat_labels
+       WHERE account_id = ? AND label_id IN (SELECT id FROM wa_labels WHERE account_id = ? AND deleted = 1)`
+    ).run(accountId, accountId);
+    const affectedLeadIds = new Set<number>(deletedLabelRows.map((r) => Number(r.lead_id)));
+    let detachedLeadLabels = deletedLabelRows.length;
+    for (const delRow of deletedLabelRows) {
+      delLeadLabelStmt.run(accountId, delRow.lead_id, delRow.label_id);
+    }
+    const deletedSet = new Set(deletedLabelRows.map((r) => `${r.lead_id}|${r.label_id}`));
     let crmUnenrolled = false;
 
     for (const row of leadLabelRows) {
+      if (deletedSet.has(`${row.lead_id}|${row.label_id}`)) continue;
       const cleanPhone = normalizeIndoPhone(row.phone);
       const keys = Array.from(
         new Set(
@@ -143,6 +161,7 @@ export const labelRepo = {
             row.phone,
             cleanPhone,
             cleanPhone ? `${cleanPhone}@s.whatsapp.net` : "",
+            ...this.getLeadLids(accountId, row.lead_id),
           ].filter(Boolean)
         )
       );
@@ -166,6 +185,21 @@ export const labelRepo = {
       affectedLeadIds: Array.from(affectedLeadIds),
       crmUnenrolled,
     };
+  },
+
+  recordLeadLid(accountId: number, leadId: number, lid: string): void {
+    const clean = lid.trim();
+    if (!clean.endsWith("@lid")) return;
+    getDb()
+      .prepare(`INSERT OR IGNORE INTO lead_lids (account_id, lead_id, lid) VALUES (?, ?, ?)`)
+      .run(accountId, leadId, clean);
+  },
+
+  getLeadLids(accountId: number, leadId: number): string[] {
+    const rows = getDb()
+      .prepare(`SELECT lid FROM lead_lids WHERE account_id = ? AND lead_id = ?`)
+      .all(accountId, leadId) as Array<{ lid: string }>;
+    return rows.map((r) => r.lid);
   },
 
   syncLabelsForLead(accountId: number, leadId: number, chatKeys: string[]): void {
@@ -194,12 +228,32 @@ export const labelRepo = {
     const placeholders = cleanKeys.map(() => "?").join(",");
     const row = getDb()
       .prepare(
-        `SELECT 1 as ok FROM wa_chat_labels
-         WHERE account_id = ? AND chat_key IN (${placeholders})
+        `SELECT 1 as ok
+         FROM wa_chat_labels c
+         LEFT JOIN wa_labels w ON w.id = c.label_id AND w.account_id = c.account_id
+         WHERE c.account_id = ?
+           AND c.chat_key IN (${placeholders})
+           AND (w.deleted IS NULL OR w.deleted = 0)
          LIMIT 1`
       )
       .get(accountId, ...cleanKeys) as { ok: number } | undefined;
     return Boolean(row?.ok);
+  },
+
+  purgeLabelAssignments(accountId: number, labelId: string): number[] {
+    const db = getDb();
+    const affected = db
+      .prepare(`SELECT lead_id FROM lead_labels WHERE account_id = ? AND label_id = ?`)
+      .all(accountId, labelId) as Array<{ lead_id: number }>;
+    db.prepare(`DELETE FROM lead_labels WHERE account_id = ? AND label_id = ?`).run(
+      accountId,
+      labelId
+    );
+    db.prepare(`DELETE FROM wa_chat_labels WHERE account_id = ? AND label_id = ?`).run(
+      accountId,
+      labelId
+    );
+    return affected.map((r) => Number(r.lead_id));
   },
 
   sweepPendingChatLabelsForAccount(accountId: number): number[] {
@@ -209,16 +263,25 @@ export const labelRepo = {
         `SELECT l.id as lead_id, w.label_id
          FROM wa_chat_labels w
          JOIN leads l ON l.account_id = w.account_id AND l.jid = w.chat_key
+         LEFT JOIN wa_labels wl ON wl.id = w.label_id AND wl.account_id = w.account_id
          LEFT JOIN lead_labels ll ON ll.lead_id = l.id AND ll.label_id = w.label_id
-         WHERE w.account_id = ? AND ll.lead_id IS NULL
+         WHERE w.account_id = ? AND ll.lead_id IS NULL AND (wl.deleted IS NULL OR wl.deleted = 0)
          UNION
          SELECT l.id as lead_id, w.label_id
          FROM wa_chat_labels w
          JOIN leads l ON l.account_id = w.account_id AND l.phone = w.chat_key
+         LEFT JOIN wa_labels wl ON wl.id = w.label_id AND wl.account_id = w.account_id
          LEFT JOIN lead_labels ll ON ll.lead_id = l.id AND ll.label_id = w.label_id
-         WHERE w.account_id = ? AND w.chat_key != '' AND l.phone != '' AND ll.lead_id IS NULL`
+         WHERE w.account_id = ? AND w.chat_key != '' AND l.phone != '' AND ll.lead_id IS NULL AND (wl.deleted IS NULL OR wl.deleted = 0)
+         UNION
+         SELECT lid_map.lead_id as lead_id, w.label_id
+         FROM wa_chat_labels w
+         JOIN lead_lids lid_map ON lid_map.account_id = w.account_id AND lid_map.lid = w.chat_key
+         LEFT JOIN wa_labels wl ON wl.id = w.label_id AND wl.account_id = w.account_id
+         LEFT JOIN lead_labels ll ON ll.lead_id = lid_map.lead_id AND ll.label_id = w.label_id
+         WHERE w.account_id = ? AND ll.lead_id IS NULL AND (wl.deleted IS NULL OR wl.deleted = 0)`
       )
-      .all(accountId, accountId) as Array<{ lead_id: number; label_id: string }>;
+      .all(accountId, accountId, accountId) as Array<{ lead_id: number; label_id: string }>;
 
     if (pendingMatches.length === 0) return [];
     const insertStmt = db.prepare(

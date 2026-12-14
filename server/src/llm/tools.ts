@@ -12,6 +12,7 @@ import {
   type Lead,
   type LeadStatus,
 } from "../database/repositories.js";
+import { logActivity } from "../utils/activityLogger.js";
 import { logger } from "../utils/logger.js";
 import { notifyAccountAdmins } from "../whatsapp/adminNotify.js";
 import {
@@ -234,6 +235,15 @@ export async function executeToolCall(
     }
 
     logger.info({ orderId: order.id, leadId: ctx.lead.id, autoHandoverOrder }, "Order saved via DeepSeek tool");
+    logActivity({
+      accountId,
+      actor: "bot",
+      category: "order",
+      action: "save_order",
+      summary: `Bot mencatat Order #${order.id} untuk ${customerName} (${itemsSummary})`,
+      target: phone,
+      detail: autoHandoverOrder ? "Auto-handover ke admin" : undefined,
+    });
     return JSON.stringify({ ok: true, orderId: order.id, handedOverToAdmin: autoHandoverOrder });
   }
 
@@ -310,6 +320,15 @@ export async function executeToolCall(
     );
 
     logger.info({ leadId: ctx.lead.id, reason }, "Lead escalated to human");
+    logActivity({
+      accountId,
+      actor: "bot",
+      category: "chat",
+      action: "escalate_to_human",
+      summary: `Bot mengalihkan ${ctx.lead.custom_name || ctx.lead.push_name || ctx.lead.phone} ke Admin (${nextStatus})`,
+      target: ctx.lead.phone,
+      detail: reason,
+    });
     return JSON.stringify({ ok: true, paused: true, reason });
   }
 

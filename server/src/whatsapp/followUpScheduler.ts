@@ -4,6 +4,7 @@ import type { Server as SocketIOServer } from "socket.io";
 import { env } from "../config/env.js";
 import { accountRepo, automationLogRepo, labelRepo, leadRepo, messageRepo, settingsRepo, type Lead } from "../database/repositories.js";
 import { generateFollowUpMessage } from "../llm/deepseek.js";
+import { logActivity } from "../utils/activityLogger.js";
 import { logger } from "../utils/logger.js";
 import { applyAutoLabelRules } from "./autoLabeler.js";
 import {
@@ -37,6 +38,8 @@ function parseSqliteUtcMs(isoLike: string | null | undefined): number | null {
   return Number.isNaN(ms) ? null : ms;
 }
 
+export const MAX_FOLLOWUP_DELAY_MINUTES = 43_200; // 30 hari (1 bulan)
+
 export function parseFollowUpRules(raw: string | undefined): FollowUpLayerRule[] {
   if (!raw) return [];
   try {
@@ -45,7 +48,10 @@ export function parseFollowUpRules(raw: string | undefined): FollowUpLayerRule[]
     return parsed
       .map((item, idx) => {
         const obj = item as Partial<FollowUpLayerRule>;
-        const delay = Math.min(1440, Math.max(1, Number(obj.delayMinutes ?? 30) || 30));
+        const delay = Math.min(
+          MAX_FOLLOWUP_DELAY_MINUTES,
+          Math.max(1, Number(obj.delayMinutes ?? 30) || 30)
+        );
         const mode: "manual" | "ai" = obj.mode === "ai" ? "ai" : "manual";
         const message = String(obj.message ?? "").trim();
         const imageUrl = typeof obj.imageUrl === "string" ? obj.imageUrl.trim() : "";
@@ -204,10 +210,13 @@ export async function sendFollowUpToLead(
     mode: rule.mode,
     messageId: savedMsg.id,
   });
-  void applyAutoLabelRules(freshLead.id, "on_followup_layer", { layerNumber: step + 1 });
+  await applyAutoLabelRules(freshLead.id, "on_followup_layer", { layerNumber: step + 1 });
 
   io.emit("chat:message", { accountId, leadId: freshLead.id, message: savedMsg });
-  io.emit("lead:updated", { accountId, lead: updatedLead });
+  io.emit("lead:updated", {
+    accountId,
+    lead: { ...updatedLead, labels: labelRepo.getForLead(updatedLead.id) },
+  });
 
   logger.info(
     {
@@ -219,6 +228,15 @@ export async function sendFollowUpToLead(
     },
     "Scheduled follow-up sent"
   );
+  logActivity({
+    accountId,
+    actor: "bot",
+    category: "followup",
+    action: "send_followup",
+    summary: `Bot mengirim Follow-Up Layer #${step + 1} (${rule.mode.toUpperCase()}) ke ${freshLead.custom_name || freshLead.push_name || freshLead.phone}`,
+    target: freshLead.phone,
+    detail: text ? text.slice(0, 120) : "(gambar)",
+  });
   return updatedLead;
 }
 
@@ -256,7 +274,9 @@ async function runFollowUpTick(io: SocketIOServer): Promise<void> {
       if (rules.length === 0) continue;
 
       const pendingHoldMs = getPendingHoldMs(accountId);
-      const candidates = leadRepo.listFollowUpCandidates(accountId);
+      const maxRuleDelayMinutes = rules.reduce((mx, r) => Math.max(mx, r.delayMinutes), 0);
+      const lookbackDays = Math.max(7, Math.ceil(maxRuleDelayMinutes / 1440) + 7);
+      const candidates = leadRepo.listFollowUpCandidates(accountId, lookbackDays, rules.length);
       let enqueuedCount = 0;
 
       for (const lead of candidates) {

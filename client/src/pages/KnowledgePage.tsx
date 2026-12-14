@@ -1,8 +1,9 @@
-import { useEffect, useState } from "react";
+import { useEffect, useRef, useState } from "react";
 import { createPortal } from "react-dom";
 import {
   Bot,
   Code2,
+  Download,
   ImagePlus,
   LayoutList,
   Loader2,
@@ -11,11 +12,13 @@ import {
   Send,
   Sparkles,
   Trash2,
+  Upload,
   X,
 } from "lucide-react";
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
 import { Card, CardContent, CardHeader, CardTitle } from "@/components/ui/card";
+import { ConfirmDialog } from "@/components/ui/confirm-dialog";
 import { KnowledgeSimulatorPanel } from "@/components/knowledge/KnowledgeSimulatorPanel";
 import { CustomSelect } from "@/components/ui/custom-select";
 import { Input } from "@/components/ui/input";
@@ -39,6 +42,7 @@ import {
   type ProductsData,
   type RulesData,
 } from "@/utils/knowledgeParser";
+import { downloadProductBackupJson, parseProductBackupFile } from "@/utils/productBackup";
 
 type KnowledgeTab = "products.md" | "system-rules.md" | "faq.md" | "ads-mapping.json";
 
@@ -53,6 +57,8 @@ export function KnowledgePage() {
   const { toast } = useToast();
   const [rawFiles, setRawFiles] = useState<Record<string, string>>({});
   const [activeTab, setActiveTab] = useState<KnowledgeTab>("products.md");
+  const activeTabRef = useRef<KnowledgeTab>("products.md");
+  activeTabRef.current = activeTab;
   const [rawMode, setRawMode] = useState(false);
   const [rawDraft, setRawDraft] = useState("");
 
@@ -81,6 +87,13 @@ export function KnowledgePage() {
   const [autoEscalateNonText, setAutoEscalateNonText] = useState(true);
 
   const [saving, setSaving] = useState(false);
+  const [restoringProducts, setRestoringProducts] = useState(false);
+  const [pendingProductRestore, setPendingProductRestore] = useState<{
+    markdown: string;
+    productCount: number;
+    fileName: string;
+  } | null>(null);
+  const productRestoreInputRef = useRef<HTMLInputElement | null>(null);
   const [uploadingProductId, setUploadingProductId] = useState<string | null>(null);
   const [previewImageUrl, setPreviewImageUrl] = useState<string | null>(null);
 
@@ -111,9 +124,10 @@ export function KnowledgePage() {
     const loadAll = () => {
       void api.getKnowledge().then((res) => {
         setRawFiles(res.rawFiles);
-        const initialContent = res.rawFiles["products.md"] ?? "";
-        setRawDraft(initialContent);
-        syncVisualFromRaw("products.md", initialContent);
+        const currentTab = activeTabRef.current;
+        const currentContent = res.rawFiles[currentTab] ?? "";
+        setRawDraft(currentContent);
+        syncVisualFromRaw(currentTab, currentContent);
       });
       void api
         .getSettings()
@@ -124,9 +138,19 @@ export function KnowledgePage() {
     loadAll();
 
     const socket = getSocket();
-    const onKnowledgeUpdated = (payload: { accountId?: number; rawFiles: Record<string, string> }) => {
+    const onKnowledgeUpdated = (payload: {
+      accountId?: number;
+      filename?: KnowledgeTab;
+      rawFiles: Record<string, string>;
+    }) => {
       if (payload.accountId !== undefined && payload.accountId !== getActiveAccountId()) return;
       setRawFiles(payload.rawFiles);
+      const currentTab = activeTabRef.current;
+      if (!payload.filename || payload.filename === currentTab) {
+        const updatedContent = payload.rawFiles[currentTab] ?? "";
+        setRawDraft(updatedContent);
+        syncVisualFromRaw(currentTab, updatedContent);
+      }
     };
     const onSettingsUpdated = ({
       accountId,
@@ -240,7 +264,63 @@ export function KnowledgePage() {
               </Badge>
             </div>
 
-            <div className="flex items-center gap-2">
+            <div className="flex flex-wrap items-center gap-2">
+              {activeTab === "products.md" && (
+                <>
+                  <input
+                    ref={productRestoreInputRef}
+                    type="file"
+                    accept=".json,.md,application/json,text/markdown,text/plain"
+                    className="hidden"
+                    onChange={async (e) => {
+                      const file = e.target.files?.[0];
+                      e.target.value = "";
+                      if (!file) return;
+                      try {
+                        const parsed = await parseProductBackupFile(file);
+                        setPendingProductRestore(parsed);
+                      } catch (err) {
+                        toast({
+                          type: "error",
+                          title: "File backup produk tidak valid",
+                          description: err instanceof Error ? err.message : undefined,
+                        });
+                      }
+                    }}
+                  />
+                  <Button
+                    type="button"
+                    size="sm"
+                    variant="outline"
+                    onClick={() => {
+                      const content =
+                        activeTab === "products.md"
+                          ? getCurrentSerializedContent()
+                          : rawFiles["products.md"] ?? "";
+                      const count = downloadProductBackupJson({
+                        accountId: getActiveAccountId(),
+                        source: "main_catalog",
+                        productsMarkdown: content,
+                      });
+                      toast({
+                        type: "success",
+                        title: "Backup produk diunduh",
+                        description: `${count} produk berhasil diekspor ke file JSON.`,
+                      });
+                    }}
+                  >
+                    <Download className="h-4 w-4" /> Backup Produk
+                  </Button>
+                  <Button
+                    type="button"
+                    size="sm"
+                    variant="outline"
+                    onClick={() => productRestoreInputRef.current?.click()}
+                  >
+                    <Upload className="h-4 w-4" /> Restore Produk
+                  </Button>
+                </>
+              )}
               <Button type="button" size="sm" variant="outline" onClick={handleToggleRawMode}>
                 {rawMode ? (
                   <>
@@ -1072,6 +1152,40 @@ export function KnowledgePage() {
           </div>,
           document.body
         )}
+
+      <ConfirmDialog
+        open={Boolean(pendingProductRestore)}
+        title="Restore Katalog Produk?"
+        description={`Pulihkan ${pendingProductRestore?.productCount ?? 0} produk dari "${pendingProductRestore?.fileName ?? ""}"? Katalog Produk & Harga aktif saat ini akan diganti dan langsung diaktifkan ke bot.`}
+        confirmLabel="Ya, Restore Produk"
+        variant="default"
+        loading={restoringProducts}
+        onCancel={() => setPendingProductRestore(null)}
+        onConfirm={async () => {
+          if (!pendingProductRestore) return;
+          setRestoringProducts(true);
+          try {
+            const res = await api.updateKnowledge("products.md", pendingProductRestore.markdown);
+            setRawFiles(res.rawFiles);
+            setRawDraft(pendingProductRestore.markdown);
+            syncVisualFromRaw("products.md", pendingProductRestore.markdown);
+            setPendingProductRestore(null);
+            toast({
+              type: "success",
+              title: "Katalog produk berhasil di-restore",
+              description: `${pendingProductRestore.productCount} produk langsung aktif.`,
+            });
+          } catch (err) {
+            toast({
+              type: "error",
+              title: "Gagal me-restore katalog produk",
+              description: err instanceof Error ? err.message : undefined,
+            });
+          } finally {
+            setRestoringProducts(false);
+          }
+        }}
+      />
     </div>
   );
 }

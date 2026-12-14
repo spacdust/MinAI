@@ -47,6 +47,10 @@ const TAB_TITLES: Record<NavTab, { title: string; subtitle: string }> = {
     title: "Pengaturan",
     subtitle: "Koneksi WhatsApp, konfigurasi API Key AI, dan perilaku bot",
   },
+  logs: {
+    title: "Log Aktivitas",
+    subtitle: "Riwayat aktivitas Admin, Bot AI, & Sistem per nomor WhatsApp",
+  },
 };
 
 export function TopBar({

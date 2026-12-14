@@ -64,16 +64,19 @@ export const crmRepo = {
       .get(accountId, clean) as CrmContact | undefined;
   },
 
-  isCrmLead(leadId: number, phone: string, accountId = 1): boolean {
+  findForLead(leadId: number, phone: string, accountId = 1): CrmContact | undefined {
     const clean = normalizeIndoPhone(phone);
-    const row = getDb()
+    return getDb()
       .prepare(
-        `SELECT 1 FROM crm_contacts
+        `SELECT * FROM crm_contacts
          WHERE account_id = ? AND (lead_id = ? OR (? != '' AND phone = ?))
          LIMIT 1`
       )
-      .get(accountId, leadId, clean, clean);
-    return Boolean(row);
+      .get(accountId, leadId, clean, clean) as CrmContact | undefined;
+  },
+
+  isCrmLead(leadId: number, phone: string, accountId = 1): boolean {
+    return Boolean(this.findForLead(leadId, phone, accountId));
   },
 
   upsertFromOrder(input: {
@@ -97,7 +100,10 @@ export const crmRepo = {
          name = CASE WHEN excluded.name != '' THEN excluded.name ELSE crm_contacts.name END,
          source = 'order',
          lead_id = COALESCE(excluded.lead_id, crm_contacts.lead_id),
-         last_order_at = excluded.last_order_at`
+         last_order_at = excluded.last_order_at,
+         crm_step = 0,
+         last_crm_at = NULL,
+         crm_enabled = 1`
     ).run(accountId, phone, cleanName, input.leadId ?? null, ts);
 
     return this.findByPhone(phone, accountId);
@@ -352,23 +358,34 @@ export const crmRepo = {
     return Number(res.changes) > 0;
   },
 
-  listActiveForScheduler(accountId?: number): CrmContact[] {
+  listActiveForScheduler(accountId?: number, maxSteps?: number): CrmContact[] {
+    const conditions = [
+      `c.crm_enabled = 1`,
+      `COALESCE(l.status, '') NOT IN ('NEED_HUMAN', 'CRM_NEED_HUMAN')`,
+    ];
+    const params: Array<string | number> = [];
     if (accountId !== undefined) {
-      return getDb()
-        .prepare(
-          `SELECT * FROM crm_contacts
-           WHERE account_id = ? AND crm_enabled = 1
-           ORDER BY id ASC`
-        )
-        .all(accountId) as unknown as CrmContact[];
+      conditions.unshift(`c.account_id = ?`);
+      params.push(accountId);
+    }
+    if (maxSteps !== undefined && Number.isFinite(maxSteps)) {
+      conditions.push(`c.crm_step < ?`);
+      params.push(Math.max(0, Math.floor(maxSteps)));
     }
     return getDb()
       .prepare(
-        `SELECT * FROM crm_contacts
-         WHERE crm_enabled = 1
-         ORDER BY id ASC`
+        `SELECT c.*
+         FROM crm_contacts c
+         LEFT JOIN leads l ON l.id = COALESCE(
+           c.lead_id,
+           (SELECT l2.id FROM leads l2
+            WHERE l2.account_id = c.account_id AND l2.phone = c.phone
+            ORDER BY l2.id DESC LIMIT 1)
+         )
+         WHERE ${conditions.join("\n           AND ")}
+         ORDER BY c.id ASC`
       )
-      .all() as unknown as CrmContact[];
+      .all(...params) as unknown as CrmContact[];
   },
 
   markCrmSent(id: number, nextStep: number): CrmContact | undefined {

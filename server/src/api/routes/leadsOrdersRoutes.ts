@@ -4,13 +4,24 @@ import { crmRepo, labelRepo, leadRepo, messageRepo, orderRepo, settingsRepo, typ
 import { applyAutoLabelRules } from "../../whatsapp/autoLabeler.js";
 import { getWaState, resyncWaLabels, sendWhatsAppImage, sendWhatsAppText, syncAssignChatLabel, syncCreateOrUpdateWaLabel, syncDeleteWaLabel } from "../../whatsapp/client.js";
 import { formatWhatsAppContactName, maybeAutoSaveLeadContact, syncLeadToWhatsAppContact } from "../../whatsapp/contactSync.js";
+import { logActivity } from "../../utils/activityLogger.js";
 import { saveOutgoingMediaBuffer } from "../../whatsapp/media.js";
 import { parseAccountId, uploadImage } from "./helpers.js";
 
 export function registerLeadsOrdersRoutes(apiRouter: Router, io: SocketIOServer): void {
   apiRouter.get("/stats", (req, res) => {
     const accountId = parseAccountId(req);
-    res.json(leadRepo.getStats(accountId));
+    const q = req.query as Record<string, string | undefined>;
+    const rawRange = String(q.dateRange ?? "all");
+    const dateRange =
+      rawRange === "today" ||
+      rawRange === "7d" ||
+      rawRange === "30d" ||
+      rawRange === "all" ||
+      rawRange === "custom"
+        ? rawRange
+        : "all";
+    res.json(leadRepo.getStats(accountId, dateRange, q.startDate, q.endDate));
   });
 
   apiRouter.get("/leads", (req, res) => {
@@ -86,20 +97,8 @@ export function registerLeadsOrdersRoutes(apiRouter: Router, io: SocketIOServer)
   });
 
   apiRouter.get("/leads/export-vcf", (req, res) => {
-    const q = req.query as Record<string, string | undefined>;
-    const accountId = parseAccountId(req);
     const result = leadRepo.query({
-      accountId,
-      search: q.search,
-      status: q.status,
-      labelId: q.labelId,
-      contactSaved:
-        q.contactSaved === "saved" || q.contactSaved === "unsaved" ? q.contactSaved : "all",
-      pausedOnly: q.pausedOnly === "true",
-      fbOnly: q.fbOnly === "true",
-      dateRange: (q.dateRange as "today" | "7d" | "30d" | "all" | "custom") ?? "all",
-      startDate: q.startDate,
-      endDate: q.endDate,
+      ...parseLeadExportOpts(req),
       forExport: true,
       page: 1,
       limit: 50000,
@@ -150,7 +149,18 @@ export function registerLeadsOrdersRoutes(apiRouter: Router, io: SocketIOServer)
     void applyAutoLabelRules(leadId, "on_status", { status });
     const updated = leadRepo.findById(leadId);
     if (updated) {
-      io.emit("lead:updated", { accountId: updated.account_id, lead: updated });
+      const leadWithLabels = { ...updated, labels: labelRepo.getForLead(updated.id) };
+      io.emit("lead:updated", { accountId: updated.account_id, lead: leadWithLabels });
+      logActivity({
+        accountId: updated.account_id,
+        actor: "admin",
+        category: "chat",
+        action: "update_lead_status",
+        summary: `Admin mengubah status ${updated.custom_name || updated.push_name || updated.phone} ke ${status}`,
+        target: updated.phone,
+      });
+      res.json({ lead: leadWithLabels });
+      return;
     }
     res.json({ lead: updated });
   });
@@ -167,6 +177,14 @@ export function registerLeadsOrdersRoutes(apiRouter: Router, io: SocketIOServer)
     if (updated) {
       io.emit("lead:updated", { accountId: updated.account_id, lead: updated });
       io.emit("crm:updated", { accountId: updated.account_id, leadId });
+      logActivity({
+        accountId: updated.account_id,
+        actor: "admin",
+        category: "chat",
+        action: "rename_lead",
+        summary: `Admin mengubah nama kontak ${updated.phone} menjadi "${updated.custom_name || updated.push_name || updated.phone}"`,
+        target: updated.phone,
+      });
       if (updated.custom_name) {
         void maybeAutoSaveLeadContact(leadId, "on_name_known", {
           overrideName: updated.custom_name,
@@ -205,6 +223,14 @@ export function registerLeadsOrdersRoutes(apiRouter: Router, io: SocketIOServer)
     }
     io.emit("lead:updated", { accountId: updated.account_id, lead: updated });
     io.emit("crm:updated", { accountId: updated.account_id, leadId });
+    logActivity({
+      accountId: updated.account_id,
+      actor: "admin",
+      category: "chat",
+      action: "update_lead_profile",
+      summary: `Admin memperbarui profil pelanggan ${updated.custom_name || updated.push_name || updated.phone}`,
+      target: updated.phone,
+    });
     res.json({ lead: updated });
   });
 
@@ -212,6 +238,17 @@ export function registerLeadsOrdersRoutes(apiRouter: Router, io: SocketIOServer)
     const leadId = Number(req.params.id);
     try {
       const result = await syncLeadToWhatsAppContact(leadId, { io });
+      const savedLead = leadRepo.findById(leadId);
+      if (savedLead) {
+        logActivity({
+          accountId: savedLead.account_id,
+          actor: "admin",
+          category: "wa",
+          action: "save_lead_contact",
+          summary: `Admin menyimpan kontak WA untuk ${savedLead.custom_name || savedLead.push_name || savedLead.phone}`,
+          target: savedLead.phone,
+        });
+      }
       res.json({ ok: true, ...result });
     } catch (err) {
       res.status(400).json({
@@ -229,6 +266,16 @@ export function registerLeadsOrdersRoutes(apiRouter: Router, io: SocketIOServer)
       return;
     }
     io.emit("lead:deleted", { accountId: existingLead?.account_id ?? 1, leadId });
+    if (existingLead) {
+      logActivity({
+        accountId: existingLead.account_id,
+        actor: "admin",
+        category: "data",
+        action: "delete_lead",
+        summary: `Admin menghapus chat/prospek ${existingLead.custom_name || existingLead.push_name || existingLead.phone}`,
+        target: existingLead.phone,
+      });
+    }
     res.json({ ok: true, leadId });
   });
 
@@ -243,6 +290,13 @@ export function registerLeadsOrdersRoutes(apiRouter: Router, io: SocketIOServer)
     try {
       const labels = await resyncWaLabels(accountId);
       io.emit("labels:updated", { accountId, labels });
+      logActivity({
+        accountId,
+        actor: "admin",
+        category: "label",
+        action: "sync_wa_labels",
+        summary: `Admin menyinkronkan label WhatsApp (${labels.length} label aktif)`,
+      });
       res.json({ ok: true, labels });
     } catch (err) {
       res.status(400).json({
@@ -268,6 +322,14 @@ export function registerLeadsOrdersRoutes(apiRouter: Router, io: SocketIOServer)
         accountId
       );
       io.emit("labels:updated", { accountId, labels: labelRepo.listActive(accountId) });
+      logActivity({
+        accountId,
+        actor: "admin",
+        category: "label",
+        action: "create_wa_label",
+        summary: `Admin membuat label WA baru "${label.name}"`,
+        target: label.name,
+      });
       res.json({ label });
     } catch (err) {
       res.status(500).json({
@@ -295,6 +357,14 @@ export function registerLeadsOrdersRoutes(apiRouter: Router, io: SocketIOServer)
         accountId
       );
       io.emit("labels:updated", { accountId, labels: labelRepo.listActive(accountId) });
+      logActivity({
+        accountId,
+        actor: "admin",
+        category: "label",
+        action: "update_wa_label",
+        summary: `Admin mengubah label WA "${existing.name}" -> "${label.name}"`,
+        target: label.name,
+      });
       res.json({ label });
     } catch (err) {
       res.status(500).json({
@@ -314,6 +384,14 @@ export function registerLeadsOrdersRoutes(apiRouter: Router, io: SocketIOServer)
     try {
       await syncDeleteWaLabel(existing, accountId);
       io.emit("labels:updated", { accountId, labels: labelRepo.listActive(accountId) });
+      logActivity({
+        accountId,
+        actor: "admin",
+        category: "label",
+        action: "delete_wa_label",
+        summary: `Admin menghapus label WA "${existing.name}"`,
+        target: existing.name,
+      });
       res.json({ ok: true });
     } catch (err) {
       res.status(500).json({
@@ -338,6 +416,15 @@ export function registerLeadsOrdersRoutes(apiRouter: Router, io: SocketIOServer)
         io.emit("lead:updated", { accountId, lead: { ...updatedLead, labels } });
       }
       io.emit("crm:updated", { accountId, phone: lead.phone });
+      const targetLabel = labelRepo.findById(labelId, accountId);
+      logActivity({
+        accountId,
+        actor: "admin",
+        category: "label",
+        action: assign ? "attach_lead_label" : "detach_lead_label",
+        summary: `Admin ${assign ? "menambahkan" : "melepas"} label "${targetLabel?.name || labelId}" pada ${lead.custom_name || lead.push_name || lead.phone}`,
+        target: lead.phone,
+      });
       res.json({ ok: true, labels });
     } catch (err) {
       res.status(500).json({
@@ -386,10 +473,20 @@ export function registerLeadsOrdersRoutes(apiRouter: Router, io: SocketIOServer)
       leadRepo.resolveCrmNeedHumanAfterReply(lead.id);
       const updatedLead = leadRepo.setPaused(lead.id, true, pauseMinutes) ?? lead;
 
+      const leadWithLabels = { ...updatedLead, labels: labelRepo.getForLead(updatedLead.id) };
       io.emit("chat:message", { accountId, leadId: lead.id, message: savedMsg });
-      io.emit("lead:updated", { accountId, lead: updatedLead });
+      io.emit("lead:updated", { accountId, lead: leadWithLabels });
+      logActivity({
+        accountId,
+        actor: "admin",
+        category: "chat",
+        action: "send_manual_message",
+        summary: `Admin membalas chat ${lead.custom_name || lead.push_name || lead.phone}`,
+        target: lead.phone,
+        detail: text.slice(0, 120),
+      });
 
-      res.json({ ok: true, message: savedMsg, lead: updatedLead });
+      res.json({ ok: true, message: savedMsg, lead: leadWithLabels });
     } catch (err) {
       res.status(500).json({
         error: err instanceof Error ? err.message : "Gagal mengirim pesan WhatsApp",
@@ -433,10 +530,20 @@ export function registerLeadsOrdersRoutes(apiRouter: Router, io: SocketIOServer)
       leadRepo.resolveCrmNeedHumanAfterReply(lead.id);
       const updatedLead = leadRepo.setPaused(lead.id, true, pauseMinutes) ?? lead;
 
+      const leadWithLabels = { ...updatedLead, labels: labelRepo.getForLead(updatedLead.id) };
       io.emit("chat:message", { accountId, leadId: lead.id, message: savedMsg });
-      io.emit("lead:updated", { accountId, lead: updatedLead });
+      io.emit("lead:updated", { accountId, lead: leadWithLabels });
+      logActivity({
+        accountId,
+        actor: "admin",
+        category: "chat",
+        action: "send_manual_image",
+        summary: `Admin mengirim gambar ke ${lead.custom_name || lead.push_name || lead.phone}`,
+        target: lead.phone,
+        detail: caption ? caption.slice(0, 120) : "(tanpa caption)",
+      });
 
-      res.json({ ok: true, message: savedMsg, lead: updatedLead });
+      res.json({ ok: true, message: savedMsg, lead: leadWithLabels });
     } catch (err) {
       res.status(500).json({
         error: err instanceof Error ? err.message : "Gagal mengirim gambar WhatsApp",
@@ -454,7 +561,18 @@ export function registerLeadsOrdersRoutes(apiRouter: Router, io: SocketIOServer)
     const nextPaused = !leadRepo.isCurrentlyPaused(lead);
     const updated = leadRepo.setPaused(leadId, nextPaused);
     if (updated) {
-      io.emit("lead:updated", { accountId: updated.account_id, lead: updated });
+      const leadWithLabels = { ...updated, labels: labelRepo.getForLead(updated.id) };
+      io.emit("lead:updated", { accountId: updated.account_id, lead: leadWithLabels });
+      logActivity({
+        accountId: updated.account_id,
+        actor: "admin",
+        category: "chat",
+        action: nextPaused ? "pause_ai" : "resume_ai",
+        summary: `Admin ${nextPaused ? "menjeda" : "mengaktifkan"} AI untuk ${updated.custom_name || updated.push_name || updated.phone}`,
+        target: updated.phone,
+      });
+      res.json({ lead: leadWithLabels });
+      return;
     }
     res.json({ lead: updated });
   });
@@ -505,6 +623,14 @@ export function registerLeadsOrdersRoutes(apiRouter: Router, io: SocketIOServer)
       return;
     }
     io.emit("order:updated", { accountId: updated.account_id, order: updated });
+    logActivity({
+      accountId: updated.account_id,
+      actor: "admin",
+      category: "order",
+      action: "update_order_status",
+      summary: `Admin mengubah status Order #${updated.id} (${updated.customer_name}) menjadi ${status}`,
+      target: updated.phone,
+    });
     res.json({ order: updated });
   });
 

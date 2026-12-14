@@ -28,6 +28,9 @@ const KnowledgePage = lazy(() =>
 const SettingsPage = lazy(() =>
   import("@/pages/SettingsPage").then((m) => ({ default: m.SettingsPage }))
 );
+const LogsPage = lazy(() =>
+  import("@/pages/LogsPage").then((m) => ({ default: m.LogsPage }))
+);
 import type {
   Account,
   CrmContact,
@@ -48,6 +51,7 @@ const VALID_TABS: NavTab[] = [
   "crm",
   "knowledge",
   "settings",
+  "logs",
 ];
 
 function getInitialTab(): NavTab {
@@ -78,12 +82,15 @@ function DashboardShell() {
   const [stats, setStats] = useState<DashboardStats | null>(null);
   const [botEnabled, setBotEnabled] = useState(true);
   const [llmReady, setLlmReady] = useState(false);
+  const [llmBalanceText, setLlmBalanceText] = useState<string | null>(null);
+  const [llmBalanceLow, setLlmBalanceLow] = useState(false);
   const [historySync, setHistorySync] = useState<HistorySyncBannerData | null>(null);
   const [incomingMessage, setIncomingMessage] = useState<{
     leadId: number;
     message: Message;
   } | null>(null);
   const [focusedInboxLeadId, setFocusedInboxLeadId] = useState<number | null>(null);
+  const [inboxQuickFilter, setInboxQuickFilter] = useState<"all" | "need_human" | null>(null);
 
   const [darkMode, setDarkMode] = useState<boolean>(() => {
     if (typeof window === "undefined") return false;
@@ -167,6 +174,23 @@ function DashboardShell() {
           }
         })
         .catch(() => {});
+      void api
+        .checkLlmBalance()
+        .then((b) => {
+          if (isStale() || !b.supported || !b.totalBalance) {
+            setLlmBalanceText(null);
+            setLlmBalanceLow(false);
+            return;
+          }
+          const num = Number(b.totalBalance);
+          const cur = b.currency || "USD";
+          setLlmBalanceText(
+            Number.isFinite(num) ? `${cur} ${num.toFixed(2)}` : `${cur} ${b.totalBalance}`
+          );
+          setLlmBalanceLow(Number.isFinite(num) && num < 1);
+        })
+        .catch(() => {});
+
       void api
         .getWaStatus()
         .then((s) => {
@@ -640,6 +664,7 @@ function DashboardShell() {
               last_sender: updated.last_sender ?? l.last_sender ?? null,
               last_message_preview:
                 updated.last_message_preview ?? l.last_message_preview ?? null,
+              labels: updated.labels ?? l.labels ?? [],
             }
           : l
       )
@@ -678,6 +703,8 @@ function DashboardShell() {
         waStatus={waState.status}
         waPhone={waState.phone}
         llmReady={llmReady}
+        llmBalanceText={llmBalanceText}
+        llmBalanceLow={llmBalanceLow}
         needHumanCount={needHumanCount}
         crmNeedHumanCount={crmNeedHumanCount}
         darkMode={darkMode}
@@ -713,7 +740,10 @@ function DashboardShell() {
                 leads={leads}
                 orders={orders}
                 stats={stats}
-                onOpenInbox={() => setActiveTab("inbox")}
+                onOpenInbox={(quickFilter) => {
+                  if (quickFilter) setInboxQuickFilter(quickFilter);
+                  setActiveTab("inbox");
+                }}
                 onOpenFollowUp={() => setActiveTab("followup")}
                 onOpenCrm={() => setActiveTab("crm")}
               />
@@ -732,6 +762,8 @@ function DashboardShell() {
                 incomingMessage={incomingMessage}
                 focusedLeadId={focusedInboxLeadId}
                 onClearFocusedLead={() => setFocusedInboxLeadId(null)}
+                quickFilter={inboxQuickFilter}
+                onClearQuickFilter={() => setInboxQuickFilter(null)}
               />
             </div>
           )}
@@ -813,6 +845,12 @@ function DashboardShell() {
                   }
                 }}
               />
+            </div>
+          )}
+
+          {visitedTabs.has("logs") && (
+            <div className={activeTab === "logs" ? "animate-page-enter" : "hidden"}>
+              <LogsPage key={activeAccountId} />
             </div>
           )}
           </div>

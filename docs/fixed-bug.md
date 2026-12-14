@@ -25,6 +25,216 @@ Setiap bug yang sudah diperbaiki wajib dicatat menggunakan format berikut:
 
 ## Daftar Bug Teratasi
 
+### [BUG-056] Starvation Batch 50 di `crmScheduler` oleh Kontak `NEED_HUMAN` / Tanpa Label Pemicu
+- **Tanggal Ditemukan / Diperbaiki**: 2026-12-14
+- **Komponen**: `server/database/repos/crmRepo`, `server/whatsapp/crmScheduler`
+- **Tingkat Keparahan**: High
+- **Gejala (Symptom)**: Jika ada >= 50 kontak CRM yang status lead-nya `NEED_HUMAN` / `CRM_NEED_HUMAN` atau tidak memiliki label pemicu `auto_crm_require_label`, antrean CRM di urutan berikutnya bisa tidak pernah terkirim.
+- **Akar Masalah (Root Cause)**: `runCrmTick()` menghitung `enqueuedCount += 1` (maks 50 per tick) sebelum mengecek status `NEED_HUMAN` / `CRM_NEED_HUMAN` dan `auto_crm_require_label`, sementara `sendCrmLayerToContact()` membatalkan kirim tanpa menaikkan `crm_step`, sehingga 50 kontak yang sama terus menghabiskan kuota batch di setiap tick.
+- **Perbaikan (Fix)**: Memfilter `NEED_HUMAN` / `CRM_NEED_HUMAN` dan `crm_step < maxSteps` langsung di `crmRepo.listActiveForScheduler()`, serta memvalidasi `auto_crm_require_label` di dalam loop `runCrmTick()` sebelum `enqueuedCount += 1`.
+- **Status**: Resolved / Verified
+
+### [BUG-055] Cutoff `-48 hours` di `listFollowUpCandidates` Memblokir Layer Follow-Up > 2 Hari
+- **Tanggal Ditemukan / Diperbaiki**: 2026-12-14
+- **Komponen**: `server/database/repos/leadRepo`, `server/whatsapp/followUpScheduler`
+- **Tingkat Keparahan**: High
+- **Gejala (Symptom)**: Saat layer Follow-Up diatur lebih dari 48 jam (hingga batas baru 30 hari / 43.200 menit), halaman `FollowUpPage` menampilkan status `Siap kirim`, tetapi scheduler tidak pernah mengirim pesan karena kandidat tidak masuk query.
+- **Akar Masalah (Root Cause)**: `leadRepo.listFollowUpCandidates()` men-hardcode filter `AND l.last_message_at >= datetime('now', '-48 hours')`, sehingga prospek yang menunggu jeda > 48 jam langsung terbuang sebelum dievaluasi `followUpScheduler`.
+- **Perbaikan (Fix)**: Mengubah `listFollowUpCandidates(accountId, maxLookbackDays, maxSteps)` agar menerima batas hari dinamis dari `followUpScheduler.ts` (`Math.max(7, Math.ceil(maxRuleDelayMinutes / 1440) + 7)`) sekaligus memfilter `l.followup_step < maxSteps` langsung di SQL.
+- **Status**: Resolved / Verified
+
+### [BUG-054] Rekonsiliasi & Sweep Label Menyertakan `lead_lids` serta Menghindari Double-Count Label Terhapus
+- **Tanggal Ditemukan / Diperbaiki**: 2026-12-14
+- **Komponen**: `server/database/repos/labelRepo`
+- **Tingkat Keparahan**: Low
+- **Gejala (Symptom)**: `reconcileAccountChatLabels` belum memeriksa `lead_lids` saat mencocokkan `remainingSet` dan menghitung ulang baris yang sudah dihapus di blok `deletedLabelRows`; `sweepPendingChatLabelsForAccount` belum mencocokkan `wa_chat_labels` via `lead_lids`.
+- **Perbaikan (Fix)**: Menambahkan `getLeadLids()` ke kunci pencocokan `reconcileAccountChatLabels`, melewati `deletedSet` agar tidak dihitung ganda, dan menambahkan union `lead_lids` di `sweepPendingChatLabelsForAccount`.
+- **Status**: Resolved / Verified
+
+### [BUG-053] Label Pelanggan Menghilang di UI Saat Klik Pause AI / Lanjutkan AI / Ubah Status
+- **Tanggal Ditemukan / Diperbaiki**: 2026-12-14
+- **Komponen**: `client/App`, `client/components/ChatQuickDrawer`, `server/api/routes/leadsOrdersRoutes`
+- **Tingkat Keparahan**: High
+- **Gejala (Symptom)**: Saat admin menekan tombol **Pause AI** / **Lanjutkan AI** (atau ubah status/balas chat di Inbox), seluruh pil label pada pelanggan langsung menghilang dari daftar chat dan baru muncul lagi setelah refresh browser.
+- **Akar Masalah (Root Cause)**: `handleLeadUpdated` di `App.tsx` menimpa objek lead dengan `res.lead` dari API tanpa mempertahankan `l.labels` ketika `updated.labels` bernilai `undefined`, sementara endpoint `toggle-pause`, `status`, `reply`, dan `send-image` di `leadsOrdersRoutes.ts` mengembalikan `Lead` tanpa melampirkan `labels`.
+- **Perbaikan (Fix)**: Mempertahankan `labels: updated.labels ?? l.labels ?? []` di `App.tsx` (`handleLeadUpdated`) & `ChatQuickDrawer.tsx`, serta melampirkan `labels: labelRepo.getForLead(id)` di respons API & emit Socket.IO pada `leadsOrdersRoutes.ts`.
+- **Status**: Resolved / Verified
+
+### [BUG-052] Persistensi `lead_lids` Antar Restart, Pembersihan Label Terhapus, & Sinkronisasi Label Periodik 5 Menit
+- **Tanggal Ditemukan / Diperbaiki**: 2026-12-14
+- **Komponen**: `server/database/db`, `server/database/repos/labelRepo`, `server/whatsapp/waLabels`, `server/whatsapp/client`, `server/index`
+- **Tingkat Keparahan**: Medium
+- **Gejala (Symptom)**: `knownLidsByLeadId` hanya tersimpan di memori (hilang saat restart sebelum resync), dan penghapusan label langsung di HP kadang tidak langsung terefleksi di aplikasi bila event push Baileys terlewat.
+- **Perbaikan (Fix)**: Menambahkan tabel persisten `lead_lids` di SQLite (`db.ts`, `labelRepo.ts`, cleanup di `accountRepo.ts` & `historySyncRepo.ts`), membersihkan sisa `lead_labels`/`wa_chat_labels` milik label `deleted = 1` saat rekonsiliasi, dan menambahkan loop sinkronisasi label WA otomatis setiap 5 menit (`startWaLabelSyncLoop()` di `waLabels.ts` & `index.ts`).
+- **Status**: Resolved / Verified
+
+### [BUG-051] Pemasangan Label ke `@lid` & Asosiasi Label Terhapus (`deleted = 1`)
+- **Tanggal Ditemukan / Diperbaiki**: 2026-12-14
+- **Komponen**: `server/whatsapp/waLabels`, `server/whatsapp/client`
+- **Tingkat Keparahan**: Medium
+- **Gejala (Symptom)**: Kontak yang `lead.jid`-nya masih berupa `@lid` (mis. `vay.`) dapat mengalami ketidaksinkronan label antara aplikasi dan HP (`CRM` masih menempel di `@lid` server WA), serta label yang sudah dihapus (`deleted = 1`) masih tercatat di `lead_labels`/`wa_chat_labels`.
+- **Perbaikan (Fix)**: Mengutamakan JID PN kanonis (`<phone>@s.whatsapp.net`) saat `syncAssignChatLabel(..., true)` agar selaras dengan chat utama HP, serta mengabaikan event `labels.association` (`add`) untuk label yang sudah berstatus `deleted = 1`.
+- **Status**: Resolved / Verified
+
+### [BUG-050] Log `HP Utama` Muncul 1 Detik Sebelum `Admin App` Saat Admin Melepas/Memasang Label
+- **Tanggal Ditemukan / Diperbaiki**: 2026-12-14
+- **Komponen**: `server/whatsapp/waRuntime`, `server/whatsapp/waLabels`, `server/whatsapp/client`
+- **Tingkat Keparahan**: Low
+- **Gejala (Symptom)**: Saat Admin App melepas atau memasang label dari dashboard, di Log Aktivitas muncul 2 entri berurutan: `HP Utama menghapus label ...` diikuti `Admin melepas label ...`.
+- **Akar Masalah (Root Cause)**: `syncAssignChatLabel()` memanggil `rt.sock.removeChatLabel()` sebelum `detachFromLead()`, sementara Baileys langsung memancarkan event `labels.association` saat mutasi dikirim sehingga `hadLabelBefore` masih `true` dan `client.ts` mengira aksi berasal dari HP Utama.
+- **Perbaikan (Fix)**: Menandai operasi label yang dipicu aplikasi di `rt.appPendingLabelOps` (TTL 8 detik) sebelum memanggil Baileys, lalu melewatinya di `logActivity` listener `labels.association` di `client.ts`.
+- **Status**: Resolved / Verified
+
+### [BUG-049] Kontak dengan Multiple `@lid` (mis. Abror) Memunculkan Ulang Label yang Sudah Dihapus
+- **Tanggal Ditemukan / Diperbaiki**: 2026-12-14
+- **Komponen**: `server/whatsapp/waRuntime`, `server/whatsapp/client`, `server/whatsapp/waLabels`
+- **Tingkat Keparahan**: High
+- **Gejala (Symptom)**: Label lama (`Cr`, `RO 1`, `RO 2`, `Tesq`) pada kontak dengan dua `@lid` berbeda di WhatsApp Multi-Device kembali muncul setelah server restart/resync meskipun sudah sering dihapus.
+- **Akar Masalah (Root Cause)**: `lidMapping.getLIDForPN()` hanya mengembalikan 1 `@lid` terbaru, padahal di server WhatsApp terdapat asosiasi label pada `@lid` lama/sekunder (`231309809033410@lid` vs `196993053929527@lid`). Saat label dilepas dari aplikasi, `removeChatLabel` tidak menyentuh `@lid` sekunder tersebut.
+- **Perbaikan (Fix)**: Menambahkan `knownLidsByLeadId` di `waRuntime.ts`, mencatat setiap `@lid` yang pernah berasosiasi dengan lead di `client.ts` (`labels.association` & `lid-mapping.update`), dan menyertakan seluruh `@lid` tersebut saat `syncAssignChatLabel(..., false)` memanggil `removeChatLabel` & `removeChatLabelMapping` di `waLabels.ts`.
+- **Status**: Resolved / Verified
+
+### [BUG-048] Test Suite `enterprise-qa` & `realcase-e2e` Menulis Log Palsu (`Rina Realcase`) ke `data/logs/` Produksi
+- **Tanggal Ditemukan / Diperbaiki**: 2026-12-14
+- **Komponen**: `server/tests/enterprise-qa`, `server/tests/realcase-e2e`
+- **Tingkat Keparahan**: Medium
+- **Gejala (Symptom)**: Muncul aktivitas palsu (`Rina Realcase`, `sync_crm_orders`, `ai_reply_error`) di halaman Log Aktivitas produksi setiap kali `npm test` dijalankan.
+- **Akar Masalah (Root Cause)**: `enterprise-qa.test.mjs` dan `realcase-e2e.test.mjs` belum mengarahkan `process.env.ACTIVITY_LOGS_DIR` ke folder `os.tmpdir()`, sehingga panggilan `logActivity()` saat test menulis ke `data/logs/` workspace asli.
+- **Perbaikan (Fix)**: Mengisolasi `process.env.ACTIVITY_LOGS_DIR` ke direktori sementara `os.tmpdir()` di kedua file test serta membersihkan entri test dari `data/logs/`.
+- **Status**: Resolved / Verified
+
+### [BUG-047] Masking `max_tokens`, Race Flush Saat Clear Log, & Tanggal Lokal / Counter Live `LogsPage`
+- **Tanggal Ditemukan / Diperbaiki**: 2026-12-14
+- **Komponen**: `server/utils/activityLogger`, `server/api/routes/activityLogsRoutes`, `client/pages/LogsPage`
+- **Tingkat Keparahan**: Low
+- **Gejala (Symptom)**: `llm_max_tokens` ikut termasking menjadi `****` karena mengandung kata `token`; `clearAccountActivityLogs` belum menunggu write queue selesai sebelum menghapus file; filter tanggal spesifik di `LogsPage` memakai tanggal UTC dan counter `total` live bergantung pada side-effect di dalam state updater React.
+- **Perbaikan (Fix)**: Mengecualikan `max_token` dari masking secret di `activityLogger.ts`, menunggu `flushActivityLogs(accountId)` sebelum `unlinkSync`, memakai tanggal lokal browser di `LogsPage.tsx`, serta memakai `seenIdsRef` untuk sinkronisasi `total`.
+- **Status**: Resolved / Verified
+
+### [BUG-046] Auto-Label `on_label_assigned` Terpicu & Tercatat Saat Sinkronisasi Ulang Label WA
+- **Tanggal Ditemukan / Diperbaiki**: 2026-12-11
+- **Komponen**: `server/whatsapp/client`, `server/whatsapp/autoLabeler`
+- **Tingkat Keparahan**: Medium
+- **Gejala (Symptom)**: Saat tidak ada perubahan live di HP/aplikasi namun `resyncWaLabels()` berjalan, muncul log `Bot AI | auto_label | Auto-Label (on_label_assigned)` di Log Aktivitas padahal tidak ada label yang benar-benar berubah.
+- **Akar Masalah (Root Cause)**:
+  1. `labels.association` di `client.ts` tetap memanggil `applyAutoLabelRules(..., "on_label_assigned")` saat replay resync (`isResyncReplay === true`) maupun saat label sudah terpasang sebelumnya (`hadLabelBefore === true`).
+  2. `autoLabeler.ts` tetap menjalankan `syncAssignChatLabel` dan mencatat `logActivity` meskipun label target sudah ada atau label yang hendak dihapus memang tidak terpasang pada lead.
+- **Perbaikan (Fix)**: Membatasi `on_label_assigned` hanya untuk perubahan live (`!isResyncReplay && !hadLabelBefore`) di `client.ts`, serta mengecek kondisi label aktual (`currentLabelIds`) di `autoLabeler.ts` sebelum mengubah atau mencatat log aktivitas.
+- **Status**: Resolved / Verified
+
+### [BUG-045] Duplikasi & Banjir Activity Log Saat Resync Label WA dan Race Socket di `LogsPage`
+- **Tanggal Ditemukan / Diperbaiki**: 2026-12-11
+- **Komponen**: `server/whatsapp/client`, `client/pages/LogsPage`
+- **Tingkat Keparahan**: Medium
+- **Gejala (Symptom)**: Setiap `resyncWaLabels` berjalan, seluruh asosiasi label yang sudah ada tercatat ulang sebagai log baru (`wa_label_assoc_add`), dan aksi pasang/lepas label dari Admin App ikut tercatat ganda sebagai aksi HP Utama saat WhatsApp memantulkan event `labels.association`. Di UI `LogsPage`, event socket `activity:log` juga berpotensi menduplikasi item jika bersamaan dengan `fetchLogs()`.
+- **Akar Masalah (Root Cause)**: Listener `labels.association` di `client.ts` memanggil `logActivity()` tanpa mengecek `rt.resyncSnapshotAssocs === null` maupun apakah status label pada lead benar-benar berubah (`hadLabelBefore`). Di `LogsPage.tsx`, `setLogs` belum melakukan deduplikasi berdasarkan `entry.id`.
+- **Perbaikan (Fix)**: Hanya mencatat `wa_label_assoc_add`/`remove` saat bukan replay resync (`!isResyncReplay`) dan label benar-benar berubah (`labelActuallyChanged`) di `server/src/whatsapp/client.ts`, serta menambahkan deduplikasi `entry.id` di `client/src/pages/LogsPage.tsx`.
+- **Status**: Resolved / Verified
+
+### [BUG-044] Label Terhapus di Aplikasi/HP Muncul Kembali Karena Asosiasi `@lid` vs `@s.whatsapp.net`
+- **Tanggal Ditemukan / Diperbaiki**: 2026-12-11
+- **Komponen**: `server/whatsapp/waLabels`, `server/whatsapp/client`
+- **Tingkat Keparahan**: High
+- **Gejala (Symptom)**: Setelah menghapus banyak label dari kontak (mis. Abror) di aplikasi atau di HP, setelah beberapa waktu label yang sudah terhapus muncul kembali di aplikasi saat resync label berjalan.
+- **Akar Masalah (Root Cause)**:
+  1. Di `syncAssignChatLabel(..., false)`, `rt.sock.removeChatLabel(jid, labelId)` hanya dipanggil untuk 1 JID (`lead.jid`, mis. `@s.whatsapp.net`), padahal WhatsApp Multi-Device sering menyimpan asosiasi label pada `@lid` (atau sebaliknya). Saat `resyncAppState(["regular"], true)` berjalan ulang, asosiasi `@lid` yang masih ada di server WhatsApp kembali terbaca dan dipasang ulang ke lead.
+  2. Saat event `labels.association` (`type: "remove"`) diterima dari HP, `removeChatLabelMapping` hanya menghapus key dari `association.chatId` tanpa ikut membersihkan key `lead.jid` dan `lead.phone` di `wa_chat_labels`.
+- **Perbaikan (Fix)**:
+  1. Memanggil `rt.sock.removeChatLabel()` untuk seluruh varian JID (`@s.whatsapp.net` dan `@lid`) saat melepas label di `server/src/whatsapp/waLabels.ts`.
+  2. Membersihkan `lead.jid` dan `lead.phone` di `wa_chat_labels` saat `labels.association` (`remove`) diterima di `server/src/whatsapp/client.ts`.
+- **Status**: Resolved / Verified
+
+### [BUG-043] Live Sync `knowledge:updated` & Reconnect Socket Menimpa Tab Aktif dengan `products.md`
+- **Tanggal Ditemukan / Diperbaiki**: 2026-12-11
+- **Komponen**: `client/pages/KnowledgePage`
+- **Tingkat Keparahan**: Medium
+- **Gejala (Symptom)**: Saat WebSocket reconnect di halaman Knowledge (misal sedang membuka tab `faq.md` atau `system-rules.md`), editor/draft tertimpa isi `products.md`; selain itu saat `knowledge:updated` diterima dari tab lain / restore config, tampilan visual & `rawDraft` tidak ikut tersinkron.
+- **Akar Masalah (Root Cause)**: `loadAll()` meng-hardcode `"products.md"` alih-alih membaca tab aktif, dan `onKnowledgeUpdated()` hanya memanggil `setRawFiles()` tanpa memperbarui `rawDraft` maupun `syncVisualFromRaw()`.
+- **Perbaikan (Fix)**: Menambahkan `activeTabRef` di `client/src/pages/KnowledgePage.tsx` agar `loadAll()` dan `onKnowledgeUpdated()` selalu menyinkronkan `rawDraft` & editor visual sesuai tab aktif.
+- **Status**: Resolved / Verified
+
+### [BUG-042] Export CSV Pesanan Terpotong di 200 Baris & Validasi Akun `followup/preview-ai`
+- **Tanggal Ditemukan / Diperbaiki**: 2026-12-11
+- **Komponen**: `server/database/repos/orderRepo`, `server/api/routes/automationRoutes`
+- **Tingkat Keparahan**: Medium
+- **Gejala (Symptom)**: Export CSV pesanan hanya menghasilkan maksimal 200 baris meskipun parameter `limit: 5000` dikirim; `POST /api/followup/preview-ai` belum memvalidasi `account_id` jika `leadId` dikirim manual.
+- **Akar Masalah (Root Cause)**: `orderRepo.exportCsv()` memanggil `this.query({ ...opts, page: 1, limit: 5000 })` tanpa `forExport: true`, sehingga tertahan batas `maxLimit = 200` pada `query()`.
+- **Perbaikan (Fix)**: Meneruskan `forExport: true` dengan `limit: 50000` pada `orderRepo.exportCsv()` dan memvalidasi `requestedLead.account_id === accountId` pada `/followup/preview-ai`.
+- **Status**: Resolved / Verified
+
+### [BUG-041] Eskalasi Balasan CRM & Non-Teks Tidak Mengirim Notif Admin / Auto-Label / `labels` Socket
+- **Tanggal Ditemukan / Diperbaiki**: 2026-12-11
+- **Komponen**: `server/whatsapp/messageHandler`
+- **Tingkat Keparahan**: Medium
+- **Gejala (Symptom)**: Saat pelanggan CRM membalas pesan ketika bot dijeda (`auto_crm_escalate_on_reply`), status berubah ke `CRM_NEED_HUMAN` namun admin tidak mendapat notifikasi WhatsApp, aturan auto-label `on_status` tidak dijalankan, dan `lead:updated` tidak menyertakan `labels` (termasuk pada eskalasi non-teks).
+- **Akar Masalah (Root Cause)**: Blok `auto_crm_escalate_on_reply` di `messageHandler.ts` belum memanggil `notifyAccountAdmins()` maupun `applyAutoLabelRules()`, dan `io.emit("lead:updated")` belum melampirkan `labels`.
+- **Perbaikan (Fix)**: Menjalankan `await applyAutoLabelRules(..., "on_status")`, menyertakan `labels: labelRepo.getForLead(...)` di `lead:updated`, dan memanggil `notifyAccountAdmins()` pada eskalasi balasan CRM di `server/src/whatsapp/messageHandler.ts`.
+- **Status**: Resolved / Verified
+
+### [BUG-040] Preview AI CRM Tidak Meneruskan `accountId` ke `generateCrmMessage`
+- **Tanggal Ditemukan / Diperbaiki**: 2026-12-11
+- **Komponen**: `server/api/routes/automationRoutes`
+- **Tingkat Keparahan**: Medium
+- **Gejala (Symptom)**: Endpoint `POST /api/crm/preview-ai` pada akun selain Akun #1 memakai Knowledge Base / Katalog Khusus CRM / parameter LLM milik Akun #1 jika kontak contoh belum memiliki `linkedLead`.
+- **Akar Masalah (Root Cause)**: `generateCrmMessage()` dipanggil tanpa argumen ke-6 (`accountIdOverride`), dan `contactId` tidak diverifikasi kepemilikan `account_id`-nya.
+- **Perbaikan (Fix)**: Memvalidasi `sampleContact.account_id === accountId` dan meneruskan `accountId` sebagai argumen ke-6 ke `generateCrmMessage()` di `server/src/api/routes/automationRoutes.ts`.
+- **Status**: Resolved / Verified
+
+### [BUG-039] Repeat Order Tidak Me-reset Siklus Layer CRM Pelanggan
+- **Tanggal Ditemukan / Diperbaiki**: 2026-12-11
+- **Komponen**: `server/database/repos/crmRepo`
+- **Tingkat Keparahan**: High
+- **Gejala (Symptom)**: Pelanggan yang sudah menyelesaikan siklus CRM (`crm_step = 4`) atau sedang di tengah siklus, lalu melakukan repeat order baru, tidak pernah menerima pesan CRM Layer #1..#4 untuk order barunya.
+- **Akar Masalah (Root Cause)**: `crmRepo.upsertFromOrder()` pada klausa `ON CONFLICT(account_id, phone) DO UPDATE` hanya mengupdate `last_order_at` tanpa mereset `crm_step = 0`, `last_crm_at = NULL`, dan `crm_enabled = 1`.
+- **Perbaikan (Fix)**: Mereset `crm_step = 0`, `last_crm_at = NULL`, dan `crm_enabled = 1` saat konflik di `crmRepo.upsertFromOrder()` di `server/src/database/repos/crmRepo.ts`.
+- **Status**: Resolved / Verified
+
+### [BUG-038] Parsing UTC Filter Tanggal & Stale Deps `filteredContacts` di Halaman CRM
+- **Tanggal Ditemukan / Diperbaiki**: 2026-12-11
+- **Komponen**: `client/pages/CrmPage`
+- **Tingkat Keparahan**: Medium
+- **Gejala (Symptom)**: Filter tanggal `today`/`7d`/`30d` di CRM memparsing `last_order_at` SQLite tanpa suffix `Z` sehingga bergeser sesuai timezone browser, dan `filteredContacts` tidak memperbarui tab `Siap Kirim`/`Terjadwal` saat pengaturan jam aktif/skip Minggu berubah.
+- **Akar Masalah (Root Cause)**: `new Date(c.last_order_at)` menganggap string UTC SQLite sebagai waktu lokal, dan dependency array `useMemo` `filteredContacts` belum menyertakan `autoCrmEnabled`, `autoCrmHoursEnabled`, `crmStartTime`, dan `autoCrmSkipSunday`.
+- **Perbaikan (Fix)**: Menormalisasi string `last_order_at` menjadi UTC ISO (`...Z`) sebelum di-parse dan menambahkan keempat state jadwal CRM ke dependency array `filteredContacts` di `client/src/pages/CrmPage.tsx`.
+- **Status**: Resolved / Verified
+
+### [BUG-037] Pencatatan Mode AI & Sinkronisasi Label Setelah Kirim CRM Layer
+- **Tanggal Ditemukan / Diperbaiki**: 2026-12-11
+- **Komponen**: `server/whatsapp/crmScheduler.ts`
+- **Tingkat Keparahan**: Low
+- **Gejala (Symptom)**: `automationLogRepo.recordSent()` pada CRM belum meneruskan `mode: rule.mode` (selalu tercatat `manual` di log), dan `lead:updated` saat `auto_crm_resume_ai` aktif di-emit sebelum `on_crm_layer` selesai tanpa menyertakan `labels`.
+- **Perbaikan (Fix)**: Meneruskan `mode: rule.mode` ke `recordSent()`, menunggu `await applyAutoLabelRules(..., "on_crm_layer")`, dan menyertakan `labels` pada `io.emit("lead:updated", ...)`.
+- **Status**: Resolved / Verified
+
+### [BUG-036] Urutan Pengirim Terakhir `listFollowUpCandidates` & Update Label Setelah Kirim Follow-Up
+- **Tanggal Ditemukan / Diperbaiki**: 2026-12-11
+- **Komponen**: `server/database/repos/leadRepo.ts`, `server/whatsapp/followUpScheduler.ts`
+- **Tingkat Keparahan**: Low
+- **Gejala (Symptom)**: Subquery `sender_type` di `listFollowUpCandidates()` mengurutkan berdasarkan `m.id DESC` (bukan `created_at DESC, id DESC`), dan event `lead:updated` setelah `sendFollowUpToLead()` di-emit sebelum `on_followup_layer` selesai tanpa menyertakan `labels`.
+- **Perbaikan (Fix)**: Mengubah urutan subquery menjadi `ORDER BY m.created_at DESC, m.id DESC` serta menunggu `applyAutoLabelRules(..., "on_followup_layer")` dan menyertakan `labels` terbaru pada `io.emit("lead:updated", ...)`.
+- **Status**: Resolved / Verified
+
+### [BUG-035] Bot CS AI Masih Mengirim Balasan Jika Admin Mengambil Alih Saat LLM Sedang Memproses
+- **Tanggal Ditemukan / Diperbaiki**: 2026-12-11
+- **Komponen**: `server/llm/deepseek.ts` (`processCustomerMessage`)
+- **Tingkat Keparahan**: Medium
+- **Gejala (Symptom)**: Jika admin membalas manual dari HP atau menekan tombol **Jeda AI** tepat di 1–4 detik saat LLM sedang men-generate jawaban, balasan AI tetap terkirim ke WhatsApp pelanggan.
+- **Akar Masalah (Root Cause)**: `processCustomerMessage()` hanya mengecek `leadRepo.isCurrentlyPaused(lead)` di awal sebelum memanggil LLM, tanpa mengecek ulang sebelum mengirim pesan ke WhatsApp.
+- **Perbaikan (Fix)**: Menambahkan pengecekan ulang `leadRepo.findById()`, `bot_enabled`, dan `isCurrentlyPaused()` tepat sebelum mengirim balasan WA (kecuali jika pause dipicu oleh tool `save_order`/`escalate_to_human` pada giliran yang sama).
+- **Status**: Resolved / Verified
+
+### [BUG-034] Label WA yang Dihapus dari Aplikasi Muncul Kembali Setelah Beberapa Saat
+- **Tanggal Ditemukan / Diperbaiki**: 2026-12-11
+- **Komponen**: `server/whatsapp/waLabels.ts` (`syncAssignChatLabel`), `server/tests/enterprise-qa.test.mjs`
+- **Tingkat Keparahan**: High
+- **Gejala (Symptom)**: Label yang awalnya dipasang dari WhatsApp HP lalu dihapus lewat aplikasi MinAI berhasil terhapus di HP dan dashboard, tetapi beberapa detik kemudian muncul kembali di aplikasi.
+- **Akar Masalah (Root Cause)**: `syncAssignChatLabel()` saat `assign === false` hanya menghapus dari `lead_labels` (`detachFromLead`) dan mengirim `removeChatLabel` ke WA, tetapi tidak menghapus entri di tabel `wa_chat_labels` (`removeChatLabelMapping`). Akibatnya `sweepPendingChatLabelsForAccount()` pada tick scheduler 30 detik menganggap label di `wa_chat_labels` belum tersinkron dan memasangnya kembali ke `lead_labels`.
+- **Perbaikan (Fix)**:
+  1. Memperbarui `syncAssignChatLabel()` agar ikut menyinkronkan `wa_chat_labels` (`upsertChatLabelMapping` saat pasang, `removeChatLabelMapping` saat lepas untuk JID, nomor HP, maupun mapping `@lid`).
+  2. Menambahkan `labelRepo.purgeLabelAssignments()` pada `syncDeleteWaLabel()` dan listener `labels.edit` (`deleted: true`) serta memfilter `wa_labels.deleted = 0` di `hasChatLabelForKeys()`, sehingga label yang dihapus total tidak lagi dianggap aktif oleh `followUpScheduler`.
+  3. Menambahkan test QA di `enterprise-qa.test.mjs`.
+- **Status**: Resolved / Verified
+
 ### [BUG-033] Socket Baileys Tetap Berjalan Saat Akun Dihapus/Logout di Tengah Proses Startup
 - **Tanggal Ditemukan / Diperbaiki**: 2026-12-11
 - **Komponen**: `server/whatsapp/client.ts` (`startWhatsApp`)

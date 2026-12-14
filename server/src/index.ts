@@ -10,7 +10,7 @@ import { initDatabase } from "./database/db.js";
 import { loadKnowledge } from "./knowledge/loader.js";
 import { processCustomerMessage } from "./llm/deepseek.js";
 import { logger } from "./utils/logger.js";
-import { getAllWaStates, startAllWhatsApp } from "./whatsapp/client.js";
+import { getAllWaStates, startAllWhatsApp, startWaLabelSyncLoop } from "./whatsapp/client.js";
 import { startCrmScheduler } from "./whatsapp/crmScheduler.js";
 import { startFollowUpScheduler } from "./whatsapp/followUpScheduler.js";
 import { registerMessageProcessor } from "./whatsapp/messageHandler.js";
@@ -84,6 +84,7 @@ process.on("uncaughtException", (err) => {
 server.listen(env.port, () => {
   logger.info(`Server running on http://localhost:${env.port}`);
   void startAllWhatsApp(io);
+  startWaLabelSyncLoop();
   startFollowUpScheduler(io);
   startCrmScheduler(io);
 });

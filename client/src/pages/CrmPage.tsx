@@ -260,6 +260,7 @@ export function CrmPage({ onOpenInInbox }: { onOpenInInbox?: (leadId: number) =>
   const [crmMaxDaysAge, setCrmMaxDaysAge] = useState("35");
   const [timezoneOffsetHours, setTimezoneOffsetHours] = useState(7);
   const [crmCustomCatalogEnabled, setCrmCustomCatalogEnabled] = useState(false);
+  const [crmCustomCatalogMinLayer, setCrmCustomCatalogMinLayer] = useState(1);
   const [crmCustomCatalog, setCrmCustomCatalog] = useState("");
   const [crmStartTime, setCrmStartTime] = useState("08:00");
   const [crmEndTime, setCrmEndTime] = useState("21:00");
@@ -371,7 +372,8 @@ export function CrmPage({ onOpenInInbox }: { onOpenInInbox?: (leadId: number) =>
             return false;
           }
         } else {
-          const refMs = new Date(c.last_order_at).getTime();
+          const refIso = c.last_order_at;
+          const refMs = new Date(refIso.includes("T") ? refIso : `${refIso.replace(" ", "T")}Z`).getTime();
           if (Number.isFinite(refMs)) {
             if (dateFilter === "today") {
               const localDate = new Date(refMs + tzMs).toISOString().slice(0, 10);
@@ -427,6 +429,10 @@ export function CrmPage({ onOpenInInbox }: { onOpenInInbox?: (leadId: number) =>
     sortBy,
     crmLayers,
     nowMs,
+    autoCrmEnabled,
+    autoCrmHoursEnabled,
+    crmStartTime,
+    autoCrmSkipSunday,
     timezoneOffsetHours,
   ]);
 
@@ -490,6 +496,9 @@ export function CrmPage({ onOpenInInbox }: { onOpenInInbox?: (leadId: number) =>
         if (Number.isFinite(parsedTz)) setTimezoneOffsetHours(parsedTz);
       }
       setCrmCustomCatalogEnabled(settings.auto_crm_custom_catalog_enabled === "true");
+      setCrmCustomCatalogMinLayer(
+        Math.max(1, Math.floor(Number(settings.auto_crm_custom_catalog_min_layer ?? 1) || 1))
+      );
       setCrmCustomCatalog(settings.auto_crm_custom_catalog ?? "");
       if (settings.auto_crm_start_time) {
         setCrmStartTime(settings.auto_crm_start_time);
@@ -1772,6 +1781,7 @@ export function CrmPage({ onOpenInInbox }: { onOpenInInbox?: (leadId: number) =>
                                   const res = await api.previewCrmAi({
                                     dayNumber: layer.delayDays,
                                     guideline: layer.message,
+                                    layerNumber: idx + 1,
                                   });
                                   setLayerPreviews((prev) => ({
                                     ...prev,
@@ -1956,6 +1966,9 @@ export function CrmPage({ onOpenInInbox }: { onOpenInInbox?: (leadId: number) =>
         <CrmCatalogPanel
           enabled={crmCustomCatalogEnabled}
           onChangeEnabled={setCrmCustomCatalogEnabled}
+          minLayer={crmCustomCatalogMinLayer}
+          onChangeMinLayer={setCrmCustomCatalogMinLayer}
+          layerCount={crmLayers.length}
           catalogMarkdown={crmCustomCatalog}
           onChangeCatalogMarkdown={setCrmCustomCatalog}
         />

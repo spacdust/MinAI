@@ -7,6 +7,7 @@ import type {
 import type { Server as SocketIOServer } from "socket.io";
 import { env } from "../config/env.js";
 import { leadRepo, messageRepo, settingsRepo, type Lead } from "../database/repositories.js";
+import { logActivity } from "../utils/activityLogger.js";
 import { logger } from "../utils/logger.js";
 import { sendWhatsAppImage, sendWhatsAppText } from "../whatsapp/client.js";
 import type { DebouncedPayload } from "../whatsapp/debouncer.js";
@@ -598,6 +599,7 @@ export async function processCustomerMessage(
 
   let totalTokens = 0;
   let finalReply = "";
+  let toolPausedThisTurn = false;
   const pendingImages: PendingProductImage[] = [];
 
   try {
@@ -628,6 +630,9 @@ export async function processCustomerMessage(
             tc.function.arguments,
             { lead, io, pendingImages }
           );
+          if (tc.function.name === "save_order" || tc.function.name === "escalate_to_human") {
+            toolPausedThisTurn = true;
+          }
           messages.push({
             role: "tool",
             tool_call_id: tc.id,
@@ -685,6 +690,20 @@ export async function processCustomerMessage(
 
     if (!finalReply && pendingImages.length === 0) {
       logger.warn({ leadId: lead.id }, "DeepSeek returned empty response");
+      return;
+    }
+
+    // Re-check pause/bot state right before sending in case admin took over during LLM call
+    const latestLead = leadRepo.findById(lead.id);
+    if (
+      !latestLead ||
+      settingsRepo.get("bot_enabled", accountId) === "false" ||
+      (!toolPausedThisTurn && leadRepo.isCurrentlyPaused(latestLead))
+    ) {
+      logger.info(
+        { accountId, leadId: lead.id },
+        "Aborted AI reply because admin paused/took over or bot was disabled during generation"
+      );
       return;
     }
 
@@ -776,8 +795,26 @@ export async function processCustomerMessage(
       { leadId: lead.id, model, tokensUsed: totalTokens },
       "DeepSeek reply sent via WhatsApp"
     );
+    logActivity({
+      accountId,
+      actor: "bot",
+      category: "chat",
+      action: "ai_reply",
+      summary: `Bot AI membalas ${lead.custom_name || lead.push_name || lead.phone} (${totalTokens} token)`,
+      target: lead.phone,
+      detail: finalReply.slice(0, 140),
+    });
   } catch (err) {
     logger.error({ err, leadId: lead.id }, "Error processing message with DeepSeek");
+    logActivity({
+      accountId,
+      actor: "system",
+      category: "chat",
+      action: "ai_reply_error",
+      summary: `Gagal memproses balasan AI untuk ${lead.custom_name || lead.push_name || lead.phone}`,
+      target: lead.phone,
+      detail: err instanceof Error ? err.message : String(err),
+    });
   }
 }
 
@@ -841,7 +878,8 @@ export async function generateCrmMessage(
   dayNumber: number,
   guideline?: string,
   lead?: Lead,
-  accountIdOverride?: number
+  accountIdOverride?: number,
+  layerNumber = 1
 ): Promise<{ text: string; tokensUsed: number }> {
   const resolvedAccountId = accountIdOverride ?? lead?.account_id ?? 1;
   const { apiKey, baseURL, model } = resolveLlmConfig(undefined, resolvedAccountId);
@@ -851,7 +889,8 @@ export async function generateCrmMessage(
 
   const client = createLlmClient(apiKey, baseURL);
   const llmParams = settingsRepo.getLlmParams(resolvedAccountId);
-  const catalogOptions = resolveCrmCatalogPromptOptions(resolvedAccountId, true);
+  const effectiveLayer = Math.max(1, Math.floor(Number(layerNumber) || 1));
+  const catalogOptions = resolveCrmCatalogPromptOptions(resolvedAccountId, true, effectiveLayer);
   const recentMessages = lead
     ? messageRepo.getRecentForContext(lead.id, llmParams.crmContextMessages)
     : [];

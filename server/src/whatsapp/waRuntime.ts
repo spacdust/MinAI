@@ -46,6 +46,8 @@ export interface AccountRuntime {
   pendingForcedLabelResync: boolean;
   resyncSnapshotAssocs: Set<string> | null;
   pendingAssocPromises: Set<Promise<void>>;
+  knownLidsByLeadId: Map<number, Set<string>>;
+  appPendingLabelOps: Map<string, number>;
   connectedAtMs: number;
   rateLimitUntilMs: number;
   state: WaStateSnapshot;
@@ -93,6 +95,8 @@ export function getRuntime(accountId = 1): AccountRuntime {
       pendingForcedLabelResync: false,
       resyncSnapshotAssocs: null,
       pendingAssocPromises: new Set<Promise<void>>(),
+      knownLidsByLeadId: new Map<number, Set<string>>(),
+      appPendingLabelOps: new Map<string, number>(),
       connectedAtMs: 0,
       rateLimitUntilMs: 0,
       state: {

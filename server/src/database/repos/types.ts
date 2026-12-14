@@ -173,11 +173,20 @@ export interface DashboardStats {
     followUpQueue: number;
     followUpSent30d: number;
     followUpConverted30d: number;
+    followUpWindowActive?: boolean;
+    followUpWindowLabel?: string;
     crmEnabled: boolean;
     crmActive: number;
     crmSent30d: number;
     crmConverted30d: number;
+    crmWindowActive?: boolean;
+    crmWindowLabel?: string;
   };
+  dailyTrend?: Array<{
+    date: string;
+    leads: number;
+    orders: number;
+  }>;
 }
 
 export interface EnrichedExportLead extends LeadWithMeta {

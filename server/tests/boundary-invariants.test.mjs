@@ -1,0 +1,289 @@
+import assert from "node:assert/strict";
+import fs from "node:fs";
+import os from "node:os";
+import path from "node:path";
+import { after, before, describe, it } from "node:test";
+import { pathToFileURL } from "node:url";
+
+const tmpDir = fs.mkdtempSync(path.join(os.tmpdir(), "minai-boundary-"));
+process.env.DB_PATH = path.join(tmpDir, "boundary.db");
+process.env.ACTIVITY_LOGS_DIR = path.join(tmpDir, "logs");
+
+const serverDir = path.resolve(import.meta.dirname, "..");
+const distDir = path.join(serverDir, "dist");
+
+const dbMod = await import(pathToFileURL(path.join(distDir, "database", "db.js")).href);
+const repoMod = await import(pathToFileURL(path.join(distDir, "database", "repositories.js")).href);
+const fuMod = await import(pathToFileURL(path.join(distDir, "whatsapp", "followUpScheduler.js")).href);
+const crmMod = await import(pathToFileURL(path.join(distDir, "whatsapp", "crmScheduler.js")).href);
+const waLabelsMod = await import(pathToFileURL(path.join(distDir, "whatsapp", "waLabels.js")).href);
+const promptMod = await import(pathToFileURL(path.join(distDir, "llm", "promptBuilder.js")).href);
+
+const { getDb, initDatabase } = dbMod;
+const {
+  accountRepo,
+  crmRepo,
+  labelRepo,
+  leadRepo,
+  messageRepo,
+  orderRepo,
+  settingsRepo,
+} = repoMod;
+const { MAX_FOLLOWUP_DELAY_MINUTES, parseFollowUpRules } = fuMod;
+const { parseCrmRules } = crmMod;
+
+describe("MinAI Boundary & Invariant Test Suite (BUG-001 to BUG-056)", () => {
+  let accountId = 1;
+
+  before(() => {
+    initDatabase();
+    accountId = accountRepo.list()[0]?.id ?? 1;
+  });
+
+  after(() => {
+    try {
+      getDb().close();
+    } catch {
+      // ignore
+    }
+    try {
+      fs.rmSync(tmpDir, { recursive: true, force: true });
+    } catch {
+      // ignore
+    }
+  });
+
+  it("enforces Follow-Up 30-day max delay and dynamic lookback without -48h cutoff ([BUG-055])", () => {
+    assert.equal(MAX_FOLLOWUP_DELAY_MINUTES, 43_200);
+    const parsed = parseFollowUpRules(
+      JSON.stringify([
+        { id: "l1", delayMinutes: -5, mode: "manual", message: "min clamp" },
+        { id: "l2", delayMinutes: 43200, mode: "ai", message: "30 hari" },
+        { id: "l3", delayMinutes: 999999, mode: "manual", message: "max clamp" },
+      ])
+    );
+    assert.equal(parsed[0].delayMinutes, 1);
+    assert.equal(parsed[1].delayMinutes, 43_200);
+    assert.equal(parsed[2].delayMinutes, 43_200);
+
+    // Lead with last_message_at 29 days ago (must NOT be dropped by -48h cutoff)
+    const oldLead = leadRepo.upsertFromIncoming({
+      accountId,
+      jid: "628111000001@s.whatsapp.net",
+      phone: "628111000001",
+      pushName: "Lead 29 Hari",
+    });
+    messageRepo.create({ accountId, leadId: oldLead.id, senderType: "bot", content: "Bot reply 29d ago" });
+    getDb()
+      .prepare(`UPDATE leads SET last_message_at = datetime('now', '-29 days'), status = 'ASKING' WHERE id = ?`)
+      .run(oldLead.id);
+
+    // Lead with last sender = admin (must NOT be eligible)
+    const adminLead = leadRepo.upsertFromIncoming({
+      accountId,
+      jid: "628111000002@s.whatsapp.net",
+      phone: "628111000002",
+      pushName: "Lead Admin",
+    });
+    messageRepo.create({ accountId, leadId: adminLead.id, senderType: "admin", content: "Admin reply" });
+    getDb().prepare(`UPDATE leads SET status = 'ASKING' WHERE id = ?`).run(adminLead.id);
+
+    // Lead already completed (followup_step >= maxSteps)
+    const doneLead = leadRepo.upsertFromIncoming({
+      accountId,
+      jid: "628111000003@s.whatsapp.net",
+      phone: "628111000003",
+      pushName: "Lead Done",
+    });
+    messageRepo.create({ accountId, leadId: doneLead.id, senderType: "bot", content: "Bot reply" });
+    getDb().prepare(`UPDATE leads SET status = 'ASKING', followup_step = 3 WHERE id = ?`).run(doneLead.id);
+
+    const candidates = leadRepo.listFollowUpCandidates(accountId, 37, 3);
+    const ids = new Set(candidates.map((c) => c.id));
+    assert.equal(ids.has(oldLead.id), true, "29-day old bot-replied lead should still be eligible");
+    assert.equal(ids.has(adminLead.id), false, "admin-replied lead must be excluded");
+    assert.equal(ids.has(doneLead.id), false, "completed followup_step lead must be excluded");
+  });
+
+  it("prevents CRM batch-50 starvation from NEED_HUMAN/CRM_NEED_HUMAN and anchors to last_order_at ([BUG-015], [BUG-025], [BUG-056])", () => {
+    const crmRules = parseCrmRules(
+      JSON.stringify([
+        { id: "c2", delayDays: 365, mode: "manual", message: "1 tahun" },
+        { id: "c1", delayDays: 1, mode: "manual", message: "1 hari" },
+        { id: "c3", delayDays: 999, mode: "manual", message: "clamp 365" },
+      ])
+    );
+    assert.deepEqual(
+      crmRules.map((r) => r.delayDays),
+      [1, 365, 365],
+      "CRM rules should clamp to 365 and sort ascending"
+    );
+
+    // Create 60 contacts whose linked lead is CRM_NEED_HUMAN or NEED_HUMAN
+    for (let i = 0; i < 60; i++) {
+      const phone = `62822200${String(i).padStart(4, "0")}`;
+      const lead = leadRepo.upsertFromIncoming({
+        accountId,
+        jid: `${phone}@s.whatsapp.net`,
+        phone,
+        pushName: `Blocked ${i}`,
+      });
+      leadRepo.updateStatus(lead.id, i % 2 === 0 ? "CRM_NEED_HUMAN" : "NEED_HUMAN");
+      crmRepo.upsertFromOrder({ accountId, phone, name: `Blocked ${i}`, leadId: lead.id });
+    }
+
+    // Create valid paused-AI lead (must STILL be eligible for CRM per [BUG-015])
+    const validPhone = "628222999001";
+    const validLead = leadRepo.upsertFromIncoming({
+      accountId,
+      jid: `${validPhone}@s.whatsapp.net`,
+      phone: validPhone,
+      pushName: "Valid CRM",
+    });
+    leadRepo.setPaused(validLead.id, true);
+    const validCrm = crmRepo.upsertFromOrder({ accountId, phone: validPhone, name: "Valid CRM", leadId: validLead.id });
+
+    // Create completed CRM contact (crm_step >= maxSteps)
+    const donePhone = "628222999002";
+    const doneCrm = crmRepo.upsertFromOrder({ accountId, phone: donePhone, name: "Done CRM" });
+    crmRepo.markCrmSent(doneCrm.id, 3);
+
+    const active = crmRepo.listActiveForScheduler(accountId, 3);
+    const activeIds = new Set(active.map((c) => c.id));
+    assert.equal(active.length, 1, "All 60 NEED_HUMAN/CRM_NEED_HUMAN and completed contacts must be excluded");
+    assert.equal(activeIds.has(validCrm.id), true, "Valid paused-AI CRM contact must not be starved");
+    assert.equal(activeIds.has(doneCrm.id), false);
+
+    // Verify markCrmSent preserves last_order_at (Hari ke-N stays anchored to order date)
+    const beforeOrderAt = validCrm.last_order_at;
+    const afterSent = crmRepo.markCrmSent(validCrm.id, 1);
+    assert.equal(afterSent.crm_step, 1);
+    assert.equal(afterSent.last_order_at, beforeOrderAt);
+    assert.ok(afterSent.last_crm_at);
+  });
+
+  it("cleans multi-LID wa_chat_labels on detach and unenrolls CRM on trigger label removal ([BUG-019], [BUG-049], [BUG-052], [BUG-054])", async () => {
+    const phone = "628333000111";
+    const jid = `${phone}@s.whatsapp.net`;
+    const lid1 = "111222333@lid";
+    const lid2 = "444555666@lid";
+
+    const lead = leadRepo.upsertFromIncoming({
+      accountId,
+      jid,
+      phone,
+      pushName: "Multi LID Contact",
+    });
+    labelRepo.recordLeadLid(accountId, lead.id, lid1);
+    labelRepo.recordLeadLid(accountId, lead.id, lid2);
+
+    const lblOrder = labelRepo.upsert({ accountId, id: "wa-order-1", name: "Order selesai", color: 1 });
+    labelRepo.upsert({ accountId, id: "wa-del-1", name: "Label Dihapus", color: 2, deleted: true });
+
+    // Seed wa_chat_labels across JID and both LIDs
+    labelRepo.upsertChatLabelMapping(accountId, [jid, lid1, lid2], lblOrder.id);
+    labelRepo.upsertChatLabelMapping(accountId, [lid1], "wa-del-1");
+
+    labelRepo.sweepPendingChatLabelsForAccount(accountId);
+    const attachedNames = labelRepo.getForLead(lead.id).map((l) => l.name);
+    assert.deepEqual(attachedNames, ["Order selesai"], "Deleted labels must never be attached");
+
+    // Enroll CRM via trigger label
+    settingsRepo.set("auto_crm_require_label", "Order selesai", accountId);
+    crmRepo.enrollOnTriggerLabel(lead, "Order selesai");
+    assert.ok(crmRepo.findByPhone(phone, accountId), "CRM contact should be enrolled");
+
+    // Detach label across all keys + unenroll CRM
+    await waLabelsMod.syncAssignChatLabel(jid, lead.id, lblOrder.id, false, true, accountId);
+    crmRepo.unenrollOnTriggerLabel(lead, "Order selesai");
+
+    // Sweep again -> must NOT resurrect the label!
+    labelRepo.sweepPendingChatLabelsForAccount(accountId);
+    assert.equal(labelRepo.getForLead(lead.id).length, 0, "Multi-LID detach must not resurrect");
+    assert.equal(crmRepo.findByPhone(phone, accountId), undefined, "CRM contact must unenroll when trigger label removed");
+  });
+
+  it("respects followup_reset_on_customer_reply toggle and exports >200 orders safely ([BUG-020], [BUG-022], [BUG-042])", () => {
+    const lead = leadRepo.upsertFromIncoming({
+      accountId,
+      jid: "628444000111@s.whatsapp.net",
+      phone: "628444000111",
+      pushName: "Toggle FU",
+    });
+    leadRepo.markFollowUpSent(lead.id, 2);
+
+    // Non-reset mode: customer reply preserves followup_step = 2
+    settingsRepo.set("followup_reset_on_customer_reply", "false", accountId);
+    messageRepo.create({ accountId, leadId: lead.id, senderType: "customer", content: "oke kak" });
+    assert.equal(leadRepo.findById(lead.id).followup_step, 2);
+
+    // Reset mode: customer reply resets followup_step = 0
+    settingsRepo.set("followup_reset_on_customer_reply", "true", accountId);
+    messageRepo.create({ accountId, leadId: lead.id, senderType: "customer", content: "halo lagi" });
+    const afterReset = leadRepo.findById(lead.id);
+    assert.equal(afterReset.followup_step, 0);
+    assert.equal(afterReset.last_followup_at, null);
+
+    // >200 order CSV export without truncation ([BUG-042]) and Excel-safe phone ([BUG-020])
+    for (let i = 0; i < 210; i++) {
+      const p = `62855500${String(i).padStart(4, "0")}`;
+      const oLead = leadRepo.upsertFromIncoming({
+        accountId,
+        jid: `${p}@s.whatsapp.net`,
+        phone: p,
+        pushName: `Buyer ${i}`,
+      });
+      orderRepo.create({
+        accountId,
+        leadId: oLead.id,
+        customerName: `Buyer ${i}`,
+        phone: p,
+        address: "Jl Test",
+        itemsSummary: "Durian Kupas x1",
+      });
+    }
+    const csv = orderRepo.exportCsv({ accountId });
+    const lines = csv.trim().split(/\r?\n/);
+    assert.ok(lines.length >= 211, `Expected >=211 CSV lines (header + 210 orders), got ${lines.length}`);
+    assert.ok(lines[1].includes("628555"), "CSV should contain normalized phone");
+  });
+
+  it("activates CRM custom catalog only from configured auto_crm_custom_catalog_min_layer onwards", () => {
+    settingsRepo.set("auto_crm_custom_catalog_enabled", "true", accountId);
+    settingsRepo.set("auto_crm_custom_catalog", "### Paket Khusus CRM Layer 2\n- Durian Spesial CRM Rp 123.000", accountId);
+
+    // Default min_layer = 1 -> active immediately even at crm_step 0
+    settingsRepo.set("auto_crm_custom_catalog_min_layer", "1", accountId);
+    assert.equal(promptMod.resolveCrmCatalogPromptOptions(accountId, true, 0).useCustomProducts, true);
+    assert.equal(promptMod.resolveCrmCatalogPromptOptions(accountId, false, 5).useCustomProducts, false);
+
+    // min_layer = 2 -> Layer #1 (step 0 or 1) still uses main catalog, Layer #2+ (step >= 2) uses custom CRM catalog
+    settingsRepo.set("auto_crm_custom_catalog_min_layer", "2", accountId);
+    assert.equal(promptMod.resolveCrmCatalogPromptOptions(accountId, true, 0).useCustomProducts, false);
+    assert.equal(promptMod.resolveCrmCatalogPromptOptions(accountId, true, 1).useCustomProducts, false);
+    assert.equal(promptMod.resolveCrmCatalogPromptOptions(accountId, true, 2).useCustomProducts, true);
+    assert.equal(promptMod.resolveCrmCatalogPromptOptions(accountId, true, 3).useCustomProducts, true);
+
+    const phone = "628666000111";
+    const lead = leadRepo.upsertFromIncoming({
+      accountId,
+      jid: `${phone}@s.whatsapp.net`,
+      phone,
+      pushName: "CRM Layer Catalog",
+    });
+    const crm = crmRepo.upsertFromOrder({ accountId, phone, name: "CRM Layer Catalog", leadId: lead.id });
+
+    // After Layer #1 sent (crm_step = 1 < 2), buildDeepSeekMessages must NOT inject custom CRM catalog
+    crmRepo.markCrmSent(crm.id, 1);
+    const msgsStep1 = promptMod.buildDeepSeekMessages(lead, [], "Mau tanya harga");
+    assert.equal(String(msgsStep1[0].content).includes("Paket Khusus CRM Layer 2"), false);
+
+    // After Layer #2 sent (crm_step = 2 >= 2), buildDeepSeekMessages MUST inject custom CRM catalog
+    crmRepo.markCrmSent(crm.id, 2);
+    const msgsStep2 = promptMod.buildDeepSeekMessages(lead, [], "Mau repeat order");
+    assert.equal(String(msgsStep2[0].content).includes("Paket Khusus CRM Layer 2"), true);
+
+    settingsRepo.set("auto_crm_custom_catalog_min_layer", "1", accountId);
+    settingsRepo.set("auto_crm_custom_catalog_enabled", "false", accountId);
+  });
+});

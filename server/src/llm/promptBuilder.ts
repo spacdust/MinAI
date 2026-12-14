@@ -45,11 +45,19 @@ export function buildStaticSystemPrompt(options?: {
 
 export function resolveCrmCatalogPromptOptions(
   accountId: number,
-  isCrmCustomer: boolean
+  isCrmCustomer: boolean,
+  activeLayerNumber?: number
 ): { accountId: number; useCustomProducts: boolean; customProductsMarkdown?: string } {
   if (!isCrmCustomer) return { accountId, useCustomProducts: false };
   const enabled = settingsRepo.get("auto_crm_custom_catalog_enabled", accountId) === "true";
   if (!enabled) return { accountId, useCustomProducts: false };
+  const minLayer = Math.max(
+    1,
+    Math.floor(Number(settingsRepo.get("auto_crm_custom_catalog_min_layer", accountId) ?? "1") || 1)
+  );
+  if (minLayer > 1 && (activeLayerNumber ?? 0) < minLayer) {
+    return { accountId, useCustomProducts: false };
+  }
   return {
     accountId,
     useCustomProducts: true,
@@ -154,8 +162,12 @@ export function buildDeepSeekMessages(
   latestText: string
 ): ChatCompletionMessageParam[] {
   const accountId = lead.account_id ?? 1;
-  const isCrm = crmRepo.isCrmLead(lead.id, lead.phone, accountId);
-  const catalogOptions = resolveCrmCatalogPromptOptions(accountId, isCrm);
+  const crmContact = crmRepo.findForLead(lead.id, lead.phone, accountId);
+  const catalogOptions = resolveCrmCatalogPromptOptions(
+    accountId,
+    Boolean(crmContact),
+    crmContact?.crm_step ?? 0
+  );
   const result: ChatCompletionMessageParam[] = [
     { role: "system", content: buildStaticSystemPrompt(catalogOptions) },
     { role: "system", content: buildDynamicLeadContext(lead, latestText) },

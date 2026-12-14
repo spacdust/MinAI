@@ -1,5 +1,6 @@
 import type { Server as SocketIOServer } from "socket.io";
 import { labelRepo, leadRepo, settingsRepo } from "../database/repositories.js";
+import { logActivity } from "../utils/activityLogger.js";
 import { logger } from "../utils/logger.js";
 import { syncAssignChatLabel } from "./client.js";
 
@@ -124,30 +125,50 @@ export async function applyAutoLabelRules(
     );
     if (rules.length === 0) return;
 
+    const currentLabelIds = new Set(labelRepo.getForLead(lead.id).map((l) => l.id));
     let changed = false;
     for (const rule of rules) {
       if (!matchesRule(rule, context)) continue;
 
+      let ruleChanged = false;
+      let addedName = "";
+      let removedName = "";
+
       if (rule.labelName) {
         const targetLabel = labelRepo.findByName(rule.labelName, accountId);
-        if (targetLabel) {
+        if (targetLabel && !currentLabelIds.has(targetLabel.id)) {
           await syncAssignChatLabel(lead.jid, lead.id, targetLabel.id, true, true, accountId);
-          changed = true;
+          currentLabelIds.add(targetLabel.id);
+          addedName = rule.labelName;
+          ruleChanged = true;
         }
       }
 
       if (rule.removeLabelName) {
         const removeLabel = labelRepo.findByName(rule.removeLabelName, accountId);
-        if (removeLabel) {
+        if (removeLabel && currentLabelIds.has(removeLabel.id)) {
           await syncAssignChatLabel(lead.jid, lead.id, removeLabel.id, false, true, accountId);
-          changed = true;
+          currentLabelIds.delete(removeLabel.id);
+          removedName = rule.removeLabelName;
+          ruleChanged = true;
         }
       }
 
+      if (!ruleChanged) continue;
+      changed = true;
+
       logger.info(
-        { accountId, leadId: lead.id, trigger, labelName: rule.labelName, removeLabelName: rule.removeLabelName },
+        { accountId, leadId: lead.id, trigger, labelName: addedName, removeLabelName: removedName },
         "Applied auto-label rule"
       );
+      logActivity({
+        accountId,
+        actor: "bot",
+        category: "label",
+        action: "auto_label",
+        summary: `Auto-Label (${trigger}): ${addedName ? `+${addedName}` : ""}${addedName && removedName ? " / " : ""}${removedName ? `-${removedName}` : ""} ke ${lead.custom_name || lead.push_name || lead.phone}`,
+        target: lead.phone,
+      });
     }
 
     if (changed && ioRef) {

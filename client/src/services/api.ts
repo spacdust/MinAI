@@ -118,7 +118,14 @@ export const api = {
       }
     ),
 
-  getStats: () => requestJson<DashboardStats>(withAccountQuery("/api/stats")),
+  getStats: (params?: { dateRange?: MetricsDateRange; startDate?: string; endDate?: string }) => {
+    const qs = new URLSearchParams();
+    if (params?.dateRange) qs.set("dateRange", params.dateRange);
+    if (params?.startDate) qs.set("startDate", params.startDate);
+    if (params?.endDate) qs.set("endDate", params.endDate);
+    const suffix = qs.toString() ? `?${qs.toString()}` : "";
+    return requestJson<DashboardStats>(withAccountQuery(`/api/stats${suffix}`));
+  },
   getLeads: (params?: {
     search?: string;
     status?: string;
@@ -384,7 +391,12 @@ export const api = {
         body: JSON.stringify({ accountId: activeAccountId, ...payload }),
       }
     ),
-  previewCrmAi: (payload: { dayNumber?: number; guideline?: string; contactId?: number }) =>
+  previewCrmAi: (payload: {
+    dayNumber?: number;
+    guideline?: string;
+    contactId?: number;
+    layerNumber?: number;
+  }) =>
     requestJson<{ ok: boolean; text: string; tokensUsed: number; contactName: string }>(
       "/api/crm/preview-ai",
       {
@@ -472,4 +484,46 @@ export const api = {
       method: "POST",
       body: JSON.stringify({ accountId: activeAccountId, ...payload }),
     }),
+
+  getActivityLogs: (opts?: {
+    date?: string;
+    actor?: string;
+    category?: string;
+    search?: string;
+    limit?: number;
+  }) => {
+    const qs = new URLSearchParams({ accountId: String(activeAccountId) });
+    if (opts?.date) qs.set("date", opts.date);
+    if (opts?.actor && opts.actor !== "all") qs.set("actor", opts.actor);
+    if (opts?.category && opts.category !== "all") qs.set("category", opts.category);
+    if (opts?.search) qs.set("search", opts.search);
+    if (opts?.limit) qs.set("limit", String(opts.limit));
+    return requestJson<import("@/types").ActivityLogsResponse>(`/api/activity-logs?${qs.toString()}`);
+  },
+
+  getActivityLogsExportUrl: (
+    opts?: {
+      date?: string;
+      actor?: string;
+      category?: string;
+      search?: string;
+    },
+    format: "csv" | "json" = "csv"
+  ) => {
+    const qs = new URLSearchParams({
+      accountId: String(activeAccountId),
+      format,
+    });
+    if (opts?.date) qs.set("date", opts.date);
+    if (opts?.actor && opts.actor !== "all") qs.set("actor", opts.actor);
+    if (opts?.category && opts.category !== "all") qs.set("category", opts.category);
+    if (opts?.search) qs.set("search", opts.search);
+    return `/api/activity-logs/export?${qs.toString()}`;
+  },
+
+  clearActivityLogs: () =>
+    requestJson<{ ok: boolean; removedFiles: number }>(
+      `/api/activity-logs?accountId=${activeAccountId}`,
+      { method: "DELETE" }
+    ),
 };

@@ -2,6 +2,7 @@ import type { Router } from "express";
 import type { Server as SocketIOServer } from "socket.io";
 import { automationLogRepo, crmRepo, labelRepo, leadRepo, settingsRepo, type MetricsDateRange } from "../../database/repositories.js";
 import { generateCrmMessage, generateFollowUpMessage } from "../../llm/deepseek.js";
+import { logActivity } from "../../utils/activityLogger.js";
 import { logger } from "../../utils/logger.js";
 import { getWaState, isWaLabelSyncReady, resyncWaLabels, syncAssignChatLabel } from "../../whatsapp/client.js";
 import { parseCrmRules, sendCrmLayerToContact } from "../../whatsapp/crmScheduler.js";
@@ -32,8 +33,9 @@ export function registerAutomationRoutes(apiRouter: Router, io: SocketIOServer):
       leadId?: number;
     };
     try {
+      const requestedLead = leadId ? leadRepo.findById(Number(leadId)) : undefined;
       const sampleLead =
-        (leadId ? leadRepo.findById(Number(leadId)) : undefined) ??
+        (requestedLead && (requestedLead.account_id ?? 1) === accountId ? requestedLead : undefined) ??
         leadRepo.listAll(1, accountId)[0] ?? {
           id: 0,
           account_id: accountId,
@@ -114,6 +116,14 @@ export function registerAutomationRoutes(apiRouter: Router, io: SocketIOServer):
     const step = Math.min(lead.followup_step ?? 0, rules.length - 1);
     try {
       const updated = await sendFollowUpToLead(lead, step, rules[step], io);
+      logActivity({
+        accountId,
+        actor: "admin",
+        category: "followup",
+        action: "manual_followup_now",
+        summary: `Admin mengirim Follow-Up Layer #${step + 1} secara manual ke ${lead.custom_name || lead.push_name || lead.phone}`,
+        target: lead.phone,
+      });
       res.json({ ok: true, lead: updated });
     } catch (err) {
       res.status(500).json({
@@ -132,21 +142,32 @@ export function registerAutomationRoutes(apiRouter: Router, io: SocketIOServer):
     const updated = leadRepo.resetFollowUpStep(leadId);
     if (updated) {
       io.emit("lead:updated", { accountId: updated.account_id, lead: updated });
+      logActivity({
+        accountId: updated.account_id,
+        actor: "admin",
+        category: "followup",
+        action: "reset_followup_step",
+        summary: `Admin mereset tahap Follow-Up untuk ${updated.custom_name || updated.push_name || updated.phone}`,
+        target: updated.phone,
+      });
     }
     res.json({ ok: true, lead: updated });
   });
 
   apiRouter.post("/crm/preview-ai", async (req, res) => {
     const accountId = parseAccountId(req);
-    const { dayNumber, guideline, contactId } = req.body as {
+    const { dayNumber, guideline, contactId, layerNumber } = req.body as {
       dayNumber?: number;
       guideline?: string;
       contactId?: number;
+      layerNumber?: number;
     };
     try {
+      const requestedSample = contactId ? crmRepo.findById(Number(contactId)) : undefined;
       const sampleContact =
-        (contactId ? crmRepo.findById(Number(contactId)) : undefined) ??
-        crmRepo.list({ accountId, filter: "all" })[0];
+        (requestedSample && (requestedSample.account_id ?? 1) === accountId
+          ? requestedSample
+          : undefined) ?? crmRepo.list({ accountId, filter: "all" })[0];
       const contactName = sampleContact?.name || "Kak Budi";
       const phone = sampleContact?.phone || "6281234567890";
       const linkedLead =
@@ -158,7 +179,9 @@ export function registerAutomationRoutes(apiRouter: Router, io: SocketIOServer):
         phone,
         Math.max(1, Number(dayNumber ?? 1) || 1),
         guideline,
-        linkedLead
+        linkedLead,
+        accountId,
+        Math.max(1, Math.floor(Number(layerNumber ?? 1) || 1))
       );
       res.json({
         ok: true,
@@ -191,6 +214,14 @@ export function registerAutomationRoutes(apiRouter: Router, io: SocketIOServer):
     }
     const result = crmRepo.upsertBulk([{ phone, name }], "manual", accountId);
     io.emit("crm:updated", { accountId, source: "manual" });
+    logActivity({
+      accountId,
+      actor: "admin",
+      category: "crm",
+      action: "add_crm_contact",
+      summary: `Admin menambah kontak CRM "${name || phone}"`,
+      target: phone,
+    });
     res.json({ ok: true, ...result });
   });
 
@@ -205,6 +236,13 @@ export function registerAutomationRoutes(apiRouter: Router, io: SocketIOServer):
     }
     const result = crmRepo.upsertBulk(contacts, "import", accountId);
     io.emit("crm:updated", { accountId, source: "import" });
+    logActivity({
+      accountId,
+      actor: "admin",
+      category: "crm",
+      action: "import_crm_contacts",
+      summary: `Admin mengimpor kontak CRM (+${result.added} baru, ${result.updated} diperbarui)`,
+    });
     res.json({ ok: true, ...result });
   });
 
@@ -219,6 +257,13 @@ export function registerAutomationRoutes(apiRouter: Router, io: SocketIOServer):
     }
     const synced = crmRepo.syncFromExistingOrders(accountId);
     io.emit("crm:updated", { accountId, source: "sync" });
+    logActivity({
+      accountId,
+      actor: "admin",
+      category: "crm",
+      action: "sync_crm_orders",
+      summary: `Admin menyinkronkan CRM dari Order Selesai (${synced} kontak baru)`,
+    });
     res.json({ ok: true, synced });
   });
 
@@ -235,6 +280,14 @@ export function registerAutomationRoutes(apiRouter: Router, io: SocketIOServer):
       return;
     }
     io.emit("crm:updated", { accountId: updated.account_id, contact: updated });
+    logActivity({
+      accountId: updated.account_id,
+      actor: "admin",
+      category: "crm",
+      action: "update_crm_contact",
+      summary: `Admin memperbarui kontak CRM ${updated.name || updated.phone} (aktif: ${updated.crm_enabled ? "ya" : "jeda"}, layer: #${updated.crm_step})`,
+      target: updated.phone,
+    });
     res.json({ contact: updated });
   });
 
@@ -247,6 +300,13 @@ export function registerAutomationRoutes(apiRouter: Router, io: SocketIOServer):
     }
     const updated = crmRepo.bulkUpdateStep(ids, Number(crm_step ?? 0));
     io.emit("crm:updated", { accountId, source: "bulk" });
+    logActivity({
+      accountId,
+      actor: "admin",
+      category: "crm",
+      action: "bulk_update_crm_step",
+      summary: `Admin mengubah tahap ${updated} kontak CRM ke Layer #${Number(crm_step ?? 0)}`,
+    });
     res.json({ ok: true, updated });
   });
 
@@ -312,16 +372,34 @@ export function registerAutomationRoutes(apiRouter: Router, io: SocketIOServer):
     }
     const deleted = await unenrollCrmContactsWithLabelCleanup(ids, removeLabel !== false);
     io.emit("crm:updated", { accountId, source: "bulk_unenroll" });
+    logActivity({
+      accountId,
+      actor: "admin",
+      category: "crm",
+      action: "bulk_unenroll_crm",
+      summary: `Admin mengeluarkan ${deleted} kontak dari daftar CRM`,
+    });
     res.json({ ok: true, deleted });
   });
 
   apiRouter.delete("/crm/contacts/:id", async (req, res) => {
     const id = Number(req.params.id);
+    const existingCrm = crmRepo.findById(id);
     const removeLabel = req.query.removeLabel !== "false";
     const deleted = await unenrollCrmContactsWithLabelCleanup([id], removeLabel);
     if (deleted === 0) {
       res.status(404).json({ error: "Kontak CRM tidak ditemukan" });
       return;
+    }
+    if (existingCrm) {
+      logActivity({
+        accountId: existingCrm.account_id ?? 1,
+        actor: "admin",
+        category: "crm",
+        action: "unenroll_crm_contact",
+        summary: `Admin menghapus ${existingCrm.name || existingCrm.phone} dari daftar CRM`,
+        target: existingCrm.phone,
+      });
     }
     res.json({ ok: true, id, deleted });
   });
@@ -346,6 +424,14 @@ export function registerAutomationRoutes(apiRouter: Router, io: SocketIOServer):
     const step = Math.min(contact.crm_step ?? 0, rules.length - 1);
     try {
       await sendCrmLayerToContact(contact.id, step, rules[step], io);
+      logActivity({
+        accountId,
+        actor: "admin",
+        category: "crm",
+        action: "manual_crm_send_now",
+        summary: `Admin mengirim CRM Layer #${step + 1} secara manual ke ${contact.name || contact.phone}`,
+        target: contact.phone,
+      });
       res.json({ ok: true, contact: crmRepo.findById(contact.id) });
     } catch (err) {
       res.status(500).json({

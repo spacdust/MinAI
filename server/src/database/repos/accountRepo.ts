@@ -108,6 +108,7 @@ export const accountRepo = {
       db.prepare(`DELETE FROM automation_logs WHERE account_id = ?`).run(id);
       db.prepare(`DELETE FROM crm_contacts WHERE account_id = ?`).run(id);
       db.prepare(`DELETE FROM wa_chat_labels WHERE account_id = ?`).run(id);
+      db.prepare(`DELETE FROM lead_lids WHERE account_id = ?`).run(id);
       db.prepare(`DELETE FROM lead_labels WHERE account_id = ?`).run(id);
       db.prepare(`DELETE FROM wa_labels WHERE account_id = ?`).run(id);
       db.prepare(`DELETE FROM orders WHERE account_id = ?`).run(id);

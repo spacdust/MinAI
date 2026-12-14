@@ -1,34 +1,41 @@
-import { useState } from "react";
+import { useRef, useState } from "react";
 import {
   BookOpen,
   Copy,
+  Download,
   ImagePlus,
   Loader2,
   Plus,
   Save,
   Trash2,
+  Upload,
   X,
 } from "lucide-react";
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
 import { Card, CardContent, CardHeader, CardTitle } from "@/components/ui/card";
+import { ConfirmDialog } from "@/components/ui/confirm-dialog";
 import { CustomSelect } from "@/components/ui/custom-select";
 import { Input } from "@/components/ui/input";
 import { SegmentedControl } from "@/components/ui/segmented-control";
 import { Switch } from "@/components/ui/switch";
 import { Textarea } from "@/components/ui/textarea";
 import { useToast } from "@/components/ui/toast";
-import { api } from "@/services/api";
+import { api, getActiveAccountId } from "@/services/api";
 import {
   parseProductsMarkdown,
   serializeProductsMarkdown,
   type ProductItem,
   type ProductsData,
 } from "@/utils/knowledgeParser";
+import { downloadProductBackupJson, parseProductBackupFile } from "@/utils/productBackup";
 
 interface CrmCatalogPanelProps {
   enabled: boolean;
   onChangeEnabled: (next: boolean) => void;
+  minLayer: number;
+  onChangeMinLayer: (next: number) => void;
+  layerCount: number;
   catalogMarkdown: string;
   onChangeCatalogMarkdown: (next: string) => void;
 }
@@ -36,6 +43,9 @@ interface CrmCatalogPanelProps {
 export function CrmCatalogPanel({
   enabled,
   onChangeEnabled,
+  minLayer,
+  onChangeMinLayer,
+  layerCount,
   catalogMarkdown,
   onChangeCatalogMarkdown,
 }: CrmCatalogPanelProps) {
@@ -43,6 +53,13 @@ export function CrmCatalogPanel({
   const [rawMode, setRawMode] = useState(false);
   const [saving, setSaving] = useState(false);
   const [copying, setCopying] = useState(false);
+  const [restoring, setRestoring] = useState(false);
+  const [pendingRestore, setPendingRestore] = useState<{
+    markdown: string;
+    productCount: number;
+    fileName: string;
+  } | null>(null);
+  const restoreInputRef = useRef<HTMLInputElement | null>(null);
   const [uploadingProductId, setUploadingProductId] = useState<string | null>(null);
 
   const productsData: ProductsData = parseProductsMarkdown(catalogMarkdown || "");
@@ -55,14 +72,19 @@ export function CrmCatalogPanel({
     const prev = enabled;
     onChangeEnabled(next);
     try {
-      await api.updateSettings({ auto_crm_custom_catalog_enabled: String(next) });
+      await api.updateSettings({
+        auto_crm_custom_catalog_enabled: String(next),
+        auto_crm_custom_catalog_min_layer: String(minLayer),
+      });
       toast({
         type: "success",
         title: next
           ? "Katalog Khusus CRM diaktifkan"
           : "Katalog Khusus CRM dinonaktifkan",
         description: next
-          ? "AI CRM kini hanya memakai produk & harga dari katalog khusus CRM."
+          ? minLayer > 1
+            ? `Katalog khusus CRM aktif mulai Layer #${minLayer} (Layer #1–#${minLayer - 1} tetap pakai Katalog Utama).`
+            : "AI CRM kini hanya memakai produk & harga dari katalog khusus CRM."
           : "AI CRM kembali memakai Produk & Harga utama aplikasi.",
       });
     } catch (err) {
@@ -70,6 +92,33 @@ export function CrmCatalogPanel({
       toast({
         type: "error",
         title: "Gagal mengubah status katalog CRM",
+        description: err instanceof Error ? err.message : undefined,
+      });
+    }
+  };
+
+  const handleChangeMinLayer = async (nextVal: string) => {
+    const next = Math.max(1, Math.floor(Number(nextVal) || 1));
+    const prev = minLayer;
+    onChangeMinLayer(next);
+    try {
+      await api.updateSettings({ auto_crm_custom_catalog_min_layer: String(next) });
+      toast({
+        type: "success",
+        title:
+          next > 1
+            ? `Katalog Khusus CRM aktif mulai Layer #${next}`
+            : "Katalog Khusus CRM aktif sejak Layer #1",
+        description:
+          next > 1
+            ? `Layer #1–#${next - 1} tetap memakai Katalog Utama aplikasi.`
+            : "Semua layer CRM memakai Katalog Khusus CRM (saat switch aktif).",
+      });
+    } catch (err) {
+      onChangeMinLayer(prev);
+      toast({
+        type: "error",
+        title: "Gagal mengubah layer aktivasi katalog CRM",
         description: err instanceof Error ? err.message : undefined,
       });
     }
@@ -102,6 +151,7 @@ export function CrmCatalogPanel({
     try {
       await api.updateSettings({
         auto_crm_custom_catalog_enabled: String(enabled),
+        auto_crm_custom_catalog_min_layer: String(minLayer),
         auto_crm_custom_catalog: catalogMarkdown,
       });
       toast({
@@ -155,24 +205,66 @@ export function CrmCatalogPanel({
   return (
     <div className="space-y-4">
       <Card className={enabled ? "border-primary/40 bg-primary/5" : ""}>
-        <CardContent className="flex flex-col gap-3 pt-4 sm:flex-row sm:items-center sm:justify-between">
-          <div className="space-y-1">
-            <div className="flex items-center gap-2">
-              <BookOpen className="h-4 w-4 text-primary" />
-              <h3 className="text-sm font-semibold">Katalog Produk &amp; Harga Khusus CRM</h3>
-              <Badge variant={enabled ? "default" : "secondary"}>
-                {enabled ? "AKTIF (Override Aplikasi)" : "OPSIONAL / NONAKTIF"}
-              </Badge>
+        <CardContent className="space-y-3 pt-4">
+          <div className="flex flex-col gap-3 sm:flex-row sm:items-center sm:justify-between">
+            <div className="space-y-1">
+              <div className="flex flex-wrap items-center gap-2">
+                <BookOpen className="h-4 w-4 text-primary" />
+                <h3 className="text-sm font-semibold">Katalog Produk &amp; Harga Khusus CRM</h3>
+                <Badge variant={enabled ? "default" : "secondary"}>
+                  {enabled
+                    ? minLayer > 1
+                      ? `AKTIF MULAI LAYER #${minLayer}`
+                      : "AKTIF (Override Aplikasi)"
+                    : "OPSIONAL / NONAKTIF"}
+                </Badge>
+              </div>
+              <p className="text-xs text-muted-foreground">
+                {enabled && minLayer > 1 ? (
+                  <>
+                    Layer <strong>#1–#{minLayer - 1}</strong> tetap memakai{" "}
+                    <strong>Katalog Utama</strong>; mulai <strong>Layer #{minLayer}</strong> dan
+                    seterusnya AI CRM memakai katalog khusus di bawah ini.
+                  </>
+                ) : (
+                  <>
+                    Jika diaktifkan, AI CRM dan pesan layer AI CRM{" "}
+                    <strong>tidak lagi memakai Produk &amp; Harga utama aplikasi</strong> (CS Lead),
+                    melainkan hanya menggunakan katalog khusus di bawah ini.
+                  </>
+                )}
+              </p>
             </div>
-            <p className="text-xs text-muted-foreground">
-              Jika diaktifkan, AI CRM dan pesan layer AI CRM <strong>tidak lagi memakai Produk &amp; Harga utama aplikasi</strong> (CS Lead), melainkan hanya menggunakan katalog khusus di bawah ini.
-            </p>
+            <div className="flex shrink-0 items-center gap-2.5">
+              <span className="text-xs font-medium text-muted-foreground">
+                Aktifkan Katalog Khusus CRM
+              </span>
+              <Switch checked={enabled} onCheckedChange={(v) => void handleToggleEnabled(v)} />
+            </div>
           </div>
-          <div className="flex shrink-0 items-center gap-2.5">
-            <span className="text-xs font-medium text-muted-foreground">
-              Aktifkan Katalog Khusus CRM
-            </span>
-            <Switch checked={enabled} onCheckedChange={(v) => void handleToggleEnabled(v)} />
+
+          <div className="flex flex-col gap-2 border-t border-border/60 pt-3 sm:flex-row sm:items-center sm:justify-between">
+            <div className="space-y-0.5">
+              <p className="text-xs font-medium text-foreground">
+                Mulai Aktif pada Layer CRM ke-
+              </p>
+              <p className="text-[11px] text-muted-foreground">
+                Pelanggan sebelum layer ini tetap dilayani dengan Katalog Utama (produk &amp; harga CS Lead).
+              </p>
+            </div>
+            <div className="w-full sm:w-56">
+              <CustomSelect
+                value={String(minLayer)}
+                onChange={(val) => void handleChangeMinLayer(val)}
+                options={Array.from(
+                  { length: Math.max(layerCount, minLayer, 1) },
+                  (_, i) => i + 1
+                ).map((n) => ({
+                  value: String(n),
+                  label: n === 1 ? "Layer #1 (Langsung aktif)" : `Layer #${n}`,
+                }))}
+              />
+            </div>
           </div>
         </CardContent>
       </Card>
@@ -199,6 +291,56 @@ export function CrmCatalogPanel({
               Tambah Produk CRM
             </Button>
           )}
+          <input
+            ref={restoreInputRef}
+            type="file"
+            accept=".json,.md,application/json,text/markdown,text/plain"
+            className="hidden"
+            onChange={async (e) => {
+              const file = e.target.files?.[0];
+              e.target.value = "";
+              if (!file) return;
+              try {
+                const parsed = await parseProductBackupFile(file);
+                setPendingRestore(parsed);
+              } catch (err) {
+                toast({
+                  type: "error",
+                  title: "File backup katalog CRM tidak valid",
+                  description: err instanceof Error ? err.message : undefined,
+                });
+              }
+            }}
+          />
+          <Button
+            type="button"
+            variant="outline"
+            size="sm"
+            onClick={() => {
+              const count = downloadProductBackupJson({
+                accountId: getActiveAccountId(),
+                source: "crm_catalog",
+                productsMarkdown: catalogMarkdown || "",
+              });
+              toast({
+                type: "success",
+                title: "Backup katalog CRM diunduh",
+                description: `${count} produk diekspor ke file JSON.`,
+              });
+            }}
+          >
+            <Download className="h-3.5 w-3.5" />
+            Backup
+          </Button>
+          <Button
+            type="button"
+            variant="outline"
+            size="sm"
+            onClick={() => restoreInputRef.current?.click()}
+          >
+            <Upload className="h-3.5 w-3.5" />
+            Restore
+          </Button>
         </div>
 
         <div className="flex items-center gap-2">
@@ -528,6 +670,41 @@ export function CrmCatalogPanel({
           </Card>
         </div>
       )}
+
+      <ConfirmDialog
+        open={Boolean(pendingRestore)}
+        title="Restore Katalog Khusus CRM?"
+        description={`Pulihkan ${pendingRestore?.productCount ?? 0} produk dari "${pendingRestore?.fileName ?? ""}"? Katalog Khusus CRM saat ini akan diganti dan langsung disimpan.`}
+        confirmLabel="Ya, Restore Katalog"
+        variant="default"
+        loading={restoring}
+        onCancel={() => setPendingRestore(null)}
+        onConfirm={async () => {
+          if (!pendingRestore) return;
+          setRestoring(true);
+          try {
+            onChangeCatalogMarkdown(pendingRestore.markdown);
+            await api.updateSettings({
+              auto_crm_custom_catalog_enabled: String(enabled),
+              auto_crm_custom_catalog: pendingRestore.markdown,
+            });
+            setPendingRestore(null);
+            toast({
+              type: "success",
+              title: "Katalog Khusus CRM di-restore",
+              description: `${pendingRestore.productCount} produk berhasil dipulihkan & disimpan.`,
+            });
+          } catch (err) {
+            toast({
+              type: "error",
+              title: "Gagal me-restore katalog CRM",
+              description: err instanceof Error ? err.message : undefined,
+            });
+          } finally {
+            setRestoring(false);
+          }
+        }}
+      />
     </div>
   );
 }

@@ -4,7 +4,7 @@ import { leadExportHelpers } from "./leadExport.js";
 import { orderRepo } from "./orderRepo.js";
 import { settingsRepo } from "./settingsRepo.js";
 import { attachLabelsToLeads, buildDateClause, escapeCsvCell, formatCsvPhone, formatSqlTzOffset, normalizeIndoPhone, syncCrmNameFromLead } from "./shared.js";
-import type { DashboardStats, EnrichedExportLead, Lead, LeadQueryOptions, LeadStatus, LeadWithMeta, Order } from "./types.js";
+import type { DashboardStats, EnrichedExportLead, Lead, LeadQueryOptions, LeadStatus, LeadWithMeta, MetricsDateRange, Order } from "./types.js";
 
 export const leadRepo = {
   findByJid(jid: string, accountId = 1): Lead | undefined {
@@ -416,19 +416,38 @@ export const leadRepo = {
     };
   },
 
-  getStats(accountId = 1): DashboardStats {
+  getStats(
+    accountId = 1,
+    dateRange: MetricsDateRange = "all",
+    startDate?: string,
+    endDate?: string
+  ): DashboardStats {
     const db = getDb();
-    const sqlTz = formatSqlTzOffset(settingsRepo.getTimezoneOffsetHours(accountId));
+    const tzOffset = settingsRepo.getTimezoneOffsetHours(accountId);
+    const sqlTz = formatSqlTzOffset(tzOffset);
+    const leadDateSql = buildDateClause("created_at", dateRange, startDate, endDate, tzOffset);
+    const orderDateSql = buildDateClause("created_at", dateRange, startDate, endDate, tzOffset);
+    const leadDateAnd = leadDateSql ? `AND ${leadDateSql}` : "";
+    const orderDateAnd = orderDateSql ? `AND ${orderDateSql}` : "";
+
     const leadAgg = db
       .prepare(
         `SELECT
            SUM(CASE WHEN status != 'HISTORY_CHAT' THEN 1 ELSE 0 END) as totalLeads,
            SUM(CASE WHEN status IN ('ASKING', 'INTERESTED', 'CLOSING', 'ORDERED') THEN 1 ELSE 0 END) as prospectsCount,
+           SUM(CASE WHEN status != 'HISTORY_CHAT' AND (ad_title IS NOT NULL OR ad_source IS NOT NULL) THEN 1 ELSE 0 END) as fbLeadsTotal
+         FROM leads
+         WHERE account_id = ? ${leadDateAnd}`
+      )
+      .get(accountId) as Record<string, number | null>;
+
+    const liveAgg = db
+      .prepare(
+        `SELECT
            SUM(CASE WHEN status != 'HISTORY_CHAT' AND date(created_at, ?) = date('now', ?) THEN 1 ELSE 0 END) as leadsToday,
            SUM(CASE WHEN status = 'NEED_HUMAN' THEN 1 ELSE 0 END) as needHumanCount,
            SUM(CASE WHEN status = 'CRM_NEED_HUMAN' THEN 1 ELSE 0 END) as crmNeedHumanCount,
-           SUM(CASE WHEN is_paused = 1 THEN 1 ELSE 0 END) as pausedCount,
-           SUM(CASE WHEN status != 'HISTORY_CHAT' AND (ad_title IS NOT NULL OR ad_source IS NOT NULL) THEN 1 ELSE 0 END) as fbLeadsTotal
+           SUM(CASE WHEN is_paused = 1 THEN 1 ELSE 0 END) as pausedCount
          FROM leads
          WHERE account_id = ?`
       )
@@ -438,8 +457,15 @@ export const leadRepo = {
       .prepare(
         `SELECT
            COUNT(*) as totalOrders,
-           SUM(CASE WHEN date(created_at, ?) = date('now', ?) THEN 1 ELSE 0 END) as ordersToday,
            SUM(CASE WHEN status = 'CONFIRMED' THEN 1 ELSE 0 END) as confirmedOrders
+         FROM orders
+         WHERE account_id = ? ${orderDateAnd}`
+      )
+      .get(accountId) as Record<string, number | null>;
+
+    const orderTodayAgg = db
+      .prepare(
+        `SELECT SUM(CASE WHEN date(created_at, ?) = date('now', ?) THEN 1 ELSE 0 END) as ordersToday
          FROM orders
          WHERE account_id = ?`
       )
@@ -452,7 +478,7 @@ export const leadRepo = {
            COUNT(*) as lead_count,
            SUM(CASE WHEN status = 'ORDERED' THEN 1 ELSE 0 END) as ordered_count
          FROM leads
-         WHERE account_id = ? AND status != 'HISTORY_CHAT'
+         WHERE account_id = ? AND status != 'HISTORY_CHAT' ${leadDateAnd}
          GROUP BY COALESCE(ad_title, ad_source, 'Organik / Langsung')
          ORDER BY lead_count DESC
          LIMIT 6`
@@ -469,23 +495,89 @@ export const leadRepo = {
            SUM(CASE WHEN status = 'ORDERED' THEN 1 ELSE 0 END) as ordered,
            SUM(CASE WHEN status IN ('NEED_HUMAN', 'CRM_NEED_HUMAN') THEN 1 ELSE 0 END) as needHuman
          FROM leads
-         WHERE account_id = ? AND status != 'HISTORY_CHAT'`
+         WHERE account_id = ? AND status != 'HISTORY_CHAT' ${leadDateAnd}`
       )
       .get(accountId) as Record<string, number | null>;
+
+    // Daily trend (last 14 days or within selected range)
+    const trendLeadFilter = leadDateSql || `date(created_at, '${sqlTz}') >= date('now', '${sqlTz}', '-13 days')`;
+    const trendOrderFilter = orderDateSql || `date(created_at, '${sqlTz}') >= date('now', '${sqlTz}', '-13 days')`;
+    const leadDailyRows = db
+      .prepare(
+        `SELECT date(created_at, ?) as day, COUNT(*) as cnt
+         FROM leads
+         WHERE account_id = ? AND status != 'HISTORY_CHAT' AND ${trendLeadFilter}
+         GROUP BY day`
+      )
+      .all(sqlTz, accountId) as Array<{ day: string; cnt: number }>;
+    const orderDailyRows = db
+      .prepare(
+        `SELECT date(created_at, ?) as day, COUNT(*) as cnt
+         FROM orders
+         WHERE account_id = ? AND ${trendOrderFilter}
+         GROUP BY day`
+      )
+      .all(sqlTz, accountId) as Array<{ day: string; cnt: number }>;
+
+    const trendMap = new Map<string, { leads: number; orders: number }>();
+    for (const r of leadDailyRows) {
+      if (!r.day) continue;
+      const cur = trendMap.get(r.day) ?? { leads: 0, orders: 0 };
+      cur.leads = Number(r.cnt ?? 0);
+      trendMap.set(r.day, cur);
+    }
+    for (const r of orderDailyRows) {
+      if (!r.day) continue;
+      const cur = trendMap.get(r.day) ?? { leads: 0, orders: 0 };
+      cur.orders = Number(r.cnt ?? 0);
+      trendMap.set(r.day, cur);
+    }
+    const dailyTrend = Array.from(trendMap.entries())
+      .sort(([a], [b]) => a.localeCompare(b))
+      .slice(-14)
+      .map(([date, vals]) => ({ date, ...vals }));
 
     const followUpStats = this.getPillarFollowUpSummary(accountId);
     const crmStats = this.getPillarCrmSummary(accountId);
 
+    const localNow = new Date(Date.now() + tzOffset * 3_600_000);
+    const localMin = localNow.getUTCHours() * 60 + localNow.getUTCMinutes();
+    const isSunday = localNow.getUTCDay() === 0;
+    const parseMin = (raw: string | undefined, fallback: number) => {
+      const m = /^(\d{1,2}):(\d{2})$/.exec(String(raw ?? "").trim());
+      if (!m) return fallback;
+      const h = Number(m[1]);
+      const mn = Number(m[2]);
+      return h >= 0 && h <= 23 && mn >= 0 && mn <= 59 ? h * 60 + mn : fallback;
+    };
+
+    const fuHoursOn = settingsRepo.get("auto_followup_hours_enabled", accountId) !== "false";
+    const fuStart = settingsRepo.get("auto_followup_start_time", accountId) || "08:00";
+    const fuEnd = settingsRepo.get("auto_followup_end_time", accountId) || "21:00";
+    const fuStartMin = parseMin(fuStart, 8 * 60);
+    const fuEndMin = parseMin(fuEnd, 21 * 60);
+    const fuInWindow = !fuHoursOn || (fuStartMin <= fuEndMin ? localMin >= fuStartMin && localMin < fuEndMin : localMin >= fuStartMin || localMin < fuEndMin);
+
+    const crmHoursOn = settingsRepo.get("auto_crm_hours_enabled", accountId) !== "false";
+    const crmSkipSun = settingsRepo.get("auto_crm_skip_sunday", accountId) === "true";
+    const crmStart = settingsRepo.get("auto_crm_start_time", accountId) || "08:00";
+    const crmEnd = settingsRepo.get("auto_crm_end_time", accountId) || "21:00";
+    const crmStartMin = parseMin(crmStart, 8 * 60);
+    const crmEndMin = parseMin(crmEnd, 21 * 60);
+    const crmInWindow =
+      !(crmSkipSun && isSunday) &&
+      (!crmHoursOn || (crmStartMin <= crmEndMin ? localMin >= crmStartMin && localMin < crmEndMin : localMin >= crmStartMin || localMin < crmEndMin));
+
     return {
       totalLeads: Number(leadAgg.totalLeads ?? 0),
       prospectsCount: Number(leadAgg.prospectsCount ?? 0),
-      leadsToday: Number(leadAgg.leadsToday ?? 0),
-      needHumanCount: Number(leadAgg.needHumanCount ?? 0),
-      crmNeedHumanCount: Number(leadAgg.crmNeedHumanCount ?? 0),
-      pausedCount: Number(leadAgg.pausedCount ?? 0),
+      leadsToday: Number(liveAgg.leadsToday ?? 0),
+      needHumanCount: Number(liveAgg.needHumanCount ?? 0),
+      crmNeedHumanCount: Number(liveAgg.crmNeedHumanCount ?? 0),
+      pausedCount: Number(liveAgg.pausedCount ?? 0),
       fbLeadsTotal: Number(leadAgg.fbLeadsTotal ?? 0),
       totalOrders: Number(orderAgg.totalOrders ?? 0),
-      ordersToday: Number(orderAgg.ordersToday ?? 0),
+      ordersToday: Number(orderTodayAgg.ordersToday ?? 0),
       confirmedOrders: Number(orderAgg.confirmedOrders ?? 0),
       campaigns,
       funnel: {
@@ -501,11 +593,21 @@ export const leadRepo = {
         followUpQueue: followUpStats.queueCount,
         followUpSent30d: followUpStats.sent30d,
         followUpConverted30d: followUpStats.converted30d,
+        followUpWindowActive: fuInWindow,
+        followUpWindowLabel: fuHoursOn ? `${fuStart}–${fuEnd}` : "24 Jam",
         crmEnabled: settingsRepo.get("auto_crm_enabled", accountId) === "true",
         crmActive: crmStats.activeCount,
         crmSent30d: crmStats.sent30d,
         crmConverted30d: crmStats.converted30d,
+        crmWindowActive: crmInWindow,
+        crmWindowLabel:
+          crmSkipSun && isSunday
+            ? "Libur Minggu"
+            : crmHoursOn
+              ? `${crmStart}–${crmEnd}`
+              : "24 Jam",
       },
+      dailyTrend,
     };
   },
 
@@ -637,24 +739,37 @@ export const leadRepo = {
     return true;
   },
 
-  listFollowUpCandidates(accountId?: number): Lead[] {
-    const accountFilter = accountId !== undefined ? `AND l.account_id = ?` : ``;
+  listFollowUpCandidates(accountId?: number, maxLookbackDays = 37, maxSteps?: number): Lead[] {
+    const safeDays = Math.max(2, Math.floor(Number(maxLookbackDays) || 37));
+    const lookbackModifier = `-${safeDays} days`;
+    const conditions = [
+      `l.is_paused = 0`,
+      `l.status NOT IN ('ORDERED', 'NEED_HUMAN', 'CRM_NEED_HUMAN', 'HISTORY_CHAT')`,
+      `l.last_message_at >= datetime('now', ?)`,
+      `(
+         SELECT m.sender_type
+         FROM messages m
+         WHERE m.lead_id = l.id
+         ORDER BY m.created_at DESC, m.id DESC
+         LIMIT 1
+       ) = 'bot'`,
+    ];
+    const params: Array<string | number> = [];
+    if (accountId !== undefined) {
+      conditions.unshift(`l.account_id = ?`);
+      params.push(accountId);
+    }
+    params.push(lookbackModifier);
+    if (maxSteps !== undefined && Number.isFinite(maxSteps)) {
+      conditions.push(`l.followup_step < ?`);
+      params.push(Math.max(0, Math.floor(maxSteps)));
+    }
     const stmt = getDb().prepare(
       `SELECT l.*
        FROM leads l
-       WHERE l.is_paused = 0
-         ${accountFilter}
-         AND l.status NOT IN ('ORDERED', 'NEED_HUMAN', 'CRM_NEED_HUMAN', 'HISTORY_CHAT')
-         AND l.last_message_at >= datetime('now', '-48 hours')
-         AND (
-           SELECT m.sender_type
-           FROM messages m
-           WHERE m.lead_id = l.id
-           ORDER BY m.id DESC
-           LIMIT 1
-         ) = 'bot'`
+       WHERE ${conditions.join("\n         AND ")}`
     );
-    return (accountId !== undefined ? stmt.all(accountId) : stmt.all()) as unknown as Lead[];
+    return stmt.all(...params) as unknown as Lead[];
   },
 
   markFollowUpSent(id: number, nextStep: number): Lead | undefined {

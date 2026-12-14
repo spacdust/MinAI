@@ -69,7 +69,7 @@ export const DEFAULT_ACCOUNT_SETTINGS: Record<string, string> = {
   llm_context_messages: "14",
   llm_crm_context_messages: "10",
   auto_provision_standard_labels: "true",
-  standard_wa_labels: "Order masuk, Order Selesai, CRM, RO 1, RO 2, RO 3",
+  standard_wa_labels: "Order baru, Order Selesai, CRM, RO 1, RO 2, RO 3",
   order_completion_labels: "Order Selesai, RO 1, RO 2, RO 3",
   auto_crm_max_days_age: "35",
   send_cooldown_enabled: "true",
@@ -81,6 +81,7 @@ export const DEFAULT_ACCOUNT_SETTINGS: Record<string, string> = {
   auto_crm_repeat_order_mode: "confirm_existing",
   auto_crm_ai_guideline: "",
   auto_crm_custom_catalog_enabled: "false",
+  auto_crm_custom_catalog_min_layer: "1",
   auto_crm_custom_catalog: "",
   auto_crm_cooldown_seconds: "12",
   auto_crm_hours_enabled: "true",
@@ -270,6 +271,15 @@ export function initDatabase(): DatabaseSync {
       PRIMARY KEY (account_id, chat_key, label_id)
     );
     CREATE INDEX IF NOT EXISTS idx_wa_chat_labels_key ON wa_chat_labels(account_id, chat_key);
+
+    CREATE TABLE IF NOT EXISTS lead_lids (
+      account_id INTEGER NOT NULL DEFAULT 1,
+      lead_id INTEGER NOT NULL,
+      lid TEXT NOT NULL,
+      PRIMARY KEY (account_id, lead_id, lid),
+      FOREIGN KEY (lead_id) REFERENCES leads(id) ON DELETE CASCADE
+    );
+    CREATE INDEX IF NOT EXISTS idx_lead_lids_lead ON lead_lids(account_id, lead_id);
   `);
 
   const leadCols = db.prepare(`PRAGMA table_info(leads)`).all() as Array<{ name: string }>;
@@ -567,6 +577,22 @@ export function initDatabase(): DatabaseSync {
     db.exec(`INSERT INTO leads_fts(leads_fts) VALUES('rebuild');`);
     db.prepare(
       `INSERT OR REPLACE INTO bot_settings (key, value, updated_at) VALUES ('leads_fts_v1_built', '1', datetime('now'))`
+    ).run();
+  }
+
+  const orderBaruMigrated = db
+    .prepare(`SELECT value FROM bot_settings WHERE key = 'order_baru_label_migrated_v1' LIMIT 1`)
+    .get() as { value: string } | undefined;
+  if (!orderBaruMigrated) {
+    db.prepare(
+      `UPDATE account_settings
+       SET value = replace(replace(value, 'Order masuk', 'Order baru'), 'order masuk', 'Order baru'),
+           updated_at = datetime('now')
+       WHERE key IN ('standard_wa_labels', 'auto_labeling_rules')
+         AND lower(value) LIKE '%order masuk%'`
+    ).run();
+    db.prepare(
+      `INSERT OR REPLACE INTO bot_settings (key, value, updated_at) VALUES ('order_baru_label_migrated_v1', '1', datetime('now'))`
     ).run();
   }
 

@@ -2,6 +2,7 @@ import { useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
 import { createPortal } from "react-dom";
 import {
   AlertTriangle,
+  ArrowDown,
   ArrowLeft,
   Bot,
   Check,
@@ -60,6 +61,8 @@ interface InboxPageProps {
   incomingMessage: { leadId: number; message: Message } | null;
   focusedLeadId?: number | null;
   onClearFocusedLead?: () => void;
+  quickFilter?: "all" | "need_human" | null;
+  onClearQuickFilter?: () => void;
 }
 
 type InboxFilter = "all" | "need_human" | "ai" | "paused" | "followup" | "crm";
@@ -90,6 +93,8 @@ export function InboxPage({
   incomingMessage,
   focusedLeadId,
   onClearFocusedLead,
+  quickFilter,
+  onClearQuickFilter,
 }: InboxPageProps) {
   const { toast } = useToast();
   const [selectedLeadId, setSelectedLeadId] = useState<number | null>(leads[0]?.id ?? null);
@@ -98,6 +103,17 @@ export function InboxPage({
   const [messagesLeadId, setMessagesLeadId] = useState<number | null>(null);
   const [search, setSearch] = useState("");
   const [filter, setFilter] = useState<InboxFilter>("all");
+  const [showScrollBottom, setShowScrollBottom] = useState(false);
+
+  useEffect(() => {
+    if (!quickFilter) return;
+    setFilter(quickFilter);
+    onClearQuickFilter?.();
+  }, [quickFilter, onClearQuickFilter]);
+
+  useEffect(() => {
+    setShowScrollBottom(false);
+  }, [selectedLeadId]);
   const [labelFilterId, setLabelFilterId] = useState<string>("ALL");
   const [labelFilterDropdownOpen, setLabelFilterDropdownOpen] = useState(false);
   const [replyText, setReplyText] = useState("");
@@ -1150,6 +1166,7 @@ export function InboxPage({
               </div>
             </header>
 
+            <div className="relative flex min-h-0 flex-1 flex-col">
             <div
               ref={messagesContainerRef}
               onWheel={() => {
@@ -1159,14 +1176,15 @@ export function InboxPage({
                 isRestoringScrollRef.current = false;
               }}
               onScroll={(e) => {
+                const el = e.currentTarget;
+                const distanceFromBottom = el.scrollHeight - el.scrollTop - el.clientHeight;
+                setShowScrollBottom(distanceFromBottom > 180);
                 if (
                   !isRestoringScrollRef.current &&
                   selectedLeadId &&
                   messagesLeadId === selectedLeadId &&
                   restoredForLeadRef.current === selectedLeadId
                 ) {
-                  const el = e.currentTarget;
-                  const distanceFromBottom = el.scrollHeight - el.scrollTop - el.clientHeight;
                   scrollPositionsRef.current.set(selectedLeadId, {
                     top: el.scrollTop,
                     atBottom: distanceFromBottom < 40,
@@ -1328,6 +1346,18 @@ export function InboxPage({
               })}
               <div ref={bottomRef} />
               </div>
+            </div>
+            {showScrollBottom && (
+              <button
+                type="button"
+                onClick={() => bottomRef.current?.scrollIntoView({ behavior: "smooth" })}
+                title="Lompat ke pesan terbaru"
+                aria-label="Lompat ke pesan terbaru"
+                className="absolute right-5 bottom-4 z-20 inline-flex h-9 w-9 items-center justify-center rounded-full border border-border bg-card/95 text-foreground shadow-lg backdrop-blur-xs transition-all hover:scale-105 hover:bg-accent"
+              >
+                <ArrowDown className="h-4 w-4" />
+              </button>
+            )}
             </div>
 
             {selectedLead.is_paused ? (

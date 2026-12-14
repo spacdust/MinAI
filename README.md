@@ -46,8 +46,13 @@
 
 ### 8. Backup & Pemulihan Data
 - **Backup Config JSON** per akun untuk menyimpan pengaturan dan knowledge base.
+- **Backup & Restore Produk** khusus katalog produk (`.json` / `.md`) langsung di halaman **Produk & Harga** maupun **Katalog Khusus CRM**.
 - **Download Backup ZIP Lengkap** yang berisi snapshot database SQLite, seluruh folder knowledge semua akun, dan media.
 - Fitur **Bersihkan Data Kontak & Chat** per akun jika ingin mereset data chat tanpa menghapus daftar kontak CRM atau pengaturan bot.
+
+### 9. Log Aktivitas per Nomor WA (JSONL Terpisah)
+- Menu & halaman khusus **Log Aktivitas** (`LogsPage.tsx`) untuk memantau semua aksi **Admin**, **Bot AI**, dan **Sistem** secara real-time per nomor WhatsApp tanpa membebani `bot.db` (disimpan di file harian `data/logs/account-<id>/YYYY-MM-DD.jsonl` dengan retensi otomatis 30 hari & masking API Key).
+- Dilengkapi filter tanggal, aktor, kategori, pencarian teks, bersihkan log, serta **Ekspor CSV & JSON**.
 
 ---
 
@@ -87,6 +92,7 @@
    npm run build
    npm start
    ```
+   Atau di Windows, klik dua kali [`start-minai.bat`](start-minai.bat) untuk otomatis cek update (`git pull --ff-only`), install dependensi bila berubah, build, dan menjalankan `npm start`.
 
 4. **Pengaturan awal di dashboard**:
    - Buka dashboard di browser, lalu masuk ke **Pengaturan** untuk mengisi API Key AI dan menghubungkan WhatsApp lewat QR atau Kode Pairing.

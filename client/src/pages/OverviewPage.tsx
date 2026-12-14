@@ -1,7 +1,8 @@
-import { useMemo, useState } from "react";
+import { useEffect, useMemo, useState } from "react";
 import {
   AlertTriangle,
   ArrowRight,
+  BarChart3,
   Bot,
   Clock,
   Flame,
@@ -17,16 +18,19 @@ import { DonutStatusChartCard } from "@/components/ui/analytics-charts";
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
 import { Card, CardContent, CardHeader, CardTitle } from "@/components/ui/card";
+import { CustomSelect } from "@/components/ui/custom-select";
+import { DateRangeInlineInputs, defaultCustomDateRange } from "@/components/ui/date-range-control";
 import { SegmentedControl } from "@/components/ui/segmented-control";
 import { LeadAvatar } from "@/components/LeadAvatar";
+import { api } from "@/services/api";
 import { LEAD_STATUS_LABELS } from "@/utils/labels";
-import type { DashboardStats, Lead, LeadStatus, Order } from "@/types";
+import type { DashboardStats, Lead, LeadStatus, MetricsDateRange, Order } from "@/types";
 
 interface OverviewPageProps {
   leads: Lead[];
   orders: Order[];
   stats: DashboardStats | null;
-  onOpenInbox: () => void;
+  onOpenInbox: (quickFilter?: "all" | "need_human") => void;
   onOpenFollowUp?: () => void;
   onOpenCrm?: () => void;
 }
@@ -46,19 +50,47 @@ export function OverviewPage({
   const [hoveredCampaign, setHoveredCampaign] = useState<string | null>(null);
   const [selectedStage, setSelectedStage] = useState<LeadStatus | null>(null);
   const [recentFilter, setRecentFilter] = useState<RecentLeadFilter>("all");
+  const [dateRange, setDateRange] = useState<MetricsDateRange>("all");
+  const [customRange, setCustomRange] = useState(defaultCustomDateRange);
+  const [filteredStats, setFilteredStats] = useState<DashboardStats | null>(null);
 
-  const totalLeads = stats?.totalLeads ?? leads.length;
+  useEffect(() => {
+    if (dateRange === "all") {
+      setFilteredStats(null);
+      return;
+    }
+    let cancelled = false;
+    void api
+      .getStats({
+        dateRange,
+        startDate: dateRange === "custom" ? customRange.startDate : undefined,
+        endDate: dateRange === "custom" ? customRange.endDate : undefined,
+      })
+      .then((res) => {
+        if (!cancelled) setFilteredStats(res);
+      })
+      .catch(() => {});
+    return () => {
+      cancelled = true;
+    };
+  }, [dateRange, customRange.startDate, customRange.endDate, stats?.totalLeads, stats?.totalOrders]);
+
+  const activeStats = filteredStats ?? stats;
+
+  const totalLeads = activeStats?.totalLeads ?? leads.length;
   const prospectsCount =
-    stats?.prospectsCount ??
+    activeStats?.prospectsCount ??
     leads.filter((l) => ["ASKING", "INTERESTED", "CLOSING", "ORDERED"].includes(l.status)).length;
-  const leadsToday = stats?.leadsToday ?? 0;
-  const totalOrders = stats?.totalOrders ?? orders.length;
-  const ordersToday = stats?.ordersToday ?? 0;
-  const confirmedOrders = stats?.confirmedOrders ?? 0;
-  const needHuman =
-    (stats?.needHumanCount ?? leads.filter((l) => l.status === "NEED_HUMAN").length) +
-    (stats?.crmNeedHumanCount ?? leads.filter((l) => l.status === "CRM_NEED_HUMAN").length);
-  const pausedCount = stats?.pausedCount ?? leads.filter((l) => l.is_paused).length;
+  const leadsToday = activeStats?.leadsToday ?? 0;
+  const totalOrders = activeStats?.totalOrders ?? orders.length;
+  const ordersToday = activeStats?.ordersToday ?? 0;
+  const confirmedOrders = activeStats?.confirmedOrders ?? 0;
+  const needHumanCs =
+    activeStats?.needHumanCount ?? leads.filter((l) => l.status === "NEED_HUMAN").length;
+  const needHumanCrm =
+    activeStats?.crmNeedHumanCount ?? leads.filter((l) => l.status === "CRM_NEED_HUMAN").length;
+  const needHuman = needHumanCs + needHumanCrm;
+  const pausedCount = activeStats?.pausedCount ?? leads.filter((l) => l.is_paused).length;
   const conversionRate =
     totalLeads > 0 ? ((totalOrders / totalLeads) * 100).toFixed(1) : "0.0";
   const prospectRate =
@@ -69,7 +101,7 @@ export function OverviewPage({
     totalLeads > 0 ? Math.round((needHuman / totalLeads) * 100) : 0;
 
   const campaigns = useMemo(() => {
-    const raw = stats?.campaigns ?? [];
+    const raw = activeStats?.campaigns ?? [];
     return [...raw]
       .map((c) => ({
         ...c,
@@ -87,7 +119,7 @@ export function OverviewPage({
     [campaigns]
   );
 
-  const funnel = stats?.funnel ?? {
+  const funnel = activeStats?.funnel ?? {
     newLead: 0,
     asking: 0,
     interested: 0,
@@ -139,30 +171,68 @@ export function OverviewPage({
   }, [activeLeadsPool, recentFilter, selectedStage]);
 
   const followUpConvRate =
-    (stats?.pillars?.followUpSent30d ?? 0) > 0
+    (activeStats?.pillars?.followUpSent30d ?? 0) > 0
       ? Math.round(
-          ((stats?.pillars?.followUpConverted30d ?? 0) /
-            (stats?.pillars?.followUpSent30d ?? 1)) *
+          ((activeStats?.pillars?.followUpConverted30d ?? 0) /
+            (activeStats?.pillars?.followUpSent30d ?? 1)) *
             100
         )
       : 0;
   const crmConvRate =
-    (stats?.pillars?.crmSent30d ?? 0) > 0
+    (activeStats?.pillars?.crmSent30d ?? 0) > 0
       ? Math.round(
-          ((stats?.pillars?.crmConverted30d ?? 0) /
-            (stats?.pillars?.crmSent30d ?? 1)) *
+          ((activeStats?.pillars?.crmConverted30d ?? 0) /
+            (activeStats?.pillars?.crmSent30d ?? 1)) *
             100
         )
       : 0;
+
+  const dailyTrend = activeStats?.dailyTrend ?? [];
+  const maxTrendVal = useMemo(
+    () => Math.max(1, ...dailyTrend.flatMap((d) => [d.leads, d.orders])),
+    [dailyTrend]
+  );
 
   const activeHoveredCampaign = campaigns.find((c) => c.ad_title === hoveredCampaign) ?? null;
 
   return (
     <div className="space-y-6">
+      {/* Filter Rentang Waktu */}
+      <div className="flex flex-wrap items-center justify-between gap-3">
+        <p className="text-xs text-muted-foreground">
+          {dateRange === "all"
+            ? "Menampilkan ringkasan seluruh data & aktivitas hari ini"
+            : "Metrik & funnel difilter berdasarkan rentang waktu terpilih"}
+        </p>
+        <div className="flex flex-wrap items-center gap-2">
+          <div className="w-44">
+            <CustomSelect
+              value={dateRange}
+              onChange={(val) => setDateRange(val as MetricsDateRange)}
+              options={[
+                { value: "all", label: "Semua Waktu" },
+                { value: "today", label: "Hari Ini" },
+                { value: "7d", label: "7 Hari Terakhir" },
+                { value: "30d", label: "30 Hari Terakhir" },
+                { value: "custom", label: "Tanggal Custom" },
+              ]}
+            />
+          </div>
+          {dateRange === "custom" && (
+            <DateRangeInlineInputs
+              startDate={customRange.startDate}
+              endDate={customRange.endDate}
+              onChangeStart={(startDate) => setCustomRange((prev) => ({ ...prev, startDate }))}
+              onChangeEnd={(endDate) => setCustomRange((prev) => ({ ...prev, endDate }))}
+            />
+          )}
+        </div>
+      </div>
+
       {/* KPI Cards */}
       <div className="grid gap-4 sm:grid-cols-2 lg:grid-cols-4">
         <Card
-          onClick={onOpenInbox}
+          onClick={() => onOpenInbox("all")}
           className="group cursor-pointer transition-all hover:-translate-y-0.5 hover:border-primary/40 hover:shadow-md"
         >
           <CardHeader className="flex flex-row items-center justify-between pb-2">
@@ -187,7 +257,7 @@ export function OverviewPage({
         </Card>
 
         <Card
-          onClick={onOpenInbox}
+          onClick={() => onOpenInbox("all")}
           className="group cursor-pointer transition-all hover:-translate-y-0.5 hover:border-emerald-500/40 hover:shadow-md"
         >
           <CardHeader className="flex flex-row items-center justify-between pb-2">
@@ -239,7 +309,7 @@ export function OverviewPage({
         </Card>
 
         <Card
-          onClick={onOpenInbox}
+          onClick={() => onOpenInbox("need_human")}
           className={`group cursor-pointer transition-all hover:-translate-y-0.5 hover:shadow-md ${
             needHuman > 0
               ? "border-amber-300/70 bg-amber-50/30 hover:border-amber-400 dark:border-amber-800/60 dark:bg-amber-950/15"
@@ -258,11 +328,11 @@ export function OverviewPage({
             <div className="flex items-baseline justify-between gap-2">
               <span className="text-2xl font-bold tabular-nums">{needHuman}</span>
               <span className="rounded-full bg-amber-500/15 px-2 py-0.5 text-[10px] font-semibold text-amber-700 tabular-nums dark:text-amber-300">
-                {needHumanRate}% dari chat
+                {needHumanCs} CS &bull; {needHumanCrm} CRM
               </span>
             </div>
             <p className="mt-1.5 text-xs text-muted-foreground tabular-nums">
-              {pausedCount} chat dijeda AI (termasuk riwayat)
+              {needHuman > 0 ? "Klik untuk tangani di Kotak Masuk" : `${pausedCount} chat dijeda AI`}
             </p>
           </CardContent>
         </Card>
@@ -297,20 +367,34 @@ export function OverviewPage({
                   <div>
                     <p className="text-sm font-semibold">Follow-Up Prospek</p>
                     <p className="text-[11px] text-muted-foreground tabular-nums">
-                      {stats?.pillars?.followUpQueue ?? 0} antrean &bull;{" "}
-                      {stats?.pillars?.followUpSent30d ?? 0} terkirim &bull;{" "}
+                      {activeStats?.pillars?.followUpQueue ?? 0} antrean &bull;{" "}
+                      {activeStats?.pillars?.followUpSent30d ?? 0} terkirim &bull;{" "}
                       <strong className="text-emerald-600 dark:text-emerald-400">
-                        {stats?.pillars?.followUpConverted30d ?? 0} order ({followUpConvRate}%)
+                        {activeStats?.pillars?.followUpConverted30d ?? 0} order ({followUpConvRate}%)
                       </strong>
                     </p>
                   </div>
                 </div>
-                <Badge
-                  variant={stats?.pillars?.followUpEnabled ? "default" : "secondary"}
-                  className={stats?.pillars?.followUpEnabled ? "bg-emerald-600 text-white" : ""}
-                >
-                  {stats?.pillars?.followUpEnabled ? "AKTIF" : "NONAKTIF"}
-                </Badge>
+                <div className="flex flex-col items-end gap-1">
+                  <Badge
+                    variant={activeStats?.pillars?.followUpEnabled ? "default" : "secondary"}
+                    className={activeStats?.pillars?.followUpEnabled ? "bg-emerald-600 text-white" : ""}
+                  >
+                    {activeStats?.pillars?.followUpEnabled ? "AKTIF" : "NONAKTIF"}
+                  </Badge>
+                  {activeStats?.pillars?.followUpEnabled && activeStats.pillars.followUpWindowLabel && (
+                    <span
+                      className={`text-[10px] font-medium ${
+                        activeStats.pillars.followUpWindowActive
+                          ? "text-emerald-600 dark:text-emerald-400"
+                          : "text-amber-600 dark:text-amber-400"
+                      }`}
+                    >
+                      {activeStats.pillars.followUpWindowActive ? "Dalam jam kirim" : "Di luar jam kirim"} (
+                      {activeStats.pillars.followUpWindowLabel})
+                    </span>
+                  )}
+                </div>
               </div>
               <div className="h-1.5 w-full overflow-hidden rounded-full bg-muted">
                 <div
@@ -338,20 +422,34 @@ export function OverviewPage({
                   <div>
                     <p className="text-sm font-semibold">CRM Repeat Order</p>
                     <p className="text-[11px] text-muted-foreground tabular-nums">
-                      {stats?.pillars?.crmActive ?? 0} pelanggan &bull;{" "}
-                      {stats?.pillars?.crmSent30d ?? 0} terkirim &bull;{" "}
+                      {activeStats?.pillars?.crmActive ?? 0} pelanggan &bull;{" "}
+                      {activeStats?.pillars?.crmSent30d ?? 0} terkirim &bull;{" "}
                       <strong className="text-emerald-600 dark:text-emerald-400">
-                        {stats?.pillars?.crmConverted30d ?? 0} repeat ({crmConvRate}%)
+                        {activeStats?.pillars?.crmConverted30d ?? 0} repeat ({crmConvRate}%)
                       </strong>
                     </p>
                   </div>
                 </div>
-                <Badge
-                  variant={stats?.pillars?.crmEnabled ? "default" : "secondary"}
-                  className={stats?.pillars?.crmEnabled ? "bg-emerald-600 text-white" : ""}
-                >
-                  {stats?.pillars?.crmEnabled ? "AKTIF" : "NONAKTIF"}
-                </Badge>
+                <div className="flex flex-col items-end gap-1">
+                  <Badge
+                    variant={activeStats?.pillars?.crmEnabled ? "default" : "secondary"}
+                    className={activeStats?.pillars?.crmEnabled ? "bg-emerald-600 text-white" : ""}
+                  >
+                    {activeStats?.pillars?.crmEnabled ? "AKTIF" : "NONAKTIF"}
+                  </Badge>
+                  {activeStats?.pillars?.crmEnabled && activeStats.pillars.crmWindowLabel && (
+                    <span
+                      className={`text-[10px] font-medium ${
+                        activeStats.pillars.crmWindowActive
+                          ? "text-emerald-600 dark:text-emerald-400"
+                          : "text-amber-600 dark:text-amber-400"
+                      }`}
+                    >
+                      {activeStats.pillars.crmWindowActive ? "Dalam jam kirim" : "Di luar jam kirim"} (
+                      {activeStats.pillars.crmWindowLabel})
+                    </span>
+                  )}
+                </div>
               </div>
               <div className="h-1.5 w-full overflow-hidden rounded-full bg-muted">
                 <div
@@ -363,6 +461,64 @@ export function OverviewPage({
           </Card>
         </div>
       </div>
+
+      {/* Grafik Tren Harian */}
+      {dailyTrend.length > 0 && (
+        <Card>
+          <CardHeader className="flex flex-row items-center justify-between gap-2 pb-3">
+            <div className="flex items-center gap-2">
+              <div className="rounded-lg bg-primary/10 p-1.5 text-primary">
+                <BarChart3 className="h-4 w-4" />
+              </div>
+              <div>
+                <CardTitle className="text-base">Tren Harian (Chat Masuk vs Pesanan)</CardTitle>
+                <p className="text-xs text-muted-foreground">
+                  Perbandingan volume chat masuk dan order per hari (maks 14 hari terakhir)
+                </p>
+              </div>
+            </div>
+            <div className="flex items-center gap-3 text-[11px] text-muted-foreground">
+              <span className="inline-flex items-center gap-1.5">
+                <span className="h-2.5 w-2.5 rounded-full bg-sky-500" /> Chat Masuk
+              </span>
+              <span className="inline-flex items-center gap-1.5">
+                <span className="h-2.5 w-2.5 rounded-full bg-emerald-500" /> Pesanan
+              </span>
+            </div>
+          </CardHeader>
+          <CardContent>
+            <div className="grid grid-cols-7 gap-2 sm:grid-cols-14">
+              {dailyTrend.map((d) => {
+                const leadH = d.leads > 0 ? Math.max(8, Math.round((d.leads / maxTrendVal) * 76)) : 0;
+                const ordH = d.orders > 0 ? Math.max(8, Math.round((d.orders / maxTrendVal) * 76)) : 0;
+                const label = d.date.slice(5);
+                return (
+                  <div
+                    key={d.date}
+                    title={`${d.date}: ${d.leads} chat masuk, ${d.orders} pesanan`}
+                    className="flex flex-col items-center gap-1.5 rounded-lg border border-border/50 bg-muted/20 px-1.5 py-2"
+                  >
+                    <div className="flex h-20 items-end gap-1">
+                      <div
+                        className="w-2.5 rounded-t bg-sky-500 transition-all"
+                        style={{ height: `${leadH}px` }}
+                      />
+                      <div
+                        className="w-2.5 rounded-t bg-emerald-500 transition-all"
+                        style={{ height: `${ordH}px` }}
+                      />
+                    </div>
+                    <span className="font-mono text-[10px] text-muted-foreground">{label}</span>
+                    <span className="text-[10px] font-semibold tabular-nums text-foreground">
+                      {d.leads}/{d.orders}
+                    </span>
+                  </div>
+                );
+              })}
+            </div>
+          </CardContent>
+        </Card>
+      )}
 
       {/* Campaign Bar Chart & Recent Leads */}
       <div className="grid gap-4 lg:grid-cols-2">
@@ -473,7 +629,7 @@ export function OverviewPage({
                     Reset Tahap
                   </button>
                 )}
-                <Button size="sm" variant="ghost" onClick={onOpenInbox}>
+                <Button size="sm" variant="ghost" onClick={() => onOpenInbox("all")}>
                   Kotak Masuk <ArrowRight className="h-3.5 w-3.5" />
                 </Button>
               </div>
@@ -520,7 +676,7 @@ export function OverviewPage({
                   <button
                     key={lead.id}
                     type="button"
-                    onClick={onOpenInbox}
+                    onClick={() => onOpenInbox("all")}
                     className="flex w-full items-center justify-between gap-3 rounded-lg px-2 py-2.5 text-left transition-colors hover:bg-muted/40"
                   >
                     <div className="flex min-w-0 items-center gap-3">

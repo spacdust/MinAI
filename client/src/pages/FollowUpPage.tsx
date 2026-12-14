@@ -328,7 +328,10 @@ export function FollowUpPage({ onOpenInInbox }: { onOpenInInbox?: (leadId: numbe
             setFollowUpLayers(
               parsed.map((item, idx) => ({
                 id: String(item.id ?? `layer-${idx + 1}`),
-                delayMinutes: Math.min(1440, Math.max(1, Number(item.delayMinutes ?? 30) || 30)),
+                delayMinutes: Math.min(
+                  43200,
+                  Math.max(1, Number(item.delayMinutes ?? 30) || 30)
+                ),
                 mode: item.mode === "ai" ? "ai" : "manual",
                 message: String(item.message ?? ""),
                 ...(typeof item.imageUrl === "string" && item.imageUrl.trim()
@@ -438,7 +441,7 @@ export function FollowUpPage({ onOpenInInbox }: { onOpenInInbox?: (leadId: numbe
       const cleanLayers = followUpLayers
         .map((l) => ({
           id: l.id,
-          delayMinutes: Math.min(1440, Math.max(1, Number(l.delayMinutes) || 1)),
+          delayMinutes: Math.min(43200, Math.max(1, Number(l.delayMinutes) || 1)),
           mode: l.mode,
           message: l.message.trim(),
           ...(l.imageUrl?.trim() ? { imageUrl: l.imageUrl.trim() } : {}),
@@ -1303,15 +1306,24 @@ export function FollowUpPage({ onOpenInInbox }: { onOpenInInbox?: (leadId: numbe
 
               <div className="space-y-3">
                 {followUpLayers.map((layer, idx) => {
-                  const hours = Math.floor(layer.delayMinutes / 60);
-                  const mins = layer.delayMinutes % 60;
-                  const updateDelay = (newHours: number, newMins: number) => {
-                    const h = Math.min(24, Math.max(0, Number.isFinite(newHours) ? newHours : 0));
-                    const m =
-                      h === 24
+                  const days = Math.floor(layer.delayMinutes / 1440);
+                  const remAfterDays = layer.delayMinutes % 1440;
+                  const hours = Math.floor(remAfterDays / 60);
+                  const mins = remAfterDays % 60;
+                  const updateDelay = (newDays: number, newHours: number, newMins: number) => {
+                    const d = Math.min(
+                      30,
+                      Math.max(0, Number.isFinite(newDays) ? Math.floor(newDays) : 0)
+                    );
+                    const h =
+                      d === 30
                         ? 0
-                        : Math.min(59, Math.max(0, Number.isFinite(newMins) ? newMins : 0));
-                    const total = Math.min(1440, Math.max(1, h * 60 + m));
+                        : Math.min(23, Math.max(0, Number.isFinite(newHours) ? Math.floor(newHours) : 0));
+                    const m =
+                      d === 30
+                        ? 0
+                        : Math.min(59, Math.max(0, Number.isFinite(newMins) ? Math.floor(newMins) : 0));
+                    const total = Math.min(43200, Math.max(1, d * 1440 + h * 60 + m));
                     setFollowUpLayers((prev) =>
                       prev.map((item) =>
                         item.id === layer.id ? { ...item, delayMinutes: total } : item
@@ -1346,17 +1358,31 @@ export function FollowUpPage({ onOpenInInbox }: { onOpenInInbox?: (leadId: numbe
                         )}
                       </div>
 
-                      <div className="grid grid-cols-2 gap-2 sm:max-w-xs">
+                      <div className="grid grid-cols-3 gap-2 sm:max-w-sm">
                         <div className="space-y-1">
                           <label className="text-[11px] font-medium text-muted-foreground">
-                            Jam (0–24)
+                            Hari (0–30)
                           </label>
                           <Input
                             type="number"
                             min={0}
-                            max={24}
+                            max={30}
+                            value={days}
+                            onChange={(e) => updateDelay(Number(e.target.value), hours, mins)}
+                            className="h-8 text-xs"
+                          />
+                        </div>
+                        <div className="space-y-1">
+                          <label className="text-[11px] font-medium text-muted-foreground">
+                            Jam (0–23)
+                          </label>
+                          <Input
+                            type="number"
+                            min={0}
+                            max={23}
+                            disabled={days >= 30}
                             value={hours}
-                            onChange={(e) => updateDelay(Number(e.target.value), mins)}
+                            onChange={(e) => updateDelay(days, Number(e.target.value), mins)}
                             className="h-8 text-xs"
                           />
                         </div>
@@ -1368,9 +1394,9 @@ export function FollowUpPage({ onOpenInInbox }: { onOpenInInbox?: (leadId: numbe
                             type="number"
                             min={0}
                             max={59}
-                            disabled={hours >= 24}
+                            disabled={days >= 30}
                             value={mins}
-                            onChange={(e) => updateDelay(hours, Number(e.target.value))}
+                            onChange={(e) => updateDelay(days, hours, Number(e.target.value))}
                             className="h-8 text-xs"
                           />
                         </div>

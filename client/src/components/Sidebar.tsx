@@ -15,6 +15,7 @@ import {
   Pencil,
   Plus,
   Repeat,
+  ScrollText,
   Settings,
   Sparkles,
   Sun,
@@ -23,6 +24,7 @@ import {
 } from "lucide-react";
 import { MinAiLogo } from "@/components/MinAiLogo";
 import { Badge } from "@/components/ui/badge";
+import { ConfirmDialog } from "@/components/ui/confirm-dialog";
 import { CustomSelect } from "@/components/ui/custom-select";
 import { Switch } from "@/components/ui/switch";
 import { cn } from "@/lib/utils";
@@ -44,6 +46,8 @@ interface SidebarProps {
   waStatus: WaConnectionStatus;
   waPhone?: string | null;
   llmReady?: boolean;
+  llmBalanceText?: string | null;
+  llmBalanceLow?: boolean;
   needHumanCount: number;
   crmNeedHumanCount?: number;
   darkMode: boolean;
@@ -76,6 +80,7 @@ const NAV_SECTIONS: Array<{
     items: [
       { id: "knowledge", label: "Produk & Aturan", icon: BookOpen },
       { id: "settings", label: "Pengaturan", icon: Settings },
+      { id: "logs", label: "Log Aktivitas", icon: ScrollText },
     ],
   },
 ];
@@ -92,6 +97,8 @@ export function Sidebar({
   waStatus,
   waPhone,
   llmReady = false,
+  llmBalanceText = null,
+  llmBalanceLow = false,
   needHumanCount,
   crmNeedHumanCount = 0,
   darkMode,
@@ -107,6 +114,8 @@ export function Sidebar({
   const [editingAccountId, setEditingAccountId] = useState<number | null>(null);
   const [editingName, setEditingName] = useState("");
   const [submittingAccount, setSubmittingAccount] = useState(false);
+  const [deleteTargetAcc, setDeleteTargetAcc] = useState<Account | null>(null);
+  const [deletingAccount, setDeletingAccount] = useState(false);
 
   const activeAccount =
     accounts.find((a) => a.id === activeAccountId) ?? accounts[0] ?? null;
@@ -301,16 +310,7 @@ export function Sidebar({
                       {accounts.length > 1 && (
                         <button
                           type="button"
-                          onClick={async () => {
-                            if (
-                              !window.confirm(
-                                `Hapus akun "${acc.name}" beserta seluruh chat, data pelanggan, dan pengaturannya?`
-                              )
-                            ) {
-                              return;
-                            }
-                            await onDeleteAccount(acc.id);
-                          }}
+                          onClick={() => setDeleteTargetAcc(acc)}
                           className="rounded p-1 text-muted-foreground hover:bg-background hover:text-destructive"
                           title="Hapus akun"
                         >
@@ -599,8 +599,17 @@ export function Sidebar({
               )}
               API AI
             </span>
-            <span className={llmReady ? "font-medium text-primary" : "text-amber-600"}>
-              {llmReady ? "Siap" : "Atur"}
+            <span
+              className={
+                !llmReady
+                  ? "text-amber-600"
+                  : llmBalanceLow
+                    ? "font-semibold text-amber-600 dark:text-amber-400"
+                    : "font-medium text-primary"
+              }
+              title={llmBalanceText ? `Sisa saldo AI: ${llmBalanceText}` : undefined}
+            >
+              {!llmReady ? "Atur" : llmBalanceText || "Siap"}
             </span>
           </button>
 
@@ -630,6 +639,25 @@ export function Sidebar({
         </div>
       </div>
       </aside>
+      <ConfirmDialog
+        open={Boolean(deleteTargetAcc)}
+        title={`Hapus Akun "${deleteTargetAcc?.name ?? ""}"?`}
+        description="Seluruh chat, data pelanggan, log aktivitas, dan pengaturan akun WhatsApp ini akan dihapus permanen."
+        confirmLabel="Ya, Hapus Akun"
+        variant="danger"
+        loading={deletingAccount}
+        onCancel={() => setDeleteTargetAcc(null)}
+        onConfirm={async () => {
+          if (!deleteTargetAcc) return;
+          setDeletingAccount(true);
+          try {
+            await onDeleteAccount(deleteTargetAcc.id);
+            setDeleteTargetAcc(null);
+          } finally {
+            setDeletingAccount(false);
+          }
+        }}
+      />
     </>
   );
 }

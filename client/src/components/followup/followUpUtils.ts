@@ -34,6 +34,11 @@ export function parseSqliteUtcMs(isoLike: string | null | undefined): number | n
 
 export function formatDurationMinutes(minutes: number): string {
   if (minutes < 60) return `${minutes} mnt`;
+  if (minutes >= 1440) {
+    const d = Math.floor(minutes / 1440);
+    const h = Math.floor((minutes % 1440) / 60);
+    return h > 0 ? `${d} hr ${h} j` : `${d} hari`;
+  }
   const h = Math.floor(minutes / 60);
   const m = minutes % 60;
   return m > 0 ? `${h}j ${m}m` : `${h} jam`;

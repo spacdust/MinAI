@@ -1,8 +1,12 @@
 import assert from "node:assert/strict";
 import fs from "node:fs";
+import os from "node:os";
 import path from "node:path";
 import { after, before, describe, it } from "node:test";
 import { pathToFileURL } from "node:url";
+
+const tempLogsDir = fs.mkdtempSync(path.join(os.tmpdir(), "minai-enterprise-logs-"));
+process.env.ACTIVITY_LOGS_DIR = tempLogsDir;
 
 const serverDir = path.resolve(import.meta.dirname, "..");
 const rootDir = path.resolve(serverDir, "..");
@@ -20,6 +24,7 @@ const toolsMod = await import(pathToFileURL(path.join(distDir, "llm", "tools.js"
 const debouncerMod = await import(pathToFileURL(path.join(distDir, "whatsapp", "debouncer.js")).href);
 const sendQueueMod = await import(pathToFileURL(path.join(distDir, "whatsapp", "sendQueue.js")).href);
 const sqliteAuthMod = await import(pathToFileURL(path.join(distDir, "whatsapp", "sqliteAuthState.js")).href);
+const waLabelsMod = await import(pathToFileURL(path.join(distDir, "whatsapp", "waLabels.js")).href);
 
 const { initDatabase, DEFAULT_ACCOUNT_SETTINGS } = dbMod;
 const {
@@ -51,6 +56,9 @@ describe("MinAI Enterprise Consistency & QA Suite", () => {
   });
 
   after(() => {
+    try {
+      fs.rmSync(tempLogsDir, { recursive: true, force: true });
+    } catch {}
     if (tempAccountId !== null) {
       try {
         deleteAccountKnowledge(tempAccountId);
@@ -477,5 +485,54 @@ describe("MinAI Enterprise Consistency & QA Suite", () => {
     const byPhoneSub = leadRepo.query({ accountId: tempAccountId, search: "9301" });
     assert.equal(byPhoneSub.leads.length, 1);
     assert.equal(byPhoneSub.leads[0].id, lead.id);
+  });
+
+  it("removes wa_chat_labels mapping when detaching labels from app so scheduler sweep never resurrects them", async () => {
+    const phone = "6281111119401";
+    const lead = leadRepo.upsertFromIncoming({
+      accountId: tempAccountId,
+      jid: `${phone}@s.whatsapp.net`,
+      phone,
+      pushName: "Abror QA",
+    });
+    labelRepo.upsert({ accountId: tempAccountId, id: "qa-abror-1", name: "Label 1", color: 1 });
+    labelRepo.upsert({ accountId: tempAccountId, id: "qa-abror-2", name: "Label 2", color: 2 });
+
+    // Simulate labels added on WhatsApp HP (writes both wa_chat_labels and lead_labels)
+    labelRepo.upsertChatLabelMapping(tempAccountId, [lead.jid, phone], "qa-abror-1");
+    labelRepo.upsertChatLabelMapping(tempAccountId, [lead.jid, phone], "qa-abror-2");
+    labelRepo.attachToLead(lead.id, "qa-abror-1", tempAccountId);
+    labelRepo.attachToLead(lead.id, "qa-abror-2", tempAccountId);
+
+    // User removes both labels from the dashboard app
+    await waLabelsMod.syncAssignChatLabel(lead.jid, lead.id, "qa-abror-1", false, true, tempAccountId);
+    await waLabelsMod.syncAssignChatLabel(lead.jid, lead.id, "qa-abror-2", false, true, tempAccountId);
+
+    // Simulate 30s scheduler sweepPendingChatLabelsForAccount
+    const swept = labelRepo.sweepPendingChatLabelsForAccount(tempAccountId);
+    assert.equal(swept.includes(lead.id), false);
+    assert.equal(labelRepo.getForLead(lead.id).length, 0);
+
+    // Deleting a label definition must purge lead_labels & wa_chat_labels completely
+    const lbl3 = labelRepo.upsert({ accountId: tempAccountId, id: "qa-abror-3", name: "Label 3", color: 3 });
+    labelRepo.upsertChatLabelMapping(tempAccountId, [lead.jid, phone], lbl3.id);
+    labelRepo.attachToLead(lead.id, lbl3.id, tempAccountId);
+    assert.equal(labelRepo.hasChatLabelForKeys(tempAccountId, [lead.jid, phone]), true);
+    await waLabelsMod.syncDeleteWaLabel(lbl3, tempAccountId);
+    assert.equal(labelRepo.hasChatLabelForKeys(tempAccountId, [lead.jid, phone]), false);
+    assert.equal(labelRepo.getForLead(lead.id).length, 0);
+
+    // Regression [BUG-044] & [BUG-049]: multiple @lid mappings + PN mapping must all be cleared
+    const lidJid1 = "998877665544@lid";
+    const lidJid2 = "112233445566@lid";
+    const runtimeMod = await import(pathToFileURL(path.join(distDir, "whatsapp", "waRuntime.js")).href);
+    const rt = runtimeMod.getRuntime(tempAccountId);
+    rt.knownLidsByLeadId.set(lead.id, new Set([lidJid1, lidJid2]));
+    labelRepo.upsertChatLabelMapping(tempAccountId, [lidJid1, lidJid2, lead.jid, phone], "qa-abror-1");
+    labelRepo.attachToLead(lead.id, "qa-abror-1", tempAccountId);
+    await waLabelsMod.syncAssignChatLabel(lead.jid, lead.id, "qa-abror-1", false, true, tempAccountId);
+    assert.equal(labelRepo.hasChatLabelForKeys(tempAccountId, [lidJid1, lidJid2, lead.jid, phone]), false);
+    assert.equal(labelRepo.sweepPendingChatLabelsForAccount(tempAccountId).includes(lead.id), false);
+    rt.knownLidsByLeadId.delete(lead.id);
   });
 });

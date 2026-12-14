@@ -5,6 +5,7 @@ import type { Server as SocketIOServer } from "socket.io";
 import { env } from "../config/env.js";
 import { crmRepo, labelRepo, leadRepo, messageRepo, settingsRepo, type MessageType } from "../database/repositories.js";
 import { getKnowledge } from "../knowledge/loader.js";
+import { logActivity } from "../utils/activityLogger.js";
 import { logger } from "../utils/logger.js";
 import { isPrivateUserJid } from "../utils/phone.js";
 import {
@@ -349,6 +350,15 @@ export async function handleIncomingMessages(
         { accountId, jid, leadId: lead.id, pauseMinutes },
         "Admin replied from phone — bot auto-paused for this lead"
       );
+      logActivity({
+        accountId,
+        actor: "device",
+        category: "chat",
+        action: "device_reply_pause",
+        summary: `HP Utama membalas chat ${lead.custom_name || lead.push_name || lead.phone} (AI otomatis dijeda ${pauseMinutes ? `${pauseMinutes} menit` : "permanen"})`,
+        target: lead.phone,
+        detail: parsed.displayText ? parsed.displayText.slice(0, 140) : undefined,
+      });
       continue;
     }
 
@@ -436,16 +446,38 @@ export async function handleIncomingMessages(
         crmRepo.isCrmLead(lead.id, lead.phone, accountId)
       ) {
         leadRepo.updateStatus(lead.id, "CRM_NEED_HUMAN");
+        await applyAutoLabelRules(lead.id, "on_status", { status: "CRM_NEED_HUMAN" });
         const crmEscalatedLead = leadRepo.findById(lead.id) ?? {
           ...lead,
           status: "CRM_NEED_HUMAN" as const,
         };
-        io.emit("lead:updated", { accountId, lead: crmEscalatedLead });
+        io.emit("lead:updated", {
+          accountId,
+          lead: { ...crmEscalatedLead, labels: labelRepo.getForLead(crmEscalatedLead.id) },
+        });
         io.emit("bot:escalation", {
           accountId,
           leadId: lead.id,
           phone: lead.phone,
           reason: "Pelanggan CRM membalas chat — butuh tindak lanjut admin",
+        });
+        notifyAccountAdmins(
+          accountId,
+          "admin_notify_template_escalation",
+          {
+            nama: lead.custom_name ?? lead.push_name ?? lead.phone,
+            phone: lead.phone,
+            alasan: "Pelanggan CRM membalas chat — butuh tindak lanjut admin.",
+          },
+          "crm reply escalation"
+        );
+        logActivity({
+          accountId,
+          actor: "bot",
+          category: "crm",
+          action: "crm_reply_escalate",
+          summary: `Pelanggan CRM ${lead.custom_name || lead.push_name || lead.phone} membalas -> CRM Butuh Admin`,
+          target: lead.phone,
         });
       }
       logger.debug({ accountId, jid, botEnabled, isPaused }, "Skipping AI reply (bot off or lead paused)");
@@ -463,10 +495,13 @@ export async function handleIncomingMessages(
         : "NEED_HUMAN";
       leadRepo.updateStatus(lead.id, nextStatus);
       const escalatedLead = leadRepo.setPaused(lead.id, true, pauseMinutes) ?? lead;
-      void applyAutoLabelRules(lead.id, "on_status", { status: nextStatus });
+      await applyAutoLabelRules(lead.id, "on_status", { status: nextStatus });
       const reason = `Pelanggan mengirim pesan non-teks (${parsed.displayText}) — dialihkan ke admin`;
 
-      io.emit("lead:updated", { accountId, lead: escalatedLead });
+      io.emit("lead:updated", {
+        accountId,
+        lead: { ...escalatedLead, labels: labelRepo.getForLead(escalatedLead.id) },
+      });
       io.emit("bot:escalation", {
         accountId,
         leadId: lead.id,
@@ -486,6 +521,14 @@ export async function handleIncomingMessages(
       );
 
       logger.info({ accountId, jid, leadId: lead.id, messageType: parsed.messageType }, "Escalated non-text message to human admin");
+      logActivity({
+        accountId,
+        actor: "bot",
+        category: "chat",
+        action: "nontext_escalate",
+        summary: `Pesan non-teks (${parsed.displayText}) dari ${lead.custom_name || lead.push_name || lead.phone} -> ${nextStatus}`,
+        target: lead.phone,
+      });
       continue;
     }
 

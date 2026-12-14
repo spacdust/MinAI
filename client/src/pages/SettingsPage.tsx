@@ -27,6 +27,7 @@ import {
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
 import { Card, CardContent, CardHeader, CardTitle } from "@/components/ui/card";
+import { ConfirmDialog } from "@/components/ui/confirm-dialog";
 import { CustomSelect } from "@/components/ui/custom-select";
 import { Input } from "@/components/ui/input";
 import { SettingsAutoLabelTab, type AutoLabelRule, type AutoLabelTrigger } from "@/components/settings/SettingsAutoLabelTab";
@@ -100,6 +101,7 @@ export function SettingsPage({ waState, onConnectWa, onLogoutWa }: SettingsPageP
   const [waLabels, setWaLabels] = useState<WaLabel[]>([]);
   const [autoLabelRules, setAutoLabelRules] = useState<AutoLabelRule[]>([]);
   const [applyingPreset, setApplyingPreset] = useState(false);
+  const [confirmCopyOpen, setConfirmCopyOpen] = useState(false);
   // LLM Config
   const [hasEnvDefaultKey, setHasEnvDefaultKey] = useState(false);
   const [apiKey, setApiKey] = useState("");
@@ -114,7 +116,7 @@ export function SettingsPage({ waState, onConnectWa, onLogoutWa }: SettingsPageP
   const [llmCrmContextMessages, setLlmCrmContextMessages] = useState("10");
   const [autoProvisionStandardLabels, setAutoProvisionStandardLabels] = useState(true);
   const [standardWaLabels, setStandardWaLabels] = useState(
-    "Order masuk, Order Selesai, CRM, RO 1, RO 2, RO 3"
+    "Order baru, Order Selesai, CRM, RO 1, RO 2, RO 3"
   );
   const [orderCompletionLabels, setOrderCompletionLabels] = useState(
     "Order Selesai, RO 1, RO 2, RO 3"
@@ -413,7 +415,7 @@ export function SettingsPage({ waState, onConnectWa, onLogoutWa }: SettingsPageP
         llm_crm_context_messages: llmCrmContextMessages.trim() || "10",
         auto_provision_standard_labels: String(autoProvisionStandardLabels),
         standard_wa_labels:
-          standardWaLabels.trim() || "Order masuk, Order Selesai, CRM, RO 1, RO 2, RO 3",
+          standardWaLabels.trim() || "Order baru, Order Selesai, CRM, RO 1, RO 2, RO 3",
         order_completion_labels: orderCompletionLabels.trim() || "Order Selesai, RO 1, RO 2, RO 3",
         auto_labeling_rules: JSON.stringify(
           autoLabelRules
@@ -446,7 +448,7 @@ export function SettingsPage({ waState, onConnectWa, onLogoutWa }: SettingsPageP
     const resolveLabel = (target: string) =>
       waLabels.find((lb) => lb.name.trim().toLowerCase() === target.toLowerCase())?.name ?? target;
 
-    const orderMasuk = resolveLabel("Order masuk");
+    const orderMasuk = resolveLabel("Order baru");
     const orderSelesai = resolveLabel("Order Selesai");
     const ro1 = resolveLabel("RO 1");
     const ro2 = resolveLabel("RO 2");
@@ -1097,19 +1099,30 @@ export function SettingsPage({ waState, onConnectWa, onLogoutWa }: SettingsPageP
                       size="sm"
                       variant="outline"
                       disabled={copyingSettings || !copySourceId}
-                      onClick={async () => {
+                      onClick={() => setConfirmCopyOpen(true)}
+                    >
+                      {copyingSettings ? (
+                        <Loader2 className="h-3.5 w-3.5 animate-spin" />
+                      ) : (
+                        <Copy className="h-3.5 w-3.5" />
+                      )}
+                      Salin ke Akun Ini
+                    </Button>
+                    <ConfirmDialog
+                      open={confirmCopyOpen}
+                      title="Salin Pengaturan Akun?"
+                      description={`Salin seluruh pengaturan dari "${accountsList.find((a) => a.id === copySourceId)?.name ?? "akun sumber"}" ke akun aktif saat ini? Pengaturan per-akun saat ini akan ditimpa.`}
+                      confirmLabel="Ya, Salin Pengaturan"
+                      variant="default"
+                      loading={copyingSettings}
+                      onCancel={() => setConfirmCopyOpen(false)}
+                      onConfirm={async () => {
                         const targetId = getActiveAccountId();
                         const src = accountsList.find((a) => a.id === copySourceId);
-                        if (
-                          !window.confirm(
-                            `Salin seluruh pengaturan dari "${src?.name ?? "akun sumber"}" ke akun aktif saat ini? Pengaturan per-akun saat ini akan ditimpa.`
-                          )
-                        ) {
-                          return;
-                        }
                         setCopyingSettings(true);
                         try {
                           const res = await api.copyAccountSettings(targetId, copySourceId);
+                          setConfirmCopyOpen(false);
                           toast({
                             type: "success",
                             title: "Pengaturan berhasil disalin",
@@ -1126,14 +1139,7 @@ export function SettingsPage({ waState, onConnectWa, onLogoutWa }: SettingsPageP
                           setCopyingSettings(false);
                         }
                       }}
-                    >
-                      {copyingSettings ? (
-                        <Loader2 className="h-3.5 w-3.5 animate-spin" />
-                      ) : (
-                        <Copy className="h-3.5 w-3.5" />
-                      )}
-                      Salin ke Akun Ini
-                    </Button>
+                    />
                   </CardContent>
                 </Card>
               )}
@@ -1365,7 +1371,7 @@ export function SettingsPage({ waState, onConnectWa, onLogoutWa }: SettingsPageP
                       <Input
                         value={standardWaLabels}
                         onChange={(e) => setStandardWaLabels(e.target.value)}
-                        placeholder="Order masuk, Order Selesai, CRM, RO 1, RO 2, RO 3"
+                        placeholder="Order baru, Order Selesai, CRM, RO 1, RO 2, RO 3"
                       />
                     </div>
                   )}

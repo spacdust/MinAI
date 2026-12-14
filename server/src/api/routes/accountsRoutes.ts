@@ -4,6 +4,7 @@ import type { Router } from "express";
 import type { Server as SocketIOServer } from "socket.io";
 import { accountRepo, historySyncRepo, settingsRepo } from "../../database/repositories.js";
 import { deleteAccountKnowledge, initAccountKnowledge } from "../../knowledge/loader.js";
+import { deleteAccountActivityLogs, logActivity } from "../../utils/activityLogger.js";
 import { getAllWaStates, getHistorySyncState, getWaState, logoutWhatsApp, requestPairingCode, startWhatsApp } from "../../whatsapp/client.js";
 import { getMediaDir } from "../../whatsapp/media.js";
 import { clearAccountQueue } from "../../whatsapp/sendQueue.js";
@@ -55,6 +56,13 @@ export function registerAccountsRoutes(apiRouter: Router, io: SocketIOServer): v
           ? copyFromAccountId
           : undefined,
     });
+    logActivity({
+      accountId: created.id,
+      actor: "admin",
+      category: "wa",
+      action: "create_account",
+      summary: `Admin menambah akun WhatsApp "${created.name}" (mode: ${mode === "copy" ? "copy" : "fresh"})`,
+    });
     initAccountKnowledge(created.id, {
       mode: mode === "copy" ? "copy" : "fresh",
       copyFromAccountId:
@@ -82,6 +90,13 @@ export function registerAccountsRoutes(apiRouter: Router, io: SocketIOServer): v
       res.status(404).json({ error: "Akun tidak ditemukan" });
       return;
     }
+    logActivity({
+      accountId: id,
+      actor: "admin",
+      category: "wa",
+      action: "rename_account",
+      summary: `Admin mengubah nama akun menjadi "${updated.name}"`,
+    });
     io.emit("accounts:updated", {
       accounts: accountRepo.list().map((acc) => ({ ...acc, waState: getWaState(acc.id) })),
     });
@@ -104,6 +119,13 @@ export function registerAccountsRoutes(apiRouter: Router, io: SocketIOServer): v
       const copiedCount = accountRepo.copySettings(sourceId, targetId);
       const settings = settingsRepo.getAll(targetId);
       io.emit("settings:updated", { accountId: targetId, settings });
+      logActivity({
+        accountId: targetId,
+        actor: "admin",
+        category: "settings",
+        action: "copy_settings",
+        summary: `Admin menyalin ${copiedCount} pengaturan dari Akun #${sourceId}`,
+      });
       res.json({ ok: true, copiedCount, settings });
     } catch (err) {
       res.status(400).json({
@@ -132,6 +154,7 @@ export function registerAccountsRoutes(apiRouter: Router, io: SocketIOServer): v
         return;
       }
       deleteAccountKnowledge(id);
+      deleteAccountActivityLogs(id);
       io.emit("accounts:updated", {
         accounts: accountRepo.list().map((acc) => ({ ...acc, waState: getWaState(acc.id) })),
       });
@@ -159,6 +182,13 @@ export function registerAccountsRoutes(apiRouter: Router, io: SocketIOServer): v
 
   apiRouter.post("/whatsapp/connect", (req, res) => {
     const accountId = parseAccountId(req);
+    logActivity({
+      accountId,
+      actor: "admin",
+      category: "wa",
+      action: "wa_connect",
+      summary: "Admin memulai koneksi / QR WhatsApp",
+    });
     void startWhatsApp(io, accountId, true);
     res.json({ ok: true, accountId, status: getWaState(accountId).status });
   });
@@ -172,6 +202,14 @@ export function registerAccountsRoutes(apiRouter: Router, io: SocketIOServer): v
     }
     try {
       const code = await requestPairingCode(accountId, phone, io);
+      logActivity({
+        accountId,
+        actor: "admin",
+        category: "wa",
+        action: "wa_pairing_code",
+        summary: `Admin meminta Pairing Code untuk nomor ${phone}`,
+        target: phone,
+      });
       res.json({ ok: true, accountId, code });
     } catch (err) {
       res.status(400).json({
@@ -184,6 +222,15 @@ export function registerAccountsRoutes(apiRouter: Router, io: SocketIOServer): v
     const accountId = parseAccountId(req);
     const clearData = Boolean((req.body as { clearData?: boolean } | undefined)?.clearData);
     await logoutWhatsApp(accountId);
+    logActivity({
+      accountId,
+      actor: "admin",
+      category: "wa",
+      action: "wa_logout",
+      summary: clearData
+        ? "Admin memutuskan WhatsApp & menghapus data kontak/chat"
+        : "Admin memutuskan koneksi WhatsApp",
+    });
     if (clearData) {
       const result = historySyncRepo.clearContactsAndChats(accountId);
       io.emit("data:cleared", { accountId, scope: "contacts_chats" });

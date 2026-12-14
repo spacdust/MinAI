@@ -93,11 +93,20 @@ export interface DashboardStats {
     followUpQueue: number;
     followUpSent30d: number;
     followUpConverted30d: number;
+    followUpWindowActive?: boolean;
+    followUpWindowLabel?: string;
     crmEnabled: boolean;
     crmActive: number;
     crmSent30d: number;
     crmConverted30d: number;
+    crmWindowActive?: boolean;
+    crmWindowLabel?: string;
   };
+  dailyTrend?: Array<{
+    date: string;
+    leads: number;
+    orders: number;
+  }>;
 }
 
 export type SenderType = "customer" | "bot" | "admin";
@@ -242,4 +251,36 @@ export type NavTab =
   | "followup"
   | "crm"
   | "knowledge"
-  | "settings";
+  | "settings"
+  | "logs";
+
+export type ActivityActor = "admin" | "device" | "bot" | "system";
+
+export type ActivityCategory =
+  | "wa"
+  | "chat"
+  | "order"
+  | "label"
+  | "followup"
+  | "crm"
+  | "knowledge"
+  | "settings"
+  | "data";
+
+export interface ActivityLogEntry {
+  id: string;
+  ts: string;
+  accountId: number;
+  actor: ActivityActor;
+  category: ActivityCategory;
+  action: string;
+  summary: string;
+  target?: string;
+  detail?: string;
+}
+
+export interface ActivityLogsResponse {
+  logs: ActivityLogEntry[];
+  total: number;
+  availableDates: string[];
+}

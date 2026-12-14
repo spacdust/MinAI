@@ -9,6 +9,7 @@ import express from "express";
 
 const tmpDir = fs.mkdtempSync(path.join(os.tmpdir(), "minai-realcase-"));
 process.env.DB_PATH = path.join(tmpDir, "realcase.db");
+process.env.ACTIVITY_LOGS_DIR = path.join(tmpDir, "logs");
 
 const serverDir = path.resolve(import.meta.dirname, "..");
 const distDir = path.join(serverDir, "dist");
@@ -148,9 +149,9 @@ describe("MinAI Real-Case End-to-End Flow Suite", () => {
     }
   });
 
-  it("Case 1: CS Utama -> AI save_order -> Auto-Label Order masuk -> Handover & REST Stats", async () => {
-    labelRepo.upsert({ accountId: 1, id: "lbl-order-masuk", name: "Order masuk", color: 1 });
-    settingsRepo.set("auto_label_on_order_name", "Order masuk", 1);
+  it("Case 1: CS Utama -> AI save_order -> Auto-Label Order baru -> Handover & REST Stats", async () => {
+    labelRepo.upsert({ accountId: 1, id: "lbl-order-masuk", name: "Order baru", color: 1 });
+    settingsRepo.set("auto_label_on_order_name", "Order baru", 1);
 
     const phone = "6281234567001";
     const lead = leadRepo.upsertFromIncoming({
@@ -178,14 +179,16 @@ describe("MinAI Real-Case End-to-End Flow Suite", () => {
     assert.equal(updated.status, "ORDERED");
     assert.equal(updated.is_paused, 1);
     assert.equal(updated.custom_name, "Rina Realcase");
-    assert.ok(labelRepo.getForLead(lead.id).some((l) => l.name === "Order masuk"));
+    assert.ok(labelRepo.getForLead(lead.id).some((l) => l.name === "Order baru"));
 
     const ordersRes = await fetch(`${apiBaseUrl}/orders?accountId=1`).then((r) => r.json());
     assert.equal(ordersRes.orders.length, 1);
     assert.equal(ordersRes.orders[0].items_summary, "Durian Kupas 2 Box");
 
-    const statsRes = await fetch(`${apiBaseUrl}/stats?accountId=1`).then((r) => r.json());
+    const statsRes = await fetch(`${apiBaseUrl}/stats?accountId=1&dateRange=30d`).then((r) => r.json());
     assert.ok(statsRes.totalOrders >= 1);
+    assert.ok(Array.isArray(statsRes.dailyTrend));
+    assert.equal(typeof statsRes.pillars?.followUpWindowLabel, "string");
   });
 
   it("Case 2: Pending Gate & Anti-Bocor Follow-Up (Berlabel ditahan, Tanpa Label diproses)", async () => {

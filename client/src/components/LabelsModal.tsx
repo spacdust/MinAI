@@ -2,6 +2,7 @@ import { useState } from "react";
 import { createPortal } from "react-dom";
 import { Pencil, Plus, RefreshCw, Trash2, X } from "lucide-react";
 import { Button } from "@/components/ui/button";
+import { ConfirmDialog } from "@/components/ui/confirm-dialog";
 import { Input } from "@/components/ui/input";
 import { useToast } from "@/components/ui/toast";
 import { api } from "@/services/api";
@@ -21,6 +22,8 @@ export function LabelsModal({ open, onClose, labels }: LabelsModalProps) {
   const [color, setColor] = useState(1);
   const [submitting, setSubmitting] = useState(false);
   const [syncing, setSyncing] = useState(false);
+  const [deleteTarget, setDeleteTarget] = useState<WaLabel | null>(null);
+  const [deleting, setDeleting] = useState(false);
 
   if (!open) return null;
 
@@ -75,17 +78,22 @@ export function LabelsModal({ open, onClose, labels }: LabelsModalProps) {
     }
   };
 
-  const handleDelete = async (label: WaLabel) => {
+  const handleDeleteConfirmed = async () => {
+    if (!deleteTarget) return;
+    setDeleting(true);
     try {
-      await api.deleteLabel(label.id);
-      if (editingId === label.id) resetForm();
-      toast({ type: "info", title: `Label "${label.name}" dihapus` });
+      await api.deleteLabel(deleteTarget.id);
+      if (editingId === deleteTarget.id) resetForm();
+      toast({ type: "info", title: `Label "${deleteTarget.name}" dihapus` });
+      setDeleteTarget(null);
     } catch (err) {
       toast({
         type: "error",
         title: "Gagal menghapus label",
         description: err instanceof Error ? err.message : undefined,
       });
+    } finally {
+      setDeleting(false);
     }
   };
 
@@ -202,7 +210,7 @@ export function LabelsModal({ open, onClose, labels }: LabelsModalProps) {
                   <button
                     type="button"
                     title="Hapus label"
-                    onClick={() => void handleDelete(label)}
+                    onClick={() => setDeleteTarget(label)}
                     className="rounded p-1.5 text-muted-foreground hover:bg-destructive/10 hover:text-destructive"
                   >
                     <Trash2 className="h-3.5 w-3.5" />
@@ -213,6 +221,16 @@ export function LabelsModal({ open, onClose, labels }: LabelsModalProps) {
           )}
         </div>
       </div>
+      <ConfirmDialog
+        open={Boolean(deleteTarget)}
+        title={`Hapus Label "${deleteTarget?.name ?? ""}"?`}
+        description="Label ini akan dihapus dari WhatsApp (HP & WA Web) dan dilepas dari seluruh chat terkait."
+        confirmLabel="Ya, Hapus Label"
+        variant="danger"
+        loading={deleting}
+        onCancel={() => setDeleteTarget(null)}
+        onConfirm={() => void handleDeleteConfirmed()}
+      />
     </div>,
     document.body
   );

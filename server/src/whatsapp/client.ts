@@ -26,6 +26,7 @@ import {
   type HistorySyncMessageInput,
   type WaLabel,
 } from "../database/repositories.js";
+import { logActivity } from "../utils/activityLogger.js";
 import { logger } from "../utils/logger.js";
 import { extractPhoneFromJid, isPrivateUserJid } from "../utils/phone.js";
 import { applyAutoLabelRules } from "./autoLabeler.js";
@@ -61,6 +62,7 @@ import {
   isOrderCompletionLabel,
   resyncWaLabels,
   STANDARD_WA_LABELS,
+  startWaLabelSyncLoop,
   syncAssignChatLabel,
   syncCreateOrUpdateWaLabel,
   syncDeleteWaLabel,
@@ -72,6 +74,7 @@ export {
   getConfiguredStandardWaLabels,
   getHistorySyncState,
   getWaSocket,
+  startWaLabelSyncLoop,
   getWaState,
   isOrderCompletionLabel,
   isWaLabelSyncReady,
@@ -563,6 +566,18 @@ export async function startWhatsApp(
         color: label.color ?? 0,
         deleted: Boolean(label.deleted),
       });
+      if (label.deleted) {
+        const affectedLeadIds = labelRepo.purgeLabelAssignments(accountId, label.id);
+        for (const leadId of affectedLeadIds) {
+          const lead = leadRepo.findById(leadId);
+          if (lead) {
+            io.emit("lead:updated", {
+              accountId,
+              lead: { ...lead, labels: labelRepo.getForLead(lead.id) },
+            });
+          }
+        }
+      }
       io.emit("labels:updated", { accountId, labels: labelRepo.listActive(accountId) });
       logger.debug({ accountId, labelId: label.id, name: label.name }, "WA label synced");
     });
@@ -583,6 +598,10 @@ export async function startWhatsApp(
           )
         );
         if (type === "add") {
+          const labelMeta = labelRepo.findById(association.labelId, accountId);
+          if (labelMeta?.deleted) {
+            return;
+          }
           if (rt.resyncSnapshotAssocs !== null) {
             for (const key of chatKeys) {
               rt.resyncSnapshotAssocs.add(`${key}|${association.labelId}`);
@@ -606,6 +625,20 @@ export async function startWhatsApp(
           return;
         }
 
+        const lidSet = rt.knownLidsByLeadId.get(lead.id) ?? new Set<string>();
+        for (const candidate of [association.chatId, normalizeDeviceJid(association.chatId), canonical.jid]) {
+          if (candidate.endsWith("@lid")) {
+            lidSet.add(candidate);
+            labelRepo.recordLeadLid(accountId, lead.id, candidate);
+          }
+        }
+        if (lidSet.size > 0) rt.knownLidsByLeadId.set(lead.id, lidSet);
+
+        const hadLabelBefore = labelRepo
+          .getForLead(lead.id)
+          .some((l) => l.id === association.labelId);
+        const isResyncReplay = rt.resyncSnapshotAssocs !== null;
+
         if (type === "add") {
           labelRepo.attachToLead(lead.id, association.labelId, accountId);
           const addedLabel = labelRepo.listActive(accountId).find((l) => l.id === association.labelId);
@@ -613,7 +646,7 @@ export async function startWhatsApp(
             crmRepo.enrollOnTriggerLabel(lead, addedLabel.name);
             io.emit("crm:updated", { accountId, phone: lead.phone });
           }
-          if (addedLabel) {
+          if (addedLabel && !isResyncReplay && !hadLabelBefore) {
             if (isOrderCompletionLabel(addedLabel.name, accountId)) {
               const confirmed = orderRepo.confirmPendingForLead(lead.id);
               for (const ord of confirmed) {
@@ -623,6 +656,17 @@ export async function startWhatsApp(
             void applyAutoLabelRules(lead.id, "on_label_assigned", { labelName: addedLabel.name });
           }
         } else {
+          const removeKeys = Array.from(
+            new Set(
+              [
+                ...chatKeys,
+                lead.jid,
+                normalizeDeviceJid(lead.jid),
+                lead.phone,
+              ].filter(Boolean)
+            )
+          );
+          labelRepo.removeChatLabelMapping(accountId, removeKeys, association.labelId);
           labelRepo.detachFromLead(lead.id, association.labelId, accountId);
           const removedLabel = labelRepo.findById(association.labelId, accountId);
           if (removedLabel && crmRepo.unenrollOnTriggerLabel(lead, removedLabel.name)) {
@@ -631,6 +675,19 @@ export async function startWhatsApp(
         }
         const labels = labelRepo.getForLead(lead.id);
         io.emit("lead:updated", { accountId, lead: { ...lead, labels } });
+        const labelActuallyChanged = type === "add" ? !hadLabelBefore : hadLabelBefore;
+        const isAppInitiated = (rt.appPendingLabelOps.get(`${lead.id}|${association.labelId}`) ?? 0) > Date.now();
+        if (!isResyncReplay && labelActuallyChanged && !isAppInitiated) {
+          const changedLabel = labelRepo.findById(association.labelId, accountId);
+          logActivity({
+            accountId,
+            actor: "device",
+            category: "label",
+            action: type === "add" ? "wa_label_assoc_add" : "wa_label_assoc_remove",
+            summary: `HP Utama ${type === "add" ? "menambah" : "menghapus"} label "${changedLabel?.name || association.labelId}" pada ${lead.custom_name || lead.push_name || lead.phone}`,
+            target: lead.phone,
+          });
+        }
       })().finally(() => {
         rt.pendingAssocPromises.delete(task);
       });
@@ -650,6 +707,10 @@ export async function startWhatsApp(
           leadRepo.findByJid(lid, accountId) ??
           (phone.length >= 7 ? leadRepo.findByPhone(phone, accountId) : undefined);
         if (!lead) continue;
+        const lidSet = rt.knownLidsByLeadId.get(lead.id) ?? new Set<string>();
+        lidSet.add(lid);
+        rt.knownLidsByLeadId.set(lead.id, lidSet);
+        labelRepo.recordLeadLid(accountId, lead.id, lid);
         labelRepo.syncLabelsForLead(accountId, lead.id, keys);
         const labels = labelRepo.getForLead(lead.id);
         if (labels.length > 0) {
