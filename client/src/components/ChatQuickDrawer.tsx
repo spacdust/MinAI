@@ -25,6 +25,17 @@ export function ChatQuickDrawer({ leadId, onClose, onOpenInInbox }: ChatQuickDra
   const [sending, setSending] = useState(false);
   const scrollContainerRef = useRef<HTMLDivElement | null>(null);
   const bottomRef = useRef<HTMLDivElement | null>(null);
+  const messageElsRef = useRef<Map<number, HTMLDivElement>>(new Map());
+  const [highlightedMsgId, setHighlightedMsgId] = useState<number | null>(null);
+
+  const scrollToQuoted = (quotedWaId: string | null | undefined) => {
+    if (!quotedWaId) return;
+    const target = messages.find((item) => item.wa_message_id === quotedWaId);
+    if (!target) return;
+    messageElsRef.current.get(target.id)?.scrollIntoView({ behavior: "smooth", block: "center" });
+    setHighlightedMsgId(target.id);
+    window.setTimeout(() => setHighlightedMsgId((prev) => (prev === target.id ? null : prev)), 1800);
+  };
   const initialScrollDoneRef = useRef(false);
 
   useEffect(() => {
@@ -199,13 +210,19 @@ export function ChatQuickDrawer({ leadId, onClose, onOpenInInbox }: ChatQuickDra
                     className={cn("flex", isCustomer ? "justify-start" : "justify-end")}
                   >
                   <div
+                    ref={(el) => {
+                      if (el) messageElsRef.current.set(m.id, el);
+                      else messageElsRef.current.delete(m.id);
+                    }}
                     className={cn(
-                      "max-w-[78%] rounded-xl px-3.5 py-2.5 text-[13px] shadow-xs",
+                      "max-w-[78%] rounded-xl px-3.5 py-2.5 text-[13px] shadow-xs transition-all duration-300",
                       isCustomer
                         ? "border border-border bg-background text-foreground"
                         : m.sender_type === "bot"
                           ? "bg-primary text-primary-foreground"
-                          : "bg-zinc-900 text-white dark:bg-zinc-700"
+                          : "bg-zinc-900 text-white dark:bg-zinc-700",
+                      highlightedMsgId === m.id &&
+                        "ring-2 ring-amber-400 ring-offset-2 ring-offset-background"
                     )}
                   >
                     <div className="mb-0.5 flex items-center justify-between gap-2 text-[10px] opacity-75">
@@ -219,9 +236,11 @@ export function ChatQuickDrawer({ leadId, onClose, onOpenInInbox }: ChatQuickDra
                       </span>
                     </div>
                     {m.quoted_content && !m.is_deleted && (
-                      <div
+                      <button
+                        type="button"
+                        onClick={() => scrollToQuoted(m.quoted_wa_message_id)}
                         className={cn(
-                          "mb-1.5 rounded border-l-2 px-2 py-1 text-[11px]",
+                          "mb-1.5 block w-full cursor-pointer rounded border-l-2 px-2 py-1 text-left text-[11px] hover:opacity-90",
                           isCustomer
                             ? "border-primary bg-muted/70 text-foreground"
                             : "border-emerald-300 bg-black/20 text-white/95"
@@ -238,7 +257,7 @@ export function ChatQuickDrawer({ leadId, onClose, onOpenInInbox }: ChatQuickDra
                         <p className="line-clamp-2 whitespace-pre-wrap break-words opacity-85">
                           {m.quoted_content}
                         </p>
-                      </div>
+                      </button>
                     )}
                     {m.media_url && m.message_type === "image" && !m.is_deleted && (
                       <img

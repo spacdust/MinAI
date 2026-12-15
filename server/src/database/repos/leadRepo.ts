@@ -35,6 +35,7 @@ export const leadRepo = {
     pushName?: string | null;
     adSource?: string | null;
     adTitle?: string | null;
+    markUnread?: boolean;
   }): Lead {
     const accountId = input.accountId ?? 1;
     const db = getDb();
@@ -52,15 +53,16 @@ export const leadRepo = {
 
     if (!existing) {
       db.prepare(
-        `INSERT INTO leads (account_id, jid, phone, push_name, ad_source, ad_title, status, last_message_at)
-         VALUES (?, ?, ?, ?, ?, ?, 'NEW_LEAD', datetime('now'))`
+        `INSERT INTO leads (account_id, jid, phone, push_name, ad_source, ad_title, status, is_unread, last_message_at)
+         VALUES (?, ?, ?, ?, ?, ?, 'NEW_LEAD', ?, datetime('now'))`
       ).run(
         accountId,
         input.jid,
         input.phone,
         input.pushName ?? null,
         input.adSource ?? null,
-        input.adTitle ?? null
+        input.adTitle ?? null,
+        input.markUnread ? 1 : 0
       );
       return this.findByJid(input.jid, accountId)!;
     }
@@ -93,6 +95,7 @@ export const leadRepo = {
            status = CASE WHEN ? = 1 THEN 'NEW_LEAD' ELSE status END,
            is_paused = CASE WHEN ? = 1 THEN 0 ELSE is_paused END,
            paused_until = CASE WHEN ? = 1 THEN NULL ELSE paused_until END,
+           is_unread = CASE WHEN ? = 1 THEN 1 WHEN ? = 0 THEN 0 ELSE is_unread END,
            last_message_at = datetime('now')
        WHERE id = ?`
     ).run(
@@ -106,6 +109,8 @@ export const leadRepo = {
       shouldPromoteHistoryToNewLead ? 1 : 0,
       shouldPromoteHistoryToNewLead ? 1 : 0,
       shouldPromoteHistoryToNewLead ? 1 : 0,
+      input.markUnread === true ? 1 : input.markUnread === false ? 0 : -1,
+      input.markUnread === true ? 1 : input.markUnread === false ? 0 : -1,
       existing.id
     );
 
@@ -120,7 +125,7 @@ export const leadRepo = {
            (SELECT m.content FROM messages m WHERE m.lead_id = l.id ORDER BY m.created_at DESC, m.id DESC LIMIT 1) AS last_message_preview
          FROM leads l
          WHERE l.account_id = ?
-         ORDER BY l.last_message_at DESC, l.id DESC
+         ORDER BY l.is_pinned DESC, l.last_message_at DESC, l.id DESC
          LIMIT ?`
       )
       .all(accountId, limit) as unknown as LeadWithMeta[];
@@ -838,6 +843,20 @@ export const leadRepo = {
          WHERE id = ?`
       )
       .run(id);
+    return this.findById(id);
+  },
+
+  setPinned(id: number, isPinned: boolean): Lead | undefined {
+    getDb()
+      .prepare(`UPDATE leads SET is_pinned = ? WHERE id = ?`)
+      .run(isPinned ? 1 : 0, id);
+    return this.findById(id);
+  },
+
+  setUnread(id: number, isUnread: boolean): Lead | undefined {
+    getDb()
+      .prepare(`UPDATE leads SET is_unread = ? WHERE id = ?`)
+      .run(isUnread ? 1 : 0, id);
     return this.findById(id);
   },
 };

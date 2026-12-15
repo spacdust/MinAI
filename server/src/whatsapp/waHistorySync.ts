@@ -11,7 +11,7 @@ import {
 import { logActivity } from "../utils/activityLogger.js";
 import { logger } from "../utils/logger.js";
 import { extractPhoneFromJid, isPrivateUserJid } from "../utils/phone.js";
-import { parseIncomingMessage } from "./messageHandler.js";
+import { extractQuotedContext, parseIncomingMessage } from "./messageHandler.js";
 import { resyncWaLabels } from "./waLabels.js";
 import { type AccountRuntime, normalizeDeviceJid, resetHistorySyncState } from "./waRuntime.js";
 
@@ -194,6 +194,12 @@ export function registerWaHistorySyncHandlers(
           );
           if (!canonical.phone || canonical.phone.length < 7) continue;
 
+          const quoted = extractQuotedContext(
+            msg,
+            accountId,
+            msg.pushName?.trim() || canonical.phone
+          );
+
           resolvedMessages.push({
             jid: canonical.jid,
             phone: canonical.phone,
@@ -201,6 +207,9 @@ export function registerWaHistorySyncHandlers(
             senderType: msg.key?.fromMe ? "admin" : "customer",
             messageType: parsed.messageType,
             content: parsed.displayText,
+            quotedWaMessageId: quoted.quotedWaMessageId,
+            quotedSender: quoted.quotedSender,
+            quotedContent: quoted.quotedContent,
             createdAt: toSqliteUtc(msg.messageTimestamp) ?? fallbackNow,
           });
         }

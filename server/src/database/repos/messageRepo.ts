@@ -158,4 +158,48 @@ export const messageRepo = {
     if (!existing) return undefined;
     return this.markDeleted(existing.id);
   },
+
+  searchGlobal(
+    accountId: number,
+    query: string,
+    limit = 40
+  ): Array<{
+    id: number;
+    lead_id: number;
+    sender_type: string;
+    content: string;
+    created_at: string;
+    custom_name: string | null;
+    push_name: string | null;
+    phone: string;
+    avatar_url: string | null;
+  }> {
+    const clean = query.trim();
+    if (!clean) return [];
+    const escaped = clean.replace(/[\\%_]/g, "\\$&");
+    const safeLimit = Math.min(100, Math.max(1, Math.floor(limit)));
+    return getDb()
+      .prepare(
+        `SELECT m.id, m.lead_id, m.sender_type, m.content, m.created_at,
+                l.custom_name, l.push_name, l.phone, l.avatar_url
+         FROM messages m
+         INNER JOIN leads l ON l.id = m.lead_id
+         WHERE m.account_id = ?
+           AND COALESCE(m.is_deleted, 0) = 0
+           AND m.content LIKE ? ESCAPE '\\'
+         ORDER BY m.created_at DESC, m.id DESC
+         LIMIT ?`
+      )
+      .all(accountId, `%${escaped}%`, safeLimit) as Array<{
+      id: number;
+      lead_id: number;
+      sender_type: string;
+      content: string;
+      created_at: string;
+      custom_name: string | null;
+      push_name: string | null;
+      phone: string;
+      avatar_url: string | null;
+    }>;
+  },
 };

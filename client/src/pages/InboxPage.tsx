@@ -7,9 +7,11 @@ import {
   Bot,
   Check,
   ChevronDown,
+  ChevronUp,
   Download,
   FileText,
   ImagePlus,
+  MailOpen,
   MessageSquare,
   MoreVertical,
   Pause,
@@ -17,6 +19,8 @@ import {
   PhoneCall,
   PhoneIncoming,
   PhoneMissed,
+  Pin,
+  PinOff,
   Play,
   Plus,
   Reply,
@@ -30,9 +34,16 @@ import {
   Video,
   VideoOff,
   X,
+  Zap,
 } from "lucide-react";
 import { EmojiPickerPopover } from "@/components/inbox/EmojiPickerPopover";
 import { InboxModals } from "@/components/inbox/InboxModals";
+import {
+  QuickRepliesManagerModal,
+  QuickRepliesPopover,
+  parseQuickReplies,
+  type QuickReplyTemplate,
+} from "@/components/inbox/QuickRepliesPopover";
 import { LabelsModal } from "@/components/LabelsModal";
 import { LeadAvatar } from "@/components/LeadAvatar";
 import { Badge } from "@/components/ui/badge";
@@ -118,12 +129,35 @@ export function InboxPage({
     setShowScrollBottom(false);
     setReplyToMessage(null);
     setEditingMessage(null);
+    setHighlightedMsgId(null);
+    setInChatSearchOpen(false);
+    setInChatSearchQuery("");
+    setInChatMatchIdx(0);
   }, [selectedLeadId]);
   const [labelFilterId, setLabelFilterId] = useState<string>("ALL");
   const [labelFilterDropdownOpen, setLabelFilterDropdownOpen] = useState(false);
   const [replyText, setReplyText] = useState("");
   const [replyToMessage, setReplyToMessage] = useState<Message | null>(null);
-  const replyInputRef = useRef<HTMLInputElement | null>(null);
+  const replyInputRef = useRef<HTMLTextAreaElement | null>(null);
+  const messageElsRef = useRef<Map<number, HTMLDivElement>>(new Map());
+  const [highlightedMsgId, setHighlightedMsgId] = useState<number | null>(null);
+  const highlightTimerRef = useRef<number | null>(null);
+  const [inChatSearchOpen, setInChatSearchOpen] = useState(false);
+  const [inChatSearchQuery, setInChatSearchQuery] = useState("");
+  const [inChatMatchIdx, setInChatMatchIdx] = useState(0);
+  const inChatSearchInputRef = useRef<HTMLInputElement | null>(null);
+  const [globalMsgResults, setGlobalMsgResults] = useState<
+    Awaited<ReturnType<typeof api.searchMessages>>["results"]
+  >([]);
+  const [searchingMessages, setSearchingMessages] = useState(false);
+  const [pendingJumpMsgId, setPendingJumpMsgId] = useState<number | null>(null);
+  const [quickReplies, setQuickReplies] = useState<QuickReplyTemplate[]>(() =>
+    parseQuickReplies(undefined)
+  );
+  const [quickRepliesModalOpen, setQuickRepliesModalOpen] = useState(false);
+  const [savingQuickReplies, setSavingQuickReplies] = useState(false);
+  const [slashDismissed, setSlashDismissed] = useState(false);
+  const [slashIndex, setSlashIndex] = useState(0);
   const [editingMessage, setEditingMessage] = useState<{ id: number; content: string } | null>(null);
   const [savingEdit, setSavingEdit] = useState(false);
   const [confirmDeleteMsg, setConfirmDeleteMsg] = useState<Message | null>(null);
@@ -207,7 +241,7 @@ export function InboxPage({
         l.phone.includes(q) ||
         (l.ad_title ?? "").toLowerCase().includes(q)
       );
-    });
+    }).sort((a, b) => (b.is_pinned ? 1 : 0) - (a.is_pinned ? 1 : 0));
   }, [leads, search, filter, labelFilterId, crmLeadIdSet, crmPhoneSet]);
 
   useEffect(() => {
@@ -311,16 +345,238 @@ export function InboxPage({
         setMessages((prev) => prev.map((m) => (m.id === updated.id ? updated : m)));
       }
     };
+    const onSettingsUpdated = (payload?: { accountId?: number; settings?: Record<string, string> }) => {
+      if (payload?.accountId !== undefined && payload.accountId !== getActiveAccountId()) return;
+      if (payload?.settings?.quick_replies_json !== undefined) {
+        setQuickReplies(parseQuickReplies(payload.settings.quick_replies_json));
+      }
+    };
     socket.on("connect", onReconnect);
     socket.on("data:cleared", onDataCleared);
     socket.on("chat:message_updated", onMessageUpdated);
+    socket.on("settings:updated", onSettingsUpdated);
     return () => {
       cancelled = true;
       socket.off("connect", onReconnect);
       socket.off("data:cleared", onDataCleared);
       socket.off("chat:message_updated", onMessageUpdated);
+      socket.off("settings:updated", onSettingsUpdated);
     };
   }, [selectedLeadId, toast]);
+
+  useEffect(() => {
+    void api
+      .getSettings()
+      .then((res) => {
+        setQuickReplies(parseQuickReplies(res.settings?.quick_replies_json));
+      })
+      .catch(() => {
+        // fallback to defaults
+      });
+  }, []);
+
+  useEffect(() => {
+    const el = replyInputRef.current;
+    if (!el) return;
+    el.style.height = "auto";
+    el.style.height = `${Math.min(el.scrollHeight, 128)}px`;
+  }, [replyText]);
+
+  const slashQuery = !slashDismissed && replyText.startsWith("/") ? replyText.slice(1).split(/\s/)[0] ?? "" : null;
+  const filteredQuickReplies =
+    slashQuery === null
+      ? []
+      : quickReplies.filter((t) => {
+          const q = slashQuery.toLowerCase();
+          return (
+            t.shortcut.toLowerCase().includes(q) ||
+            t.title.toLowerCase().includes(q) ||
+            t.content.toLowerCase().includes(q)
+          );
+        });
+
+  useEffect(() => {
+    setSlashIndex(0);
+  }, [slashQuery]);
+
+  const inChatMatches = useMemo(() => {
+    const q = inChatSearchQuery.trim().toLowerCase();
+    if (!q) return [];
+    return messages.filter((m) => !m.is_deleted && m.content.toLowerCase().includes(q));
+  }, [messages, inChatSearchQuery]);
+
+  const jumpToSearchMatch = (idx: number) => {
+    if (inChatMatches.length === 0) return;
+    const safeIdx = ((idx % inChatMatches.length) + inChatMatches.length) % inChatMatches.length;
+    setInChatMatchIdx(safeIdx);
+    const target = inChatMatches[safeIdx];
+    if (!target) return;
+    messageElsRef.current.get(target.id)?.scrollIntoView({ behavior: "smooth", block: "center" });
+    setHighlightedMsgId(target.id);
+    if (highlightTimerRef.current) window.clearTimeout(highlightTimerRef.current);
+    highlightTimerRef.current = window.setTimeout(() => setHighlightedMsgId(null), 1800);
+  };
+
+  useEffect(() => {
+    if (!selectedLead) return;
+    const onKeyDown = (e: KeyboardEvent) => {
+      if ((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === "f") {
+        e.preventDefault();
+        setInChatSearchOpen(true);
+        requestAnimationFrame(() => inChatSearchInputRef.current?.focus());
+      }
+    };
+    window.addEventListener("keydown", onKeyDown);
+    return () => window.removeEventListener("keydown", onKeyDown);
+  }, [selectedLead]);
+
+  useEffect(() => {
+    setInChatMatchIdx(0);
+    if (inChatMatches.length > 0) {
+      jumpToSearchMatch(inChatMatches.length - 1);
+    }
+  }, [inChatSearchQuery]);
+
+  useEffect(() => {
+    const q = search.trim();
+    if (q.length < 2) {
+      setGlobalMsgResults([]);
+      setSearchingMessages(false);
+      return;
+    }
+    setSearchingMessages(true);
+    let cancelled = false;
+    const timer = window.setTimeout(() => {
+      void api
+        .searchMessages(q)
+        .then((res) => {
+          if (!cancelled) setGlobalMsgResults(res.results);
+        })
+        .catch(() => {
+          if (!cancelled) setGlobalMsgResults([]);
+        })
+        .finally(() => {
+          if (!cancelled) setSearchingMessages(false);
+        });
+    }, 220);
+    return () => {
+      cancelled = true;
+      window.clearTimeout(timer);
+    };
+  }, [search]);
+
+  useEffect(() => {
+    if (!pendingJumpMsgId || messagesLeadId !== selectedLeadId) return;
+    if (!messages.some((m) => m.id === pendingJumpMsgId)) return;
+    const targetId = pendingJumpMsgId;
+    setPendingJumpMsgId(null);
+    requestAnimationFrame(() => {
+      messageElsRef.current.get(targetId)?.scrollIntoView({ behavior: "smooth", block: "center" });
+      setHighlightedMsgId(targetId);
+      if (highlightTimerRef.current) window.clearTimeout(highlightTimerRef.current);
+      highlightTimerRef.current = window.setTimeout(() => setHighlightedMsgId(null), 2000);
+    });
+  }, [messages, messagesLeadId, selectedLeadId, pendingJumpMsgId]);
+
+  const renderHighlightedSnippet = (text: string, query: string) => {
+    const q = query.trim();
+    if (!q) return text;
+    const lower = text.toLowerCase();
+    const idx = lower.indexOf(q.toLowerCase());
+    if (idx === -1) return text;
+    const start = Math.max(0, idx - 24);
+    const prefix = start > 0 ? "..." : "";
+    const before = text.slice(start, idx);
+    const match = text.slice(idx, idx + q.length);
+    const after = text.slice(idx + q.length, idx + q.length + 70);
+    return (
+      <>
+        {prefix}
+        {before}
+        <span className="font-semibold text-emerald-500">{match}</span>
+        {after}
+      </>
+    );
+  };
+
+  const handleTogglePin = async () => {
+    if (!selectedLead) return;
+    const nextPinned = !Boolean(selectedLead.is_pinned);
+    try {
+      const res = await api.setLeadPinned(selectedLead.id, nextPinned);
+      onLeadUpdated(res.lead);
+      toast({
+        type: "success",
+        title: nextPinned ? "Chat disematkan" : "Sematan chat dilepas",
+      });
+    } catch (err) {
+      toast({
+        type: "error",
+        title: "Gagal mengubah sematan chat",
+        description: err instanceof Error ? err.message : undefined,
+      });
+    }
+  };
+
+  const handleToggleUnread = async () => {
+    if (!selectedLead) return;
+    const nextUnread = !Boolean(selectedLead.is_unread);
+    try {
+      const res = await api.setLeadUnread(selectedLead.id, nextUnread);
+      onLeadUpdated(res.lead);
+      toast({
+        type: "success",
+        title: nextUnread ? "Ditandai belum dibaca" : "Ditandai sudah dibaca",
+      });
+    } catch (err) {
+      toast({
+        type: "error",
+        title: "Gagal mengubah status baca",
+        description: err instanceof Error ? err.message : undefined,
+      });
+    }
+  };
+
+  const scrollToQuotedMessage = (quotedWaId: string | null | undefined) => {
+    if (!quotedWaId) return;
+    const target = messages.find((item) => item.wa_message_id === quotedWaId);
+    if (!target) {
+      toast({ type: "info", title: "Pesan asli tidak ada di tampilan saat ini" });
+      return;
+    }
+    const el = messageElsRef.current.get(target.id);
+    if (el) {
+      el.scrollIntoView({ behavior: "smooth", block: "center" });
+    }
+    setHighlightedMsgId(target.id);
+    if (highlightTimerRef.current) window.clearTimeout(highlightTimerRef.current);
+    highlightTimerRef.current = window.setTimeout(() => {
+      setHighlightedMsgId(null);
+    }, 1800);
+  };
+
+  const applyQuickReply = (tpl: QuickReplyTemplate) => {
+    setReplyText(tpl.content);
+    setSlashDismissed(true);
+    requestAnimationFrame(() => replyInputRef.current?.focus());
+  };
+
+  const handleSaveQuickReplies = async (next: QuickReplyTemplate[]) => {
+    setSavingQuickReplies(true);
+    try {
+      await api.updateSettings({ quick_replies_json: JSON.stringify(next) });
+      setQuickReplies(next);
+      toast({ type: "success", title: "Template balasan cepat disimpan" });
+    } catch (err) {
+      toast({
+        type: "error",
+        title: "Gagal menyimpan template",
+        description: err instanceof Error ? err.message : undefined,
+      });
+    } finally {
+      setSavingQuickReplies(false);
+    }
+  };
 
   useEffect(() => {
     if (!incomingMessage) return;
@@ -603,7 +859,7 @@ export function InboxPage({
             <Input
               value={search}
               onChange={(e) => setSearch(e.target.value)}
-              placeholder="Cari nama, nomor, iklan..."
+              placeholder="Cari nama, nomor, atau isi pesan..."
               className="h-8 pl-8 text-xs"
             />
           </div>
@@ -723,13 +979,19 @@ export function InboxPage({
         </div>
 
         <div className="flex-1 divide-y divide-border overflow-y-auto">
-          {filteredLeads.length === 0 ? (
+          {filteredLeads.length === 0 && search.trim().length < 2 ? (
             <div className="flex flex-col items-center justify-center gap-2 p-8 text-center">
               <MessageSquare className="h-7 w-7 text-muted-foreground/40" />
               <p className="text-xs text-muted-foreground">Tidak ada chat sesuai filter.</p>
             </div>
           ) : (
-            filteredLeads.map((lead) => {
+            <>
+              {search.trim().length >= 2 && filteredLeads.length > 0 && (
+                <div className="bg-secondary/30 px-3 py-1.5 text-[11px] font-semibold uppercase tracking-wide text-primary">
+                  Chat ({filteredLeads.length})
+                </div>
+              )}
+              {filteredLeads.map((lead) => {
               const active = lead.id === selectedLeadId;
               const displayName = lead.custom_name || lead.push_name || lead.phone;
               const waitingReply = lead.last_sender === "customer";
@@ -743,6 +1005,12 @@ export function InboxPage({
                   onClick={() => {
                     setSelectedLeadId(lead.id);
                     setMobileShowChat(true);
+                    if (lead.is_unread) {
+                      void api
+                        .setLeadUnread(lead.id, false)
+                        .then((res) => onLeadUpdated(res.lead))
+                        .catch(() => {});
+                    }
                   }}
                   className={cn(
                     "flex w-full items-start gap-3 p-3 text-left transition-colors hover:bg-accent/60",
@@ -778,7 +1046,19 @@ export function InboxPage({
                   <div className="min-w-0 flex-1">
                     <div className="flex items-center justify-between gap-2">
                       <div className="flex min-w-0 items-center gap-1.5">
-                        <span className="truncate text-sm font-medium">{displayName}</span>
+                        {Boolean(lead.is_pinned) && (
+                          <span title="Chat disematkan" className="shrink-0 text-primary">
+                            <Pin className="h-3 w-3" />
+                          </span>
+                        )}
+                        <span
+                          className={cn(
+                            "truncate text-sm",
+                            lead.is_unread ? "font-semibold text-foreground" : "font-medium"
+                          )}
+                        >
+                          {displayName}
+                        </span>
                         {lead.contact_saved_at ? (
                           <span
                             title="Kontak sudah tersimpan di WhatsApp"
@@ -789,6 +1069,12 @@ export function InboxPage({
                         ) : null}
                       </div>
                       <div className="flex shrink-0 items-center gap-1">
+                        {Boolean(lead.is_unread) && (
+                          <span
+                            title="Belum dibaca"
+                            className="h-2.5 w-2.5 shrink-0 rounded-full bg-emerald-500"
+                          />
+                        )}
                         {(lead.followup_step ?? 0) > 0 && (
                           <span
                             title={`Sudah follow-up layer #${lead.followup_step}`}
@@ -849,7 +1135,49 @@ export function InboxPage({
                   </div>
                 </button>
               );
-            })
+            })}
+              {search.trim().length >= 2 && (
+                <>
+                  <div className="bg-secondary/30 px-3 py-1.5 text-[11px] font-semibold uppercase tracking-wide text-primary">
+                    Pesan {searchingMessages ? "..." : `(${globalMsgResults.length})`}
+                  </div>
+                  {!searchingMessages && globalMsgResults.length === 0 ? (
+                    <p className="px-3 py-4 text-center text-xs text-muted-foreground">
+                      Tidak ada riwayat pesan yang cocok.
+                    </p>
+                  ) : (
+                    globalMsgResults.map((hit) => {
+                      const hitName = hit.custom_name || hit.push_name || hit.phone;
+                      return (
+                        <button
+                          key={`msg-hit-${hit.id}`}
+                          type="button"
+                          onClick={() => {
+                            setSelectedLeadId(hit.lead_id);
+                            setMobileShowChat(true);
+                            setPendingJumpMsgId(hit.id);
+                          }}
+                          className="flex w-full flex-col gap-0.5 px-3 py-2.5 text-left transition-colors hover:bg-accent/60"
+                        >
+                          <div className="flex items-center justify-between gap-2">
+                            <span className="truncate text-sm font-medium text-foreground">
+                              {hitName}
+                            </span>
+                            <span className="shrink-0 text-[10px] text-muted-foreground">
+                              {formatTime(hit.created_at)}
+                            </span>
+                          </div>
+                          <p className="truncate text-xs text-muted-foreground">
+                            {hit.sender_type !== "customer" ? "✓✓ " : ""}
+                            {renderHighlightedSnippet(hit.content, search)}
+                          </p>
+                        </button>
+                      );
+                    })
+                  )}
+                </>
+              )}
+            </>
           )}
         </div>
       </div>
@@ -1141,6 +1469,24 @@ export function InboxPage({
                   )}
                 </Button>
 
+                <Button
+                  type="button"
+                  variant={inChatSearchOpen ? "secondary" : "ghost"}
+                  size="icon"
+                  title="Cari pesan di chat ini (Ctrl+F)"
+                  onClick={() => {
+                    setInChatSearchOpen((v) => {
+                      const next = !v;
+                      if (next) requestAnimationFrame(() => inChatSearchInputRef.current?.focus());
+                      else setInChatSearchQuery("");
+                      return next;
+                    });
+                  }}
+                  className="h-8 w-8 text-muted-foreground hover:text-foreground"
+                >
+                  <Search className="h-4 w-4" />
+                </Button>
+
                 <div className="relative">
                   <Button
                     type="button"
@@ -1159,7 +1505,33 @@ export function InboxPage({
                         className="fixed inset-0 z-20"
                         onClick={() => setMenuOpen(false)}
                       />
-                      <div className="absolute right-0 top-9 z-30 w-44 rounded-lg border border-border bg-card p-1 text-card-foreground shadow-lg">
+                      <div className="absolute right-0 top-9 z-30 w-48 rounded-lg border border-border bg-card p-1 text-card-foreground shadow-lg">
+                        <button
+                          type="button"
+                          onClick={() => {
+                            setMenuOpen(false);
+                            void handleTogglePin();
+                          }}
+                          className="flex w-full items-center gap-2 rounded-md px-2.5 py-1.5 text-left text-xs font-medium hover:bg-accent"
+                        >
+                          {selectedLead.is_pinned ? (
+                            <PinOff className="h-3.5 w-3.5 text-muted-foreground" />
+                          ) : (
+                            <Pin className="h-3.5 w-3.5 text-muted-foreground" />
+                          )}
+                          {selectedLead.is_pinned ? "Lepas Sematan Chat" : "Sematkan Chat"}
+                        </button>
+                        <button
+                          type="button"
+                          onClick={() => {
+                            setMenuOpen(false);
+                            void handleToggleUnread();
+                          }}
+                          className="flex w-full items-center gap-2 rounded-md px-2.5 py-1.5 text-left text-xs font-medium hover:bg-accent"
+                        >
+                          <MailOpen className="h-3.5 w-3.5 text-muted-foreground" />
+                          {selectedLead.is_unread ? "Tandai Sudah Dibaca" : "Tandai Belum Dibaca"}
+                        </button>
                         <button
                           type="button"
                           onClick={() => {
@@ -1204,6 +1576,70 @@ export function InboxPage({
                 </div>
               </div>
             </header>
+
+            {inChatSearchOpen && (
+              <div className="flex items-center gap-2 border-b border-border bg-card/90 px-3 py-2">
+                <Search className="h-4 w-4 shrink-0 text-muted-foreground" />
+                <Input
+                  ref={inChatSearchInputRef}
+                  value={inChatSearchQuery}
+                  onChange={(e) => setInChatSearchQuery(e.target.value)}
+                  onKeyDown={(e) => {
+                    if (e.key === "Enter") {
+                      e.preventDefault();
+                      jumpToSearchMatch(e.shiftKey ? inChatMatchIdx - 1 : inChatMatchIdx + 1);
+                    } else if (e.key === "Escape") {
+                      setInChatSearchOpen(false);
+                      setInChatSearchQuery("");
+                    }
+                  }}
+                  placeholder="Cari pesan di percakapan ini..."
+                  className="h-8 flex-1 text-xs"
+                />
+                <span className="shrink-0 text-[11px] text-muted-foreground">
+                  {inChatSearchQuery.trim()
+                    ? inChatMatches.length > 0
+                      ? `${inChatMatchIdx + 1} / ${inChatMatches.length}`
+                      : "0 hasil"
+                    : ""}
+                </span>
+                <Button
+                  type="button"
+                  size="icon"
+                  variant="ghost"
+                  className="h-7 w-7"
+                  disabled={inChatMatches.length === 0}
+                  onClick={() => jumpToSearchMatch(inChatMatchIdx - 1)}
+                  title="Hasil sebelumnya"
+                >
+                  <ChevronUp className="h-4 w-4" />
+                </Button>
+                <Button
+                  type="button"
+                  size="icon"
+                  variant="ghost"
+                  className="h-7 w-7"
+                  disabled={inChatMatches.length === 0}
+                  onClick={() => jumpToSearchMatch(inChatMatchIdx + 1)}
+                  title="Hasil berikutnya"
+                >
+                  <ChevronDown className="h-4 w-4" />
+                </Button>
+                <Button
+                  type="button"
+                  size="icon"
+                  variant="ghost"
+                  className="h-7 w-7"
+                  onClick={() => {
+                    setInChatSearchOpen(false);
+                    setInChatSearchQuery("");
+                  }}
+                  title="Tutup pencarian"
+                >
+                  <X className="h-4 w-4" />
+                </Button>
+              </div>
+            )}
 
             <div className="relative flex min-h-0 flex-1 flex-col">
             <div
@@ -1337,13 +1773,19 @@ export function InboxPage({
                     >
                       {!isCustomer && actionButtons}
                     <div
+                      ref={(el) => {
+                        if (el) messageElsRef.current.set(m.id, el);
+                        else messageElsRef.current.delete(m.id);
+                      }}
                       className={cn(
-                        "max-w-[75%] rounded-2xl px-3.5 py-2 text-sm shadow-2xs",
+                        "max-w-[75%] rounded-2xl px-3.5 py-2 text-sm shadow-2xs transition-all duration-300",
                         isCustomer
                           ? "rounded-tl-xs border border-border bg-card text-foreground"
                           : m.sender_type === "bot"
                             ? "rounded-tr-xs bg-primary text-primary-foreground"
-                            : "rounded-tr-xs bg-zinc-800 text-white"
+                            : "rounded-tr-xs bg-zinc-800 text-white",
+                        highlightedMsgId === m.id &&
+                          "ring-2 ring-amber-400 ring-offset-2 ring-offset-background"
                       )}
                     >
                       <div className="mb-1 flex items-center justify-between gap-3 text-[10px] opacity-80">
@@ -1424,9 +1866,12 @@ export function InboxPage({
                       ) : (
                         <>
                       {m.quoted_content && (
-                        <div
+                        <button
+                          type="button"
+                          onClick={() => scrollToQuotedMessage(m.quoted_wa_message_id)}
+                          title="Klik untuk lompat ke pesan asli"
                           className={cn(
-                            "mb-1.5 rounded-lg border-l-4 px-2.5 py-1.5 text-xs",
+                            "mb-1.5 block w-full cursor-pointer rounded-lg border-l-4 px-2.5 py-1.5 text-left text-xs transition-opacity hover:opacity-90",
                             isCustomer
                               ? "border-primary bg-muted/70 text-foreground"
                               : "border-emerald-300 bg-black/20 text-white/95"
@@ -1443,7 +1888,7 @@ export function InboxPage({
                           <p className="line-clamp-2 whitespace-pre-wrap break-words text-[11px] opacity-85">
                             {m.quoted_content}
                           </p>
-                        </div>
+                        </button>
                       )}
 
                       {(msgType === "image" ||
@@ -1611,8 +2056,19 @@ export function InboxPage({
 
             <form
               onSubmit={handleSendReply}
-              className="flex items-center gap-2 border-t border-border bg-card p-3"
+              className="relative flex items-end gap-2 border-t border-border bg-card p-3"
             >
+              <QuickRepliesPopover
+                templates={quickReplies}
+                slashQuery={slashQuery}
+                selectedIndex={slashIndex}
+                onSelectTemplate={applyQuickReply}
+                onOpenManager={() => {
+                  setSlashDismissed(true);
+                  setQuickRepliesModalOpen(true);
+                }}
+                onClosePopover={() => setSlashDismissed(true)}
+              />
               <input
                 ref={fileInputRef}
                 type="file"
@@ -1633,6 +2089,22 @@ export function InboxPage({
               >
                 <ImagePlus className="h-4 w-4" />
               </Button>
+              <Button
+                type="button"
+                variant="outline"
+                size="icon"
+                title="Balasan Cepat (ketik / di kolom pesan)"
+                disabled={sending}
+                onClick={() => {
+                  setSlashDismissed(false);
+                  if (!replyText.startsWith("/")) {
+                    setReplyText("/");
+                  }
+                  requestAnimationFrame(() => replyInputRef.current?.focus());
+                }}
+              >
+                <Zap className="h-4 w-4 text-amber-500" />
+              </Button>
               <EmojiPickerPopover
                 disabled={sending}
                 onSelectEmoji={(emoji) => {
@@ -1652,10 +2124,54 @@ export function InboxPage({
                   }
                 }}
               />
-              <Input
+              <textarea
                 ref={replyInputRef}
+                rows={1}
                 value={replyText}
-                onChange={(e) => setReplyText(e.target.value)}
+                onChange={(e) => {
+                  setReplyText(e.target.value);
+                  if (slashDismissed && e.target.value === "/") {
+                    setSlashDismissed(false);
+                  } else if (!e.target.value.startsWith("/")) {
+                    setSlashDismissed(false);
+                  }
+                }}
+                onKeyDown={(e) => {
+                  if (slashQuery !== null && filteredQuickReplies.length > 0) {
+                    if (e.key === "ArrowDown") {
+                      e.preventDefault();
+                      setSlashIndex((i) => (i + 1) % filteredQuickReplies.length);
+                      return;
+                    }
+                    if (e.key === "ArrowUp") {
+                      e.preventDefault();
+                      setSlashIndex(
+                        (i) => (i - 1 + filteredQuickReplies.length) % filteredQuickReplies.length
+                      );
+                      return;
+                    }
+                    if ((e.key === "Enter" && !e.shiftKey) || e.key === "Tab") {
+                      e.preventDefault();
+                      const picked = filteredQuickReplies[slashIndex] ?? filteredQuickReplies[0];
+                      if (picked) applyQuickReply(picked);
+                      return;
+                    }
+                    if (e.key === "Escape") {
+                      e.preventDefault();
+                      setSlashDismissed(true);
+                      return;
+                    }
+                  }
+                  if (e.key === "Enter" && !e.shiftKey) {
+                    e.preventDefault();
+                    void handleSendReply(e);
+                    return;
+                  }
+                  if (e.key === "Escape") {
+                    if (replyToMessage) setReplyToMessage(null);
+                    else if (pendingImagePreview) clearPendingImage();
+                  }
+                }}
                 onPaste={(e) => {
                   const items = e.clipboardData?.items;
                   if (!items) return;
@@ -1670,8 +2186,9 @@ export function InboxPage({
                     }
                   }
                 }}
-                placeholder="Ketik balasan manual admin atau seret/tempel gambar..."
+                placeholder="Ketik pesan (Enter kirim, Shift+Enter baris baru, / balasan cepat)..."
                 disabled={sending}
+                className="max-h-32 min-h-[38px] flex-1 resize-none rounded-md border border-input bg-background px-3 py-2 text-sm leading-snug outline-none placeholder:text-muted-foreground focus-visible:ring-1 focus-visible:ring-ring disabled:opacity-50"
               />
               <Button type="submit" disabled={sending || !replyText.trim()}>
                 <Send className="h-4 w-4" />
@@ -1728,6 +2245,14 @@ export function InboxPage({
         onDeleteChat={handleDeleteChat}
         previewImageUrl={previewImageUrl}
         setPreviewImageUrl={setPreviewImageUrl}
+      />
+
+      <QuickRepliesManagerModal
+        open={quickRepliesModalOpen}
+        templates={quickReplies}
+        saving={savingQuickReplies}
+        onClose={() => setQuickRepliesModalOpen(false)}
+        onSaveTemplates={handleSaveQuickReplies}
       />
     </div>
   );

@@ -469,6 +469,17 @@ export function registerLeadsOrdersRoutes(apiRouter: Router, io: SocketIOServer)
     }
   });
 
+  apiRouter.get("/messages/search", (req, res) => {
+    const accountId = parseAccountId(req);
+    const q = String(req.query.q ?? "").trim();
+    if (q.length < 2) {
+      res.json({ results: [] });
+      return;
+    }
+    const results = messageRepo.searchGlobal(accountId, q, 40);
+    res.json({ results });
+  });
+
   apiRouter.get("/leads/:id/messages", (req, res) => {
     const leadId = Number(req.params.id);
     const lead = leadRepo.findById(leadId);
@@ -543,6 +554,7 @@ export function registerLeadsOrdersRoutes(apiRouter: Router, io: SocketIOServer)
 
       const pauseMinutes = settingsRepo.getAutoPauseMinutes(accountId);
       leadRepo.resolveCrmNeedHumanAfterReply(lead.id);
+      leadRepo.setUnread(lead.id, false);
       const updatedLead = leadRepo.setPaused(lead.id, true, pauseMinutes) ?? lead;
 
       const leadWithLabels = { ...updatedLead, labels: labelRepo.getForLead(updatedLead.id) };
@@ -658,6 +670,36 @@ export function registerLeadsOrdersRoutes(apiRouter: Router, io: SocketIOServer)
     }
   });
 
+  apiRouter.post("/leads/:id/pin", (req, res) => {
+    const leadId = Number(req.params.id);
+    const lead = leadRepo.findById(leadId);
+    if (!lead) {
+      res.status(404).json({ error: "Lead tidak ditemukan" });
+      return;
+    }
+    const pinned = Boolean((req.body as { pinned?: boolean })?.pinned);
+    const updated = leadRepo.setPinned(lead.id, pinned) ?? lead;
+    const accountId = updated.account_id ?? 1;
+    const leadWithLabels = { ...updated, labels: labelRepo.getForLead(updated.id) };
+    io.emit("lead:updated", { accountId, lead: leadWithLabels });
+    res.json({ lead: leadWithLabels });
+  });
+
+  apiRouter.post("/leads/:id/unread", (req, res) => {
+    const leadId = Number(req.params.id);
+    const lead = leadRepo.findById(leadId);
+    if (!lead) {
+      res.status(404).json({ error: "Lead tidak ditemukan" });
+      return;
+    }
+    const unread = Boolean((req.body as { unread?: boolean })?.unread);
+    const updated = leadRepo.setUnread(lead.id, unread) ?? lead;
+    const accountId = updated.account_id ?? 1;
+    const leadWithLabels = { ...updated, labels: labelRepo.getForLead(updated.id) };
+    io.emit("lead:updated", { accountId, lead: leadWithLabels });
+    res.json({ lead: leadWithLabels });
+  });
+
   apiRouter.post("/leads/:id/send-image", uploadImage.single("image"), async (req, res) => {
     const leadId = Number(req.params.id);
     const lead = leadRepo.findById(leadId);
@@ -709,6 +751,7 @@ export function registerLeadsOrdersRoutes(apiRouter: Router, io: SocketIOServer)
 
       const pauseMinutes = settingsRepo.getAutoPauseMinutes(accountId);
       leadRepo.resolveCrmNeedHumanAfterReply(lead.id);
+      leadRepo.setUnread(lead.id, false);
       const updatedLead = leadRepo.setPaused(lead.id, true, pauseMinutes) ?? lead;
 
       const leadWithLabels = { ...updatedLead, labels: labelRepo.getForLead(updatedLead.id) };

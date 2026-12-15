@@ -426,7 +426,7 @@ export async function handleIncomingMessages(
       }
 
       const phone = await resolvePhoneNumber(jid, altPnJid, accountId);
-      const lead = leadRepo.upsertFromIncoming({ accountId, jid, phone });
+      const lead = leadRepo.upsertFromIncoming({ accountId, jid, phone, markUnread: false });
       const adminQuoted = extractQuotedContext(
         msg,
         accountId,
@@ -484,6 +484,7 @@ export async function handleIncomingMessages(
       pushName: msg.pushName ?? null,
       adSource,
       adTitle,
+      markUnread: true,
     });
 
     if (isNewLead) {

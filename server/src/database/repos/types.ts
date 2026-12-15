@@ -51,6 +51,8 @@ export interface Lead {
   contact_saved_at: string | null;
   followup_step: number;
   last_followup_at: string | null;
+  is_pinned?: number;
+  is_unread?: number;
   last_message_at: string;
   created_at: string;
 }
@@ -225,6 +227,9 @@ export interface HistorySyncMessageInput {
   senderType: SenderType;
   messageType: MessageType;
   content: string;
+  quotedWaMessageId?: string | null;
+  quotedSender?: string | null;
+  quotedContent?: string | null;
   createdAt: string;
 }
 

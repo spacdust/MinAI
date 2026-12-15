@@ -713,4 +713,132 @@ describe("MinAI Boundary & Invariant Test Suite (BUG-001 to BUG-056)", () => {
     assert.equal(savedUnseen.quoted_sender, "Budi Quote");
     assert.equal(savedUnseen.quoted_content, "Apakah bisa COD kak?");
   });
+
+  it("preserves quoted message context during initial WA history sync ingestion", async () => {
+    const { historySyncRepo } = await import("../dist/database/repositories.js");
+    const phone = "628999000888";
+    const jid = `${phone}@s.whatsapp.net`;
+
+    const q = msgHandlerMod.extractQuotedContext(
+      {
+        key: { id: "wa-hist-quoted-1", remoteJid: jid, fromMe: false },
+        pushName: "Sari History",
+        message: {
+          extendedTextMessage: {
+            text: "Yang ini jadi dikirim besok ya kak?",
+            contextInfo: {
+              stanzaId: "wa-hist-src-999",
+              quotedMessage: { imageMessage: { caption: "Foto Paket 3 Cup" } },
+            },
+          },
+        },
+      },
+      accountId,
+      "Sari History"
+    );
+
+    assert.equal(q.quotedWaMessageId, "wa-hist-src-999");
+    assert.equal(q.quotedSender, "Sari History");
+    assert.equal(q.quotedContent, "Foto Paket 3 Cup");
+
+    const res = historySyncRepo.ingestChunk(
+      {
+        contacts: [{ jid, phone, pushName: "Sari History" }],
+        messages: [
+          {
+            jid,
+            phone,
+            waMessageId: "wa-hist-quoted-1",
+            senderType: "customer",
+            messageType: "text",
+            content: "Yang ini jadi dikirim besok ya kak?",
+            quotedWaMessageId: q.quotedWaMessageId,
+            quotedSender: q.quotedSender,
+            quotedContent: q.quotedContent,
+            createdAt: "2026-12-10 09:00:00",
+          },
+        ],
+      },
+      accountId
+    );
+    assert.equal(res.messagesInserted, 1);
+
+    const saved = messageRepo.findByWaMessageId("wa-hist-quoted-1", accountId);
+    assert.ok(saved);
+    assert.equal(saved.quoted_wa_message_id, "wa-hist-src-999");
+    assert.equal(saved.quoted_sender, "Sari History");
+    assert.equal(saved.quoted_content, "Foto Paket 3 Cup");
+    assert.equal(messageRepo.findByWaMessageId("wa-hist-quoted-1", accountId + 1), undefined);
+  });
+
+  it("orders pinned chats first and toggles is_unread on incoming vs admin reply", () => {
+    const leadA = leadRepo.upsertFromIncoming({
+      accountId,
+      jid: "628999000901@s.whatsapp.net",
+      phone: "628999000901",
+      pushName: "Lead Pin A",
+      markUnread: true,
+    });
+    assert.equal(leadA.is_unread, 1);
+
+    const leadB = leadRepo.upsertFromIncoming({
+      accountId,
+      jid: "628999000902@s.whatsapp.net",
+      phone: "628999000902",
+      pushName: "Lead Pin B",
+      markUnread: true,
+    });
+    assert.equal(leadB.is_unread, 1);
+
+    // Pin leadA (older) -> must appear before leadB in listAll
+    leadRepo.setPinned(leadA.id, true);
+    const list = leadRepo.listAll(200, accountId);
+    const idxA = list.findIndex((l) => l.id === leadA.id);
+    const idxB = list.findIndex((l) => l.id === leadB.id);
+    assert.ok(idxA !== -1 && idxB !== -1 && idxA < idxB, "Pinned lead must sort before unpinned leads");
+
+    // Admin reply (markUnread: false) clears is_unread; manual setUnread(true) restores it
+    const afterReply = leadRepo.upsertFromIncoming({
+      accountId,
+      jid: leadA.jid,
+      phone: leadA.phone,
+      markUnread: false,
+    });
+    assert.equal(afterReply.is_unread, 0);
+    const markedUnread = leadRepo.setUnread(leadA.id, true);
+    assert.equal(markedUnread?.is_unread, 1);
+  });
+
+  it("searches global messages safely with wildcard escaping, delete exclusion, and account isolation", () => {
+    const lead = leadRepo.upsertFromIncoming({
+      accountId,
+      jid: "628999000950@s.whatsapp.net",
+      phone: "628999000950",
+      pushName: "Global Search Lead",
+    });
+    const m1 = messageRepo.create({
+      accountId,
+      leadId: lead.id,
+      waMessageId: "gs-1",
+      senderType: "customer",
+      content: "Kak mau order paket 50% diskon dong",
+    });
+    const m2 = messageRepo.create({
+      accountId,
+      leadId: lead.id,
+      waMessageId: "gs-2",
+      senderType: "admin",
+      content: "Pesan rahasia yang mau ditarik",
+    });
+    messageRepo.markDeleted(m2.id);
+
+    const hits = messageRepo.searchGlobal(accountId, "50%");
+    assert.equal(hits.some((h) => h.id === m1.id), true);
+    assert.equal(
+      messageRepo.searchGlobal(accountId, "mau").some((h) => h.id === m2.id),
+      false,
+      "Deleted messages must not appear in global search"
+    );
+    assert.equal(messageRepo.searchGlobal(accountId + 1, "50%").length, 0);
+  });
 });

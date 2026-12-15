@@ -167,11 +167,35 @@ export const api = {
       method: "PATCH",
       body: JSON.stringify({ status }),
     }),
+  setLeadPinned: (leadId: number, pinned: boolean) =>
+    requestJson<{ lead: Lead }>(`/api/leads/${leadId}/pin`, {
+      method: "POST",
+      body: JSON.stringify({ pinned }),
+    }),
+  setLeadUnread: (leadId: number, unread: boolean) =>
+    requestJson<{ lead: Lead }>(`/api/leads/${leadId}/unread`, {
+      method: "POST",
+      body: JSON.stringify({ unread }),
+    }),
   updateLeadName: (leadId: number, name: string) =>
     requestJson<{ lead: Lead }>(`/api/leads/${leadId}/name`, {
       method: "PATCH",
       body: JSON.stringify({ name }),
     }),
+  searchMessages: (query: string) =>
+    requestJson<{
+      results: Array<{
+        id: number;
+        lead_id: number;
+        sender_type: string;
+        content: string;
+        created_at: string;
+        custom_name: string | null;
+        push_name: string | null;
+        phone: string;
+        avatar_url: string | null;
+      }>;
+    }>(withAccountQuery(`/api/messages/search?q=${encodeURIComponent(query)}`)),
   editLeadMessage: (leadId: number, msgId: number, message: string) =>
     requestJson<{ ok: boolean; message: Message }>(`/api/leads/${leadId}/messages/${msgId}`, {
       method: "PATCH",

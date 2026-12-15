@@ -177,6 +177,8 @@ export function initDatabase(): DatabaseSync {
       contact_saved_at TEXT,
       followup_step INTEGER NOT NULL DEFAULT 0,
       last_followup_at TEXT,
+      is_pinned INTEGER NOT NULL DEFAULT 0,
+      is_unread INTEGER NOT NULL DEFAULT 0,
       last_message_at TEXT NOT NULL DEFAULT (datetime('now')),
       created_at TEXT NOT NULL DEFAULT (datetime('now'))
     );
@@ -336,6 +338,12 @@ export function initDatabase(): DatabaseSync {
   if (!leadCols.some((c) => c.name === "shareloc_url")) {
     db.exec(`ALTER TABLE leads ADD COLUMN shareloc_url TEXT`);
   }
+  if (!leadCols.some((c) => c.name === "is_pinned")) {
+    db.exec(`ALTER TABLE leads ADD COLUMN is_pinned INTEGER NOT NULL DEFAULT 0`);
+  }
+  if (!leadCols.some((c) => c.name === "is_unread")) {
+    db.exec(`ALTER TABLE leads ADD COLUMN is_unread INTEGER NOT NULL DEFAULT 0`);
+  }
 
   const logCols = db.prepare(`PRAGMA table_info(automation_logs)`).all() as Array<{ name: string }>;
   if (!logCols.some((c) => c.name === "mode")) {
@@ -438,6 +446,8 @@ export function initDatabase(): DatabaseSync {
           contact_saved_at TEXT,
           followup_step INTEGER NOT NULL DEFAULT 0,
           last_followup_at TEXT,
+          is_pinned INTEGER NOT NULL DEFAULT 0,
+          is_unread INTEGER NOT NULL DEFAULT 0,
           last_message_at TEXT NOT NULL DEFAULT (datetime('now')),
           created_at TEXT NOT NULL DEFAULT (datetime('now')),
           UNIQUE(account_id, jid)
