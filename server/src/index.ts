@@ -10,6 +10,7 @@ import { getDb, initDatabase } from "./database/db.js";
 import { loadKnowledge } from "./knowledge/loader.js";
 import { processCustomerMessage } from "./llm/deepseek.js";
 import { flushActivityLogs } from "./utils/activityLogger.js";
+import { startAutoUpdateLoop } from "./utils/autoUpdater.js";
 import { logger } from "./utils/logger.js";
 import { getAllWaStates, startAllWhatsApp, startWaLabelSyncLoop } from "./whatsapp/client.js";
 import { startCrmScheduler } from "./whatsapp/crmScheduler.js";
@@ -88,14 +89,15 @@ server.listen(env.port, () => {
   startWaLabelSyncLoop();
   startFollowUpScheduler(io);
   startCrmScheduler(io);
+  startAutoUpdateLoop((exitCode) => gracefulShutdown("auto-update", exitCode));
 });
 
 let isShuttingDown = false;
-async function gracefulShutdown(signal: string): Promise<void> {
+async function gracefulShutdown(signal: string, exitCode = 0): Promise<void> {
   if (isShuttingDown) return;
   isShuttingDown = true;
-  logger.info({ signal }, "Shutting down MinAI gracefully...");
-  const forceTimer = setTimeout(() => process.exit(0), 3000);
+  logger.info({ signal, exitCode }, "Shutting down MinAI gracefully...");
+  const forceTimer = setTimeout(() => process.exit(exitCode), 3000);
   forceTimer.unref();
   try {
     await flushActivityLogs();
@@ -109,7 +111,7 @@ async function gracefulShutdown(signal: string): Promise<void> {
   }
   server.close(() => {
     clearTimeout(forceTimer);
-    process.exit(0);
+    process.exit(exitCode);
   });
 }
 

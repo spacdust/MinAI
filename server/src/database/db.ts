@@ -25,6 +25,8 @@ export const DEFAULT_ACCOUNT_SETTINGS: Record<string, string> = {
   auto_save_contact_trigger: "on_order",
   auto_save_contact_format: "CS - {nama}",
   auto_save_contact_addressbook: "true",
+  auto_update_enabled: "true",
+  auto_update_interval_minutes: "5",
   auto_followup_enabled: "false",
   auto_followup_hours_enabled: "true",
   auto_followup_start_time: "08:00",

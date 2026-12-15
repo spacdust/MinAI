@@ -514,6 +514,31 @@ export const api = {
     };
   },
 
+  getSystemUpdateStatus: () =>
+    requestJson<{
+      supported: boolean;
+      supervised: boolean;
+      autoUpdateEnabled: boolean;
+      intervalMinutes: number;
+      currentCommit: string;
+      remoteCommit: string;
+      behindCount: number;
+      commits: string[];
+      recentCommits: Array<{ hash: string; date: string; message: string }>;
+      changelog: Array<{ title: string; summary: string }>;
+      updateLogs: Array<{ id: string; ts: string; actor: string; summary: string }>;
+      dirtyWorkingTree: boolean;
+      checkedAt: string;
+      error?: string;
+    }>("/api/system/update-status"),
+  applySystemUpdate: () =>
+    requestJson<{
+      ok: boolean;
+      updated: boolean;
+      behindCount?: number;
+      message: string;
+    }>("/api/system/apply-update", { method: "POST" }),
+
   getActivityLogs: (opts?: {
     date?: string;
     actor?: string;

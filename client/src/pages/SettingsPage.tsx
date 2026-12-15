@@ -32,6 +32,7 @@ import { CustomSelect } from "@/components/ui/custom-select";
 import { Input } from "@/components/ui/input";
 import { SettingsAutoLabelTab, type AutoLabelRule, type AutoLabelTrigger } from "@/components/settings/SettingsAutoLabelTab";
 import { SettingsBackupTab } from "@/components/settings/SettingsBackupTab";
+import { SettingsUpdatesTab } from "@/components/settings/SettingsUpdatesTab";
 import { SegmentedControl } from "@/components/ui/segmented-control";
 import { Switch } from "@/components/ui/switch";
 import { Textarea } from "@/components/ui/textarea";
@@ -48,7 +49,8 @@ type SettingsTab =
   | "automation"
   | "contacts"
   | "auto_labeling"
-  | "backup";
+  | "backup"
+  | "updates";
 
 interface SettingsPageProps {
   waState: WaStatusSnapshot;
@@ -551,6 +553,7 @@ export function SettingsPage({ waState, onConnectWa, onLogoutWa }: SettingsPageP
             { value: "contacts", label: "Simpan Kontak WA" },
             { value: "auto_labeling", label: "Auto-Labeling" },
             { value: "backup", label: "Backup & Data" },
+            { value: "updates", label: "Update & Changelog" },
           ]}
         />
       </div>
@@ -1416,7 +1419,7 @@ export function SettingsPage({ waState, onConnectWa, onLogoutWa }: SettingsPageP
                         {
                           id: "on_name_known",
                           title: "Saat Nama Customer Diketahui",
-                          desc: "Simpan otomatis saat pelanggan punya nama profil WA atau diubah oleh admin.",
+                          desc: "Simpan otomatis saat customer menyerahkan nama lewat chat/pesanan atau diubah oleh admin.",
                         },
                         {
                           id: "on_new_chat",
@@ -1504,7 +1507,9 @@ export function SettingsPage({ waState, onConnectWa, onLogoutWa }: SettingsPageP
           <SettingsBackupTab backupInfo={backupInfo} setBackupInfo={setBackupInfo} />
         )}
 
-        {activeSubTab !== "backup" && (
+        {activeSubTab === "updates" && <SettingsUpdatesTab />}
+
+        {activeSubTab !== "backup" && activeSubTab !== "updates" && (
           <div>
             <Button type="submit" disabled={saving}>
               <Save className="h-4 w-4" />

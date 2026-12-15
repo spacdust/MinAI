@@ -44,6 +44,15 @@ function sleep(ms: number): Promise<void> {
   return new Promise((resolve) => setTimeout(resolve, ms));
 }
 
+export function hasActiveQueueTasks(): boolean {
+  for (const q of accountQueues.values()) {
+    if (q.isDraining || q.highQueue.length > 0 || q.normalQueue.length > 0 || q.crmQueue.length > 0) {
+      return true;
+    }
+  }
+  return false;
+}
+
 function getCooldownMs(accountId: number, priority: QueuePriority): number {
   if (settingsRepo.get("send_cooldown_enabled", accountId) === "false") {
     return 0;

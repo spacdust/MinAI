@@ -15,6 +15,7 @@ if exist ".env" (
   )
 )
 if not defined NODE_ENV set "NODE_ENV=production"
+set "MINAI_SUPERVISED=1"
 
 cls
 echo ============================================================
@@ -22,7 +23,7 @@ echo   MinAI - WhatsApp CS AI ^(Mode Live Produksi^)
 echo ============================================================
 echo   Folder    : %CD%
 echo   Dashboard : http://localhost:!APP_PORT!
-echo   Mode      : !NODE_ENV!
+echo   Mode      : !NODE_ENV! ^(Auto-Update Supervisor Aktif^)
 echo ============================================================
 echo.
 echo   Pilih aksi ^(otomatis lanjut [1] dalam 5 detik^):
@@ -46,12 +47,15 @@ if "!MENU_CHOICE!"=="3" set "OPEN_BROWSER=1"
 if "!MENU_CHOICE!"=="2" (
   if not exist "server\dist\index.js" (
     echo [PERINGATAN] File build server\dist\index.js belum ada. Menjalankan build dulu...
-    goto :step_deps
+    goto :step_update
   )
   goto :step_start
 )
 
+:step_update
 :: --- STEP 1: Cek Update GitHub ---
+set "OLD_HEAD="
+set "NEW_HEAD="
 where git >nul 2>nul
 if errorlevel 1 (
   echo [1/4] Git tidak ditemukan, melewati cek update GitHub.
@@ -96,8 +100,7 @@ if "!NEED_INSTALL!"=="1" (
   call npm run install:all
   if errorlevel 1 (
     echo [ERROR] Gagal install dependensi!
-    pause
-    exit /b 1
+    goto :rollback_or_exit
   )
   echo [OK] Dependensi selesai diinstall.
 ) else (
@@ -109,30 +112,57 @@ echo.
 echo [3/4] Membangun aplikasi ^(build client ^& server^)...
 call npm run build
 if errorlevel 1 (
-  echo [ERROR] Build gagal! Periksa pesan error di atas.
-  pause
-  exit /b 1
+  echo [ERROR] Build gagal!
+  goto :rollback_or_exit
 )
 echo [OK] Build selesai.
 echo.
+goto :step_start
+
+:rollback_or_exit
+if defined OLD_HEAD if defined NEW_HEAD if not "!OLD_HEAD!"=="!NEW_HEAD!" (
+  echo [ROLLBACK] Mengembalikan ke commit stabil sebelumnya ^(!OLD_HEAD!^)...
+  git reset --hard !OLD_HEAD!
+  call npm run build
+  if not errorlevel 1 (
+    echo [ROLLBACK] Berhasil pulih ke !OLD_HEAD!, menjalankan server kembali...
+    goto :step_start
+  )
+)
+pause
+exit /b 1
 
 :step_start
 :: --- STEP 4: Start Live Server ---
 echo ============================================================
 echo   [4/4] Menjalankan MinAI Live Server...
 echo   Buka di browser : http://localhost:!APP_PORT!
+echo   Auto-Update     : Aktif ^(cek GitHub tiap 5 menit^)
 echo   Tekan Ctrl+C untuk menghentikan server.
 echo ============================================================
 echo.
 
 if "!OPEN_BROWSER!"=="1" (
   start "" "http://localhost:!APP_PORT!"
+  set "OPEN_BROWSER=0"
 )
 
 call npm start
-if errorlevel 1 (
+set "APP_EXIT=!errorlevel!"
+
+if "!APP_EXIT!"=="42" (
   echo.
-  echo [ERROR] Server berhenti dengan kode error !errorlevel!.
+  echo ============================================================
+  echo   [UPDATE] Pembaruan GitHub terdeteksi!
+  echo   Server sudah berhenti aman. Menarik update ^& build ulang...
+  echo ============================================================
+  echo.
+  goto :step_update
+)
+
+if not "!APP_EXIT!"=="0" (
+  echo.
+  echo [ERROR] Server berhenti dengan kode error !APP_EXIT!.
   pause
 )
 endlocal

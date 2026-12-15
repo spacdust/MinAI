@@ -11,7 +11,8 @@ import {
   parseZipBuffer,
   restoreMediaFilesFromZip,
 } from "../../utils/backup.js";
-import { logActivity, maskSensitiveValue } from "../../utils/activityLogger.js";
+import { checkRemoteUpdate, requestGracefulUpdateRestart } from "../../utils/autoUpdater.js";
+import { logActivity, maskSensitiveValue, queryActivityLogs } from "../../utils/activityLogger.js";
 import { saveOutgoingMediaBuffer } from "../../whatsapp/media.js";
 import { parseAccountId, uploadBackupZip, uploadImage } from "./helpers.js";
 
@@ -110,6 +111,60 @@ export function registerSettingsKnowledgeRoutes(apiRouter: Router, io: SocketIOS
 
   apiRouter.get("/backup/info", (_req, res) => {
     res.json(getBackupInfo());
+  });
+
+  apiRouter.get("/system/update-status", async (_req, res) => {
+    const status = await checkRemoteUpdate(true);
+    const intervalMinutes = Math.min(
+      1440,
+      Math.max(1, Number(settingsRepo.get("auto_update_interval_minutes", 1) ?? 5) || 5)
+    );
+    const updateLogs = queryActivityLogs(1, {
+      date: "all",
+      category: "settings",
+      limit: 50,
+    }).logs.filter((entry) => entry.action === "auto_update_restart");
+    res.json({
+      ...status,
+      autoUpdateEnabled: settingsRepo.get("auto_update_enabled", 1) === "true",
+      intervalMinutes,
+      updateLogs,
+    });
+  });
+
+  apiRouter.post("/system/apply-update", async (_req, res) => {
+    if (process.env.MINAI_SUPERVISED !== "1") {
+      res.status(400).json({
+        error: "Server tidak dijalankan lewat start-minai.bat. Jalankan lewat start-minai.bat untuk update otomatis.",
+      });
+      return;
+    }
+    const status = await checkRemoteUpdate(true);
+    if (!status.supported || status.error) {
+      res.status(400).json({ error: status.error || "Update GitHub tidak tersedia" });
+      return;
+    }
+    if (status.dirtyWorkingTree) {
+      res.status(400).json({ error: "Ada perubahan lokal yang belum di-commit di server." });
+      return;
+    }
+    if (status.behindCount <= 0) {
+      res.json({ ok: true, updated: false, message: "Aplikasi sudah versi terbaru." });
+      return;
+    }
+
+    res.json({
+      ok: true,
+      updated: true,
+      behindCount: status.behindCount,
+      message: "Pembaruan dimulai. Server akan restart aman dalam beberapa detik...",
+    });
+    setTimeout(() => {
+      void requestGracefulUpdateRestart("manual", async (code) => {
+        process.emit("SIGTERM", "SIGTERM");
+        setTimeout(() => process.exit(code), 1500);
+      });
+    }, 300);
   });
 
   apiRouter.get("/backup/config", (req, res) => {

@@ -114,7 +114,10 @@ export async function maybeAutoSaveLeadContact(
     if (activeTrigger !== trigger) return;
     if (getWaState(accountId).status !== "connected") return;
 
-    const candidateName = options?.overrideName ?? lead.custom_name ?? lead.push_name;
+    const candidateName =
+      trigger === "on_name_known"
+        ? (options?.overrideName ?? lead.custom_name)
+        : (options?.overrideName ?? lead.custom_name ?? lead.push_name);
     if (trigger === "on_name_known" && !hasMeaningfulName(candidateName, lead.phone)) {
       return;
     }

@@ -394,9 +394,9 @@ export async function handleIncomingMessages(
     if (parsed.messageType === "text" && parsed.displayText) {
       void applyAutoLabelRules(lead.id, "on_keyword", { text: parsed.displayText });
     }
-    if (detectedName || lead.push_name || lead.custom_name) {
+    if (detectedName) {
       void maybeAutoSaveLeadContact(lead.id, "on_name_known", {
-        overrideName: detectedName ?? undefined,
+        overrideName: detectedName,
         io,
       });
     }

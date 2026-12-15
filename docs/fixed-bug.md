@@ -25,6 +25,15 @@ Setiap bug yang sudah diperbaiki wajib dicatat menggunakan format berikut:
 
 ## Daftar Bug Teratasi
 
+### [BUG-058] Mode `on_name_known` Menyimpan Kontak Otomatis Hanya dari `push_name` Profil WA
+- **Tanggal Ditemukan / Diperbaiki**: 2026-12-15
+- **Komponen**: `server/whatsapp/messageHandler`, `server/whatsapp/contactSync`, `client/pages/SettingsPage`
+- **Tingkat Keparahan**: High
+- **Gejala (Symptom)**: Saat opsi simpan kontak diset ke **"Saat Nama Customer Diketahui"** (`on_name_known`), semua chat baru langsung tersimpan otomatis meskipun customer belum menyebutkan nama maupun mengirim pesanan.
+- **Akar Masalah (Root Cause)**: `messageHandler.ts` memanggil `maybeAutoSaveLeadContact(lead.id, "on_name_known")` dengan syarat `detectedName || lead.push_name || lead.custom_name`, dan `contactSync.ts` menganggap `lead.push_name` (nama tampilan profil WA) sudah memenuhi syarat `on_name_known`.
+- **Perbaikan (Fix)**: Membatasi pemicu `on_name_known` di `messageHandler.ts` hanya saat `detectedName` ditemukan (atau saat `save_order` / `update_customer_name` / edit nama admin), serta memastikan `contactSync.ts` hanya memeriksa `overrideName ?? custom_name` (bukan `push_name`) untuk `on_name_known`.
+- **Status**: Resolved / Verified
+
 ### [BUG-057] Lead Baru dari Facebook Masuk ke `HISTORY_CHAT` & AI Dijeda Akibat Race `chats.upsert` / `contacts.upsert`
 - **Tanggal Ditemukan / Diperbaiki**: 2026-12-15
 - **Komponen**: `server/database/repos/leadRepo`, `server/whatsapp/waHistorySync`, `server/whatsapp/messageHandler`

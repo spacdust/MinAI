@@ -21,6 +21,8 @@ const promptMod = await import(pathToFileURL(path.join(distDir, "llm", "promptBu
 const backupMod = await import(pathToFileURL(path.join(distDir, "utils", "backup.js")).href);
 const envMod = await import(pathToFileURL(path.join(distDir, "config", "env.js")).href);
 const historySyncMod = await import(pathToFileURL(path.join(distDir, "whatsapp", "waHistorySync.js")).href);
+const contactSyncMod = await import(pathToFileURL(path.join(distDir, "whatsapp", "contactSync.js")).href);
+const autoUpdaterMod = await import(pathToFileURL(path.join(distDir, "utils", "autoUpdater.js")).href);
 const historySyncRepoMod = repoMod.historySyncRepo;
 
 const { getDb, initDatabase } = dbMod;
@@ -456,5 +458,75 @@ describe("MinAI Boundary & Invariant Test Suite (BUG-001 to BUG-056)", () => {
     assert.equal(promoted.status, "NEW_LEAD");
     assert.equal(promoted.is_paused, 0);
     assert.equal(promoted.ad_title, "Promo hari ini");
+  });
+
+  it("does not auto-save contact on_name_known from WA push_name alone ([BUG-058])", async () => {
+    settingsRepo.set("auto_save_contact_enabled", "true", accountId);
+    settingsRepo.set("auto_save_contact_trigger", "on_name_known", accountId);
+
+    const lead = leadRepo.upsertFromIncoming({
+      accountId,
+      jid: "628999000444@s.whatsapp.net",
+      phone: "628999000444",
+      pushName: "Nama Profil WA Saja",
+    });
+
+    // Even if called with on_name_known, having only push_name (no custom_name / overrideName) must NOT save
+    await contactSyncMod.maybeAutoSaveLeadContact(lead.id, "on_name_known");
+    assert.equal(leadRepo.findById(lead.id)?.contact_saved_at, null);
+
+    settingsRepo.set("auto_save_contact_enabled", "false", accountId);
+  });
+
+  it("enforces strict safety guards before triggering auto-update restart (exit 42)", () => {
+    assert.equal(autoUpdaterMod.UPDATE_RESTART_EXIT_CODE, 42);
+    const validStatus = {
+      supported: true,
+      supervised: true,
+      currentCommit: "aaa1111",
+      remoteCommit: "bbb2222",
+      behindCount: 2,
+      commits: ["bbb2222 fix: test"],
+      dirtyWorkingTree: false,
+      checkedAt: new Date().toISOString(),
+    };
+
+    assert.equal(
+      autoUpdaterMod.canTriggerAutoUpdateRestart({
+        supervised: true,
+        nodeEnv: "production",
+        autoUpdateEnabled: true,
+        status: validStatus,
+      }),
+      true
+    );
+    // Must NEVER trigger in dev mode, unsupervised mode, disabled toggle, or dirty working tree
+    assert.equal(
+      autoUpdaterMod.canTriggerAutoUpdateRestart({
+        supervised: false,
+        nodeEnv: "production",
+        autoUpdateEnabled: true,
+        status: validStatus,
+      }),
+      false
+    );
+    assert.equal(
+      autoUpdaterMod.canTriggerAutoUpdateRestart({
+        supervised: true,
+        nodeEnv: "development",
+        autoUpdateEnabled: true,
+        status: validStatus,
+      }),
+      false
+    );
+    assert.equal(
+      autoUpdaterMod.canTriggerAutoUpdateRestart({
+        supervised: true,
+        nodeEnv: "production",
+        autoUpdateEnabled: true,
+        status: { ...validStatus, dirtyWorkingTree: true },
+      }),
+      false
+    );
   });
 });
