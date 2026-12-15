@@ -98,8 +98,12 @@ if defined OLD_HEAD if defined NEW_HEAD if not "!OLD_HEAD!"=="!NEW_HEAD!" (
 
 if "!NEED_INSTALL!"=="1" (
   echo [2/4] Menginstall / memperbarui dependensi...
+  set "PREV_NODE_ENV=!NODE_ENV!"
+  set "NODE_ENV=development"
   call npm run install:all
-  if errorlevel 1 (
+  set "INSTALL_EXIT=!errorlevel!"
+  set "NODE_ENV=!PREV_NODE_ENV!"
+  if not "!INSTALL_EXIT!"=="0" (
     echo [ERROR] Gagal install dependensi!
     goto :rollback_or_exit
   )
