@@ -136,6 +136,9 @@ export interface Message {
   tokens_used: number;
   edited_at?: string | null;
   is_deleted?: number;
+  quoted_wa_message_id?: string | null;
+  quoted_sender?: string | null;
+  quoted_content?: string | null;
   created_at: string;
 }
 

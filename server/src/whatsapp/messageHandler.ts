@@ -210,6 +210,65 @@ function extractCustomerNameFromText(text: string): string | null {
   return candidate;
 }
 
+export function extractQuotedContext(
+  msg: WAMessage,
+  accountId: number,
+  customerLabel: string | null
+): {
+  quotedWaMessageId: string | null;
+  quotedSender: string | null;
+  quotedContent: string | null;
+} {
+  const m = unwrapMessageContent(msg.message);
+  if (!m) {
+    return { quotedWaMessageId: null, quotedSender: null, quotedContent: null };
+  }
+  const ctx =
+    m.extendedTextMessage?.contextInfo ??
+    m.imageMessage?.contextInfo ??
+    m.videoMessage?.contextInfo ??
+    m.documentMessage?.contextInfo ??
+    m.audioMessage?.contextInfo ??
+    m.stickerMessage?.contextInfo;
+  const stanzaId = ctx?.stanzaId?.trim() || null;
+  if (!stanzaId) {
+    return { quotedWaMessageId: null, quotedSender: null, quotedContent: null };
+  }
+
+  const refMsg = messageRepo.findByWaMessageId(stanzaId, accountId);
+  if (refMsg) {
+    return {
+      quotedWaMessageId: stanzaId,
+      quotedSender: refMsg.sender_type === "customer" ? customerLabel || "Pelanggan" : "Anda",
+      quotedContent: refMsg.content,
+    };
+  }
+
+  const qm = unwrapMessageContent(ctx?.quotedMessage ?? undefined);
+  const quotedContent =
+    qm?.conversation ||
+    qm?.extendedTextMessage?.text ||
+    qm?.imageMessage?.caption ||
+    (qm?.imageMessage ? "📷 Foto" : null) ||
+    qm?.videoMessage?.caption ||
+    (qm?.videoMessage ? "🎥 Video" : null) ||
+    qm?.documentMessage?.fileName ||
+    (qm?.documentMessage ? "📄 Dokumen" : null) ||
+    (qm?.audioMessage ? "🎤 Pesan suara" : null) ||
+    (qm?.stickerMessage ? "🎭 Stiker" : null) ||
+    "Pesan";
+
+  const ownNum = getWaSocket(accountId)?.user?.id?.split(":")[0]?.split("@")[0] ?? null;
+  const partNum = ctx?.participant?.split(":")[0]?.split("@")[0] ?? null;
+  const isOwnQuoted = Boolean(ownNum && partNum && ownNum === partNum);
+
+  return {
+    quotedWaMessageId: stanzaId,
+    quotedSender: isOwnQuoted ? "Anda" : customerLabel || "Pelanggan",
+    quotedContent,
+  };
+}
+
 function extractFacebookAdMetadata(
   msg: WAMessage,
   text: string,
@@ -368,6 +427,11 @@ export async function handleIncomingMessages(
 
       const phone = await resolvePhoneNumber(jid, altPnJid, accountId);
       const lead = leadRepo.upsertFromIncoming({ accountId, jid, phone });
+      const adminQuoted = extractQuotedContext(
+        msg,
+        accountId,
+        lead.custom_name || lead.push_name || lead.phone
+      );
       const savedMsg = messageRepo.create({
         accountId,
         leadId: lead.id,
@@ -378,6 +442,9 @@ export async function handleIncomingMessages(
         mediaUrl,
         mediaMime: parsed.mimeType ?? null,
         mediaName: parsed.fileName ?? null,
+        quotedWaMessageId: adminQuoted.quotedWaMessageId,
+        quotedSender: adminQuoted.quotedSender,
+        quotedContent: adminQuoted.quotedContent,
         createdAt: upsertType === "append" ? msgCreatedAt : null,
       });
 
@@ -453,6 +520,11 @@ export async function handleIncomingMessages(
       }
     }
 
+    const custQuoted = extractQuotedContext(
+      msg,
+      accountId,
+      lead.custom_name || lead.push_name || lead.phone
+    );
     const savedMsg = messageRepo.create({
       accountId,
       leadId: lead.id,
@@ -463,6 +535,9 @@ export async function handleIncomingMessages(
       mediaUrl,
       mediaMime: parsed.mimeType ?? null,
       mediaName: parsed.fileName ?? null,
+      quotedWaMessageId: custQuoted.quotedWaMessageId,
+      quotedSender: custQuoted.quotedSender,
+      quotedContent: custQuoted.quotedContent,
       createdAt: upsertType === "append" ? msgCreatedAt : null,
     });
 

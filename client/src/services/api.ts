@@ -245,15 +245,26 @@ export const api = {
     requestJson<{ lead: Lead; messages: Message[] }>(`/api/leads/${leadId}/messages`),
   toggleLeadPause: (leadId: number) =>
     requestJson<{ lead: Lead }>(`/api/leads/${leadId}/toggle-pause`, { method: "POST" }),
-  sendAdminReply: (leadId: number, content: string) =>
+  sendAdminReply: (leadId: number, content: string, replyToMessageId?: number | null) =>
     requestJson<{ ok: boolean; message: Message; lead: Lead }>(`/api/leads/${leadId}/reply`, {
       method: "POST",
-      body: JSON.stringify({ content }),
+      body: JSON.stringify({
+        content,
+        ...(replyToMessageId ? { replyToMessageId } : {}),
+      }),
     }),
-  sendAdminImage: async (leadId: number, file: File, caption: string) => {
+  sendAdminImage: async (
+    leadId: number,
+    file: File,
+    caption: string,
+    replyToMessageId?: number | null
+  ) => {
     const formData = new FormData();
     formData.append("image", file);
     formData.append("caption", caption);
+    if (replyToMessageId) {
+      formData.append("replyToMessageId", String(replyToMessageId));
+    }
     const res = await fetch(`/api/leads/${leadId}/send-image`, {
       method: "POST",
       body: formData,

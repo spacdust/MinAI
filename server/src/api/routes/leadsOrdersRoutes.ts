@@ -479,6 +479,25 @@ export function registerLeadsOrdersRoutes(apiRouter: Router, io: SocketIOServer)
     res.json({ lead, messages: messageRepo.listByLeadId(leadId) });
   });
 
+  function resolveQuotedTarget(
+    leadId: number,
+    customerLabel: string,
+    replyToMessageId: unknown
+  ) {
+    const idNum = Number(replyToMessageId);
+    if (!Number.isFinite(idNum) || idNum <= 0) return null;
+    const target = messageRepo.findById(idNum);
+    if (!target || target.lead_id !== leadId || target.is_deleted || !target.wa_message_id) {
+      return null;
+    }
+    return {
+      waMessageId: target.wa_message_id,
+      fromMe: target.sender_type !== "customer",
+      quotedSender: target.sender_type === "customer" ? customerLabel : "Anda",
+      content: target.content,
+    };
+  }
+
   apiRouter.post("/leads/:id/reply", async (req, res) => {
     const leadId = Number(req.params.id);
     const lead = leadRepo.findById(leadId);
@@ -487,7 +506,7 @@ export function registerLeadsOrdersRoutes(apiRouter: Router, io: SocketIOServer)
       return;
     }
 
-    const { content } = req.body as { content?: string };
+    const { content, replyToMessageId } = req.body as { content?: string; replyToMessageId?: number };
     const text = content?.trim();
     if (!text) {
       res.status(400).json({ error: "Pesan tidak boleh kosong" });
@@ -495,14 +514,31 @@ export function registerLeadsOrdersRoutes(apiRouter: Router, io: SocketIOServer)
     }
 
     const accountId = lead.account_id ?? 1;
+    const customerLabel = lead.custom_name || lead.push_name || lead.phone;
+    const quotedTarget = resolveQuotedTarget(lead.id, customerLabel, replyToMessageId);
     try {
-      const waMessageId = await sendWhatsAppText(lead.jid, text, false, accountId);
+      const waMessageId = await sendWhatsAppText(
+        lead.jid,
+        text,
+        false,
+        accountId,
+        quotedTarget
+          ? {
+              waMessageId: quotedTarget.waMessageId,
+              fromMe: quotedTarget.fromMe,
+              content: quotedTarget.content,
+            }
+          : undefined
+      );
       const savedMsg = messageRepo.create({
         accountId,
         leadId: lead.id,
         waMessageId,
         senderType: "admin",
         content: text,
+        quotedWaMessageId: quotedTarget?.waMessageId ?? null,
+        quotedSender: quotedTarget?.quotedSender ?? null,
+        quotedContent: quotedTarget?.content ?? null,
       });
 
       const pauseMinutes = settingsRepo.getAutoPauseMinutes(accountId);
@@ -638,9 +674,23 @@ export function registerLeadsOrdersRoutes(apiRouter: Router, io: SocketIOServer)
 
     const caption = typeof req.body?.caption === "string" ? req.body.caption.trim() : "";
     const accountId = lead.account_id ?? 1;
+    const customerLabel = lead.custom_name || lead.push_name || lead.phone;
+    const quotedTarget = resolveQuotedTarget(lead.id, customerLabel, req.body?.replyToMessageId);
 
     try {
-      const waMessageId = await sendWhatsAppImage(lead.jid, file.buffer, caption, accountId);
+      const waMessageId = await sendWhatsAppImage(
+        lead.jid,
+        file.buffer,
+        caption,
+        accountId,
+        quotedTarget
+          ? {
+              waMessageId: quotedTarget.waMessageId,
+              fromMe: quotedTarget.fromMe,
+              content: quotedTarget.content,
+            }
+          : undefined
+      );
       const mediaUrl = saveOutgoingMediaBuffer(file.buffer, file.mimetype, file.originalname);
       const savedMsg = messageRepo.create({
         accountId,
@@ -652,6 +702,9 @@ export function registerLeadsOrdersRoutes(apiRouter: Router, io: SocketIOServer)
         mediaUrl,
         mediaMime: file.mimetype,
         mediaName: file.originalname,
+        quotedWaMessageId: quotedTarget?.waMessageId ?? null,
+        quotedSender: quotedTarget?.quotedSender ?? null,
+        quotedContent: quotedTarget?.content ?? null,
       });
 
       const pauseMinutes = settingsRepo.getAutoPauseMinutes(accountId);

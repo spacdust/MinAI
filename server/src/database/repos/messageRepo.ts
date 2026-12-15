@@ -16,6 +16,9 @@ export const messageRepo = {
     mediaName?: string | null;
     tokensUsed?: number;
     createdAt?: string | null;
+    quotedWaMessageId?: string | null;
+    quotedSender?: string | null;
+    quotedContent?: string | null;
   }): Message {
     const db = getDb();
     const leadRow = db.prepare(`SELECT account_id FROM leads WHERE id = ?`).get(input.leadId) as
@@ -24,8 +27,8 @@ export const messageRepo = {
     const accountId = input.accountId ?? leadRow?.account_id ?? 1;
     const result = db
       .prepare(
-        `INSERT INTO messages (account_id, lead_id, wa_message_id, sender_type, message_type, content, media_url, media_mime, media_name, tokens_used, created_at)
-         VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, COALESCE(?, datetime('now')))`
+        `INSERT INTO messages (account_id, lead_id, wa_message_id, sender_type, message_type, content, media_url, media_mime, media_name, tokens_used, quoted_wa_message_id, quoted_sender, quoted_content, created_at)
+         VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, COALESCE(?, datetime('now')))`
       )
       .run(
         accountId,
@@ -38,6 +41,9 @@ export const messageRepo = {
         input.mediaMime ?? null,
         input.mediaName ?? null,
         input.tokensUsed ?? 0,
+        input.quotedWaMessageId ?? null,
+        input.quotedSender ?? null,
+        input.quotedContent ?? null,
         input.createdAt ?? null
       );
 

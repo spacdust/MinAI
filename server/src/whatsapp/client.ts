@@ -902,11 +902,31 @@ export async function requestPairingCode(
   return code;
 }
 
+export interface QuotedMessageRef {
+  waMessageId: string;
+  fromMe: boolean;
+  content: string;
+}
+
+function buildQuotedPayload(jid: string, quoted: QuotedMessageRef) {
+  return {
+    key: {
+      remoteJid: jid,
+      fromMe: quoted.fromMe,
+      id: quoted.waMessageId,
+    },
+    message: {
+      conversation: quoted.content || "Pesan",
+    },
+  };
+}
+
 export async function sendWhatsAppText(
   jid: string,
   text: string,
   simulateTyping = true,
-  accountId = 1
+  accountId = 1,
+  quoted?: QuotedMessageRef
 ): Promise<string | null> {
   const rt = getRuntime(accountId);
   if (!rt.sock || rt.state.status !== "connected") {
@@ -924,7 +944,11 @@ export async function sendWhatsAppText(
     }
   }
 
-  const sent = await rt.sock.sendMessage(jid, { text });
+  const sent = await rt.sock.sendMessage(
+    jid,
+    { text },
+    quoted ? { quoted: buildQuotedPayload(jid, quoted) } : undefined
+  );
   const msgId = sent?.key?.id ?? null;
   markSentByBot(msgId, accountId);
   return msgId;
@@ -972,17 +996,22 @@ export async function sendWhatsAppImage(
   jid: string,
   imageBuffer: Buffer,
   caption?: string,
-  accountId = 1
+  accountId = 1,
+  quoted?: QuotedMessageRef
 ): Promise<string | null> {
   const rt = getRuntime(accountId);
   if (!rt.sock || rt.state.status !== "connected") {
     throw new Error("WhatsApp belum terhubung");
   }
 
-  const sent = await rt.sock.sendMessage(jid, {
-    image: imageBuffer,
-    caption: caption?.trim() || undefined,
-  });
+  const sent = await rt.sock.sendMessage(
+    jid,
+    {
+      image: imageBuffer,
+      caption: caption?.trim() || undefined,
+    },
+    quoted ? { quoted: buildQuotedPayload(jid, quoted) } : undefined
+  );
   const msgId = sent?.key?.id ?? null;
   markSentByBot(msgId, accountId);
   return msgId;

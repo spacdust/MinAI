@@ -645,4 +645,72 @@ describe("MinAI Boundary & Invariant Test Suite (BUG-001 to BUG-056)", () => {
       "Revoked message must be excluded from AI context"
     );
   });
+
+  it("extracts and stores quoted message context (reply-to) for incoming customer & admin messages", async () => {
+    const phone = "628999000777";
+    const jid = `${phone}@s.whatsapp.net`;
+    const lead = leadRepo.upsertFromIncoming({ accountId, jid, phone, pushName: "Budi Quote" });
+    const ownMsg = messageRepo.create({
+      accountId,
+      leadId: lead.id,
+      waMessageId: "wa-own-quote-src",
+      senderType: "bot",
+      content: "Siap kak, Paket 2 Cup (Rp 197.000) ya.",
+    });
+
+    const emitted = [];
+    const mockIo = { emit: (ev, payload) => emitted.push({ ev, payload }) };
+
+    await msgHandlerMod.handleIncomingMessages(
+      [
+        {
+          key: { id: "wa-cust-reply-1", remoteJid: jid, fromMe: false },
+          pushName: "Budi Quote",
+          message: {
+            extendedTextMessage: {
+              text: "Iya betul kak, lanjut proses ya",
+              contextInfo: {
+                stanzaId: ownMsg.wa_message_id,
+                quotedMessage: { conversation: "fallback text" },
+              },
+            },
+          },
+        },
+      ],
+      mockIo,
+      accountId
+    );
+
+    const saved = messageRepo.findByWaMessageId("wa-cust-reply-1", accountId);
+    assert.ok(saved, "Incoming quoted reply should be saved");
+    assert.equal(saved.quoted_wa_message_id, ownMsg.wa_message_id);
+    assert.equal(saved.quoted_sender, "Anda");
+    assert.equal(saved.quoted_content, ownMsg.content);
+
+    // Also verify fallback extraction when stanzaId is not yet in DB
+    await msgHandlerMod.handleIncomingMessages(
+      [
+        {
+          key: { id: "wa-admin-reply-unseen", remoteJid: jid, fromMe: true },
+          message: {
+            extendedTextMessage: {
+              text: "Baik kak, ditunggu ya",
+              contextInfo: {
+                stanzaId: "wa-unseen-cust-msg",
+                quotedMessage: { conversation: "Apakah bisa COD kak?" },
+              },
+            },
+          },
+        },
+      ],
+      mockIo,
+      accountId
+    );
+
+    const savedUnseen = messageRepo.findByWaMessageId("wa-admin-reply-unseen", accountId);
+    assert.ok(savedUnseen, "Admin reply quoting unseen message should be saved");
+    assert.equal(savedUnseen.quoted_wa_message_id, "wa-unseen-cust-msg");
+    assert.equal(savedUnseen.quoted_sender, "Budi Quote");
+    assert.equal(savedUnseen.quoted_content, "Apakah bisa COD kak?");
+  });
 });

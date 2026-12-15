@@ -218,6 +218,28 @@ export function ChatQuickDrawer({ leadId, onClose, onOpenInInbox }: ChatQuickDra
                         })}
                       </span>
                     </div>
+                    {m.quoted_content && !m.is_deleted && (
+                      <div
+                        className={cn(
+                          "mb-1.5 rounded border-l-2 px-2 py-1 text-[11px]",
+                          isCustomer
+                            ? "border-primary bg-muted/70 text-foreground"
+                            : "border-emerald-300 bg-black/20 text-white/95"
+                        )}
+                      >
+                        <p
+                          className={cn(
+                            "truncate font-semibold",
+                            isCustomer ? "text-primary" : "text-emerald-200"
+                          )}
+                        >
+                          {m.quoted_sender || "Pesan"}
+                        </p>
+                        <p className="line-clamp-2 whitespace-pre-wrap break-words opacity-85">
+                          {m.quoted_content}
+                        </p>
+                      </div>
+                    )}
                     {m.media_url && m.message_type === "image" && !m.is_deleted && (
                       <img
                         src={m.media_url}

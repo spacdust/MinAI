@@ -19,6 +19,7 @@ import {
   PhoneMissed,
   Play,
   Plus,
+  Reply,
   Search,
   Send,
   Tag,
@@ -115,10 +116,13 @@ export function InboxPage({
 
   useEffect(() => {
     setShowScrollBottom(false);
+    setReplyToMessage(null);
+    setEditingMessage(null);
   }, [selectedLeadId]);
   const [labelFilterId, setLabelFilterId] = useState<string>("ALL");
   const [labelFilterDropdownOpen, setLabelFilterDropdownOpen] = useState(false);
   const [replyText, setReplyText] = useState("");
+  const [replyToMessage, setReplyToMessage] = useState<Message | null>(null);
   const replyInputRef = useRef<HTMLInputElement | null>(null);
   const [editingMessage, setEditingMessage] = useState<{ id: number; content: string } | null>(null);
   const [savingEdit, setSavingEdit] = useState(false);
@@ -533,9 +537,15 @@ export function InboxPage({
     if (!selectedLead || !pendingImageFile || sending) return;
     setSending(true);
     try {
-      const res = await api.sendAdminImage(selectedLead.id, pendingImageFile, imageCaption.trim());
+      const res = await api.sendAdminImage(
+        selectedLead.id,
+        pendingImageFile,
+        imageCaption.trim(),
+        replyToMessage?.id ?? null
+      );
       clearPendingImage();
       setReplyText("");
+      setReplyToMessage(null);
       onLeadUpdated(res.lead);
       setMessages((prev) =>
         prev.some((m) => m.id === res.message.id) ? prev : [...prev, res.message]
@@ -556,8 +566,13 @@ export function InboxPage({
     if (!selectedLead || !replyText.trim() || sending) return;
     setSending(true);
     try {
-      const res = await api.sendAdminReply(selectedLead.id, replyText.trim());
+      const res = await api.sendAdminReply(
+        selectedLead.id,
+        replyText.trim(),
+        replyToMessage?.id ?? null
+      );
       setReplyText("");
+      setReplyToMessage(null);
       onLeadUpdated(res.lead);
       setMessages((prev) =>
         prev.some((m) => m.id === res.message.id) ? prev : [...prev, res.message]
@@ -1272,39 +1287,55 @@ export function InboxPage({
                 const isCustomer = m.sender_type === "customer";
                 const msgType = m.message_type ?? "text";
                 const isDeletedMsg = Boolean(m.is_deleted);
+                const canReplyMsg = !isDeletedMsg && Boolean(m.wa_message_id);
                 const canEditMsg = !isCustomer && !isDeletedMsg && msgType === "text" && Boolean(m.wa_message_id);
                 const canDeleteMsg = !isCustomer && !isDeletedMsg;
                 const isEditingThis = editingMessage?.id === m.id;
+                const actionButtons =
+                  (canReplyMsg || canEditMsg || canDeleteMsg) && !isEditingThis ? (
+                    <div className="flex shrink-0 items-center gap-0.5 opacity-0 transition-opacity group-hover:opacity-100 focus-within:opacity-100">
+                      {canReplyMsg && (
+                        <button
+                          type="button"
+                          title="Balas pesan ini"
+                          onClick={() => {
+                            setReplyToMessage(m);
+                            setTimeout(() => replyInputRef.current?.focus(), 0);
+                          }}
+                          className="inline-flex h-6 w-6 items-center justify-center rounded-md text-muted-foreground hover:bg-accent hover:text-foreground"
+                        >
+                          <Reply className="h-3 w-3" />
+                        </button>
+                      )}
+                      {canEditMsg && (
+                        <button
+                          type="button"
+                          title="Edit pesan"
+                          onClick={() => setEditingMessage({ id: m.id, content: m.content })}
+                          className="inline-flex h-6 w-6 items-center justify-center rounded-md text-muted-foreground hover:bg-accent hover:text-foreground"
+                        >
+                          <Pencil className="h-3 w-3" />
+                        </button>
+                      )}
+                      {canDeleteMsg && (
+                        <button
+                          type="button"
+                          title="Tarik / hapus pesan untuk semua"
+                          onClick={() => setConfirmDeleteMsg(m)}
+                          className="inline-flex h-6 w-6 items-center justify-center rounded-md text-muted-foreground hover:bg-destructive/15 hover:text-destructive"
+                        >
+                          <Trash2 className="h-3 w-3" />
+                        </button>
+                      )}
+                    </div>
+                  ) : null;
                 return (
                   <div key={m.id} className="space-y-2">
                     {dateDividerEl}
                     <div
                       className={cn("group flex items-end gap-1.5", isCustomer ? "justify-start" : "justify-end")}
                     >
-                      {(canEditMsg || canDeleteMsg) && !isEditingThis && (
-                        <div className="flex shrink-0 items-center gap-0.5 opacity-0 transition-opacity group-hover:opacity-100 focus-within:opacity-100">
-                          {canEditMsg && (
-                            <button
-                              type="button"
-                              title="Edit pesan"
-                              onClick={() => setEditingMessage({ id: m.id, content: m.content })}
-                              className="inline-flex h-6 w-6 items-center justify-center rounded-md text-muted-foreground hover:bg-accent hover:text-foreground"
-                            >
-                              <Pencil className="h-3 w-3" />
-                            </button>
-                          )}
-                          {canDeleteMsg && (
-                            <button
-                              type="button"
-                              title="Tarik / hapus pesan untuk semua"
-                              onClick={() => setConfirmDeleteMsg(m)}
-                              className="inline-flex h-6 w-6 items-center justify-center rounded-md text-muted-foreground hover:bg-destructive/15 hover:text-destructive"
-                            >
-                              <Trash2 className="h-3 w-3" />
-                            </button>
-                          )}
-                        </div>
-                      )}
+                      {!isCustomer && actionButtons}
                     <div
                       className={cn(
                         "max-w-[75%] rounded-2xl px-3.5 py-2 text-sm shadow-2xs",
@@ -1392,6 +1423,28 @@ export function InboxPage({
                         </form>
                       ) : (
                         <>
+                      {m.quoted_content && (
+                        <div
+                          className={cn(
+                            "mb-1.5 rounded-lg border-l-4 px-2.5 py-1.5 text-xs",
+                            isCustomer
+                              ? "border-primary bg-muted/70 text-foreground"
+                              : "border-emerald-300 bg-black/20 text-white/95"
+                          )}
+                        >
+                          <p
+                            className={cn(
+                              "truncate text-[11px] font-semibold",
+                              isCustomer ? "text-primary" : "text-emerald-200"
+                            )}
+                          >
+                            {m.quoted_sender || "Pesan"}
+                          </p>
+                          <p className="line-clamp-2 whitespace-pre-wrap break-words text-[11px] opacity-85">
+                            {m.quoted_content}
+                          </p>
+                        </div>
+                      )}
 
                       {(msgType === "image" ||
                         (msgType === "sticker" && !m.media_url?.endsWith(".was"))) &&
@@ -1463,6 +1516,7 @@ export function InboxPage({
                         </>
                       )}
                     </div>
+                    {isCustomer && actionButtons}
                     </div>
                   </div>
                 );
@@ -1491,6 +1545,33 @@ export function InboxPage({
                 </span>
               </div>
             ) : null}
+
+            {replyToMessage && (
+              <div className="flex items-center justify-between gap-2 border-t border-border bg-muted/50 px-3 py-2">
+                <div className="min-w-0 flex-1 rounded-md border-l-4 border-primary bg-card/90 px-2.5 py-1.5">
+                  <p className="truncate text-[11px] font-semibold text-primary">
+                    Membalas{" "}
+                    {replyToMessage.sender_type === "customer"
+                      ? selectedLead?.custom_name ||
+                        selectedLead?.push_name ||
+                        selectedLead?.phone ||
+                        "Pelanggan"
+                      : "Anda"}
+                  </p>
+                  <p className="truncate text-xs text-muted-foreground">
+                    {replyToMessage.content}
+                  </p>
+                </div>
+                <button
+                  type="button"
+                  title="Batal balas"
+                  onClick={() => setReplyToMessage(null)}
+                  className="inline-flex h-7 w-7 shrink-0 items-center justify-center rounded-md text-muted-foreground hover:bg-accent hover:text-foreground"
+                >
+                  <X className="h-4 w-4" />
+                </button>
+              </div>
+            )}
 
             {pendingImagePreview && (
               <form
