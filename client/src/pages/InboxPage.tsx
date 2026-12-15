@@ -141,6 +141,8 @@ export function InboxPage({
     setInChatSearchQuery("");
     setInChatMatchIdx(0);
   }, [selectedLeadId]);
+  const [statusFilter, setStatusFilter] = useState<LeadStatus | "ALL">("ALL");
+  const [statusFilterDropdownOpen, setStatusFilterDropdownOpen] = useState(false);
   const [labelFilterId, setLabelFilterId] = useState<string>("ALL");
   const [labelFilterDropdownOpen, setLabelFilterDropdownOpen] = useState(false);
   const [replyText, setReplyText] = useState("");
@@ -227,11 +229,17 @@ export function InboxPage({
       } else if (l.jid.endsWith("@g.us")) {
         return false;
       }
+      if (statusFilter !== "ALL") {
+        if (l.status !== statusFilter) return false;
+      } else if (filter === "whitelist") {
+        if (l.status !== "WHITELIST") return false;
+      } else if (l.status === "WHITELIST") {
+        return false;
+      }
       if (filter === "need_human" && l.status !== "NEED_HUMAN") {
         return false;
       }
-      if (filter === "whitelist" && l.status !== "WHITELIST") return false;
-      if (filter === "ai" && (l.is_paused || l.status === "WHITELIST")) return false;
+      if (filter === "ai" && l.is_paused) return false;
       if (filter === "paused" && !l.is_paused) return false;
       if (
         filter === "followup" &&
@@ -258,13 +266,14 @@ export function InboxPage({
         (l.ad_title ?? "").toLowerCase().includes(q)
       );
     }).sort((a, b) => (b.is_pinned ? 1 : 0) - (a.is_pinned ? 1 : 0));
-  }, [leads, search, filter, labelFilterId, crmLeadIdSet, crmPhoneSet]);
+  }, [leads, search, filter, statusFilter, labelFilterId, crmLeadIdSet, crmPhoneSet]);
 
   useEffect(() => {
     if (focusedLeadId) {
       setSelectedLeadId(focusedLeadId);
       setMobileShowChat(true);
       setFilter("all");
+      setStatusFilter("ALL");
       setLabelFilterId("ALL");
       setSearch("");
       onClearFocusedLead?.();
@@ -807,6 +816,22 @@ export function InboxPage({
     try {
       const res = await api.updateLeadStatus(selectedLead.id, status);
       onLeadUpdated(res.lead);
+      if (statusFilter !== "ALL" && statusFilter !== status) {
+        setStatusFilter(status);
+      }
+      if (status === "WHITELIST") {
+        setFilter("whitelist");
+      } else if (filter === "whitelist") {
+        setFilter(
+          status === "NEED_HUMAN"
+            ? "need_human"
+            : status === "CRM_NEED_HUMAN"
+              ? "crm"
+              : "all"
+        );
+      } else if (filter === "need_human" && status !== "NEED_HUMAN") {
+        setFilter(status === "CRM_NEED_HUMAN" ? "crm" : "all");
+      }
       toast({ type: "success", title: `Status diubah ke ${LEAD_STATUS_LABELS[status]}` });
     } catch (err) {
       toast({
@@ -996,8 +1021,8 @@ export function InboxPage({
           <div className="grid grid-cols-4 gap-1">
             {(
               [
-                { id: "all", label: "Semua" },
-                { id: "need_human", label: "Admin" },
+                { id: "all", label: "Pelanggan" },
+                { id: "need_human", label: "Ke Admin" },
                 { id: "ai", label: "AI" },
                 { id: "paused", label: "Dijeda" },
                 { id: "followup", label: "Follow-Up" },
@@ -1010,7 +1035,10 @@ export function InboxPage({
                 key={f.id}
                 type="button"
                 title={f.label}
-                onClick={() => setFilter(f.id)}
+                onClick={() => {
+                  setFilter(f.id);
+                  setStatusFilter("ALL");
+                }}
                 className={cn(
                   "w-full truncate whitespace-nowrap rounded-md px-1 py-1.5 text-center text-[11px] font-medium transition-colors",
                   filter === f.id
@@ -1022,16 +1050,114 @@ export function InboxPage({
               </button>
             ))}
           </div>
+          <div className={cn("grid gap-1.5", waLabels.length > 0 ? "grid-cols-2" : "grid-cols-1")}>
+            <div className="relative">
+              <button
+                type="button"
+                onClick={() => {
+                  setStatusFilterDropdownOpen((v) => !v);
+                  setLabelFilterDropdownOpen(false);
+                }}
+                className="flex h-8 w-full items-center justify-between gap-1.5 rounded-md border border-input bg-background px-2 text-xs font-medium transition-colors hover:bg-accent/40 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring"
+              >
+                <span className="flex min-w-0 items-center gap-1.5">
+                  <span
+                    className={cn(
+                      "h-2 w-2 shrink-0 rounded-full",
+                      statusFilter !== "ALL"
+                        ? LEAD_STATUS_DOT_COLORS[statusFilter]
+                        : "bg-muted-foreground/40"
+                    )}
+                  />
+                  <span className="truncate">
+                    {statusFilter !== "ALL" ? LEAD_STATUS_LABELS[statusFilter] : "Semua Status"}
+                  </span>
+                </span>
+                <ChevronDown
+                  className={cn(
+                    "h-3.5 w-3.5 shrink-0 text-muted-foreground transition-transform",
+                    statusFilterDropdownOpen && "rotate-180"
+                  )}
+                />
+              </button>
+
+              {statusFilterDropdownOpen && (
+                <>
+                  <div
+                    className="fixed inset-0 z-20"
+                    onClick={() => setStatusFilterDropdownOpen(false)}
+                  />
+                  <div className="absolute left-0 top-9 z-30 max-h-64 w-52 overflow-y-auto rounded-lg border border-border bg-card p-1 text-card-foreground shadow-xl">
+                    <button
+                      type="button"
+                      onClick={() => {
+                        setStatusFilter("ALL");
+                        setStatusFilterDropdownOpen(false);
+                      }}
+                      className={cn(
+                        "flex w-full items-center justify-between rounded-md px-2.5 py-1.5 text-left text-xs transition-colors hover:bg-accent",
+                        statusFilter === "ALL" && "bg-primary/10 font-medium text-primary"
+                      )}
+                    >
+                      <span className="flex items-center gap-2">
+                        <span className="h-2 w-2 rounded-full bg-muted-foreground/40" />
+                        Semua Status
+                      </span>
+                      {statusFilter === "ALL" && <Check className="h-3.5 w-3.5 text-primary" />}
+                    </button>
+
+                    {FUNNEL_STATUSES.map((st) => {
+                      const selected = statusFilter === st;
+                      const count = leads.filter(
+                        (l) => Boolean(l.last_message_preview) && !l.jid.endsWith("@g.us") && l.status === st
+                      ).length;
+                      return (
+                        <button
+                          key={st}
+                          type="button"
+                          onClick={() => {
+                            setStatusFilter(st);
+                            if (st === "WHITELIST") {
+                              setFilter("whitelist");
+                            } else if (filter === "whitelist" || filter === "groups") {
+                              setFilter("all");
+                            }
+                            setStatusFilterDropdownOpen(false);
+                          }}
+                          className={cn(
+                            "flex w-full items-center justify-between rounded-md px-2.5 py-1.5 text-left text-xs transition-colors hover:bg-accent",
+                            selected && "bg-primary/10 font-medium text-primary"
+                          )}
+                        >
+                          <span className="flex min-w-0 items-center gap-2">
+                            <span className={cn("h-2.5 w-2.5 shrink-0 rounded-full", LEAD_STATUS_DOT_COLORS[st])} />
+                            <span className="truncate">{LEAD_STATUS_LABELS[st]}</span>
+                          </span>
+                          <span className="ml-2 flex shrink-0 items-center gap-1.5">
+                            <span className="text-[10px] text-muted-foreground">{count}</span>
+                            {selected && <Check className="h-3.5 w-3.5 text-primary" />}
+                          </span>
+                        </button>
+                      );
+                    })}
+                  </div>
+                </>
+              )}
+            </div>
+
           {waLabels.length > 0 && (() => {
             const activeLabel = waLabels.find((lb) => lb.id === labelFilterId) ?? null;
             return (
               <div className="relative">
                 <button
                   type="button"
-                  onClick={() => setLabelFilterDropdownOpen((v) => !v)}
-                  className="flex h-8 w-full items-center justify-between gap-2 rounded-md border border-input bg-background px-2.5 text-xs font-medium transition-colors hover:bg-accent/40 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring"
+                  onClick={() => {
+                    setLabelFilterDropdownOpen((v) => !v);
+                    setStatusFilterDropdownOpen(false);
+                  }}
+                  className="flex h-8 w-full items-center justify-between gap-1.5 rounded-md border border-input bg-background px-2 text-xs font-medium transition-colors hover:bg-accent/40 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring"
                 >
-                  <span className="flex min-w-0 items-center gap-2">
+                  <span className="flex min-w-0 items-center gap-1.5">
                     {activeLabel ? (
                       <span
                         className="h-2.5 w-2.5 shrink-0 rounded-full"
@@ -1058,7 +1184,7 @@ export function InboxPage({
                       className="fixed inset-0 z-20"
                       onClick={() => setLabelFilterDropdownOpen(false)}
                     />
-                    <div className="absolute left-0 right-0 top-9 z-30 max-h-60 overflow-y-auto rounded-lg border border-border bg-card p-1 text-card-foreground shadow-xl">
+                    <div className="absolute right-0 top-9 z-30 max-h-60 w-52 overflow-y-auto rounded-lg border border-border bg-card p-1 text-card-foreground shadow-xl">
                       <button
                         type="button"
                         onClick={() => {
@@ -1109,6 +1235,7 @@ export function InboxPage({
               </div>
             );
           })()}
+          </div>
         </div>
 
         <div className="flex-1 divide-y divide-border overflow-y-auto">

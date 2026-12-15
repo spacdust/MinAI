@@ -36,7 +36,7 @@ const commitTranslationCache = new Map<string, { message: string; notes?: string
 async function translateCommitsToIndonesian(
   items: Array<{ hash: string; message: string; notes?: string }>
 ): Promise<Map<string, { message: string; notes?: string }>> {
-  const missing = items.filter((it) => it.hash && !commitTranslationCache.has(it.hash));
+  const missing = items.filter((it) => it.hash && !commitTranslationCache.has(it.hash)).slice(0, 12);
   if (missing.length === 0) return commitTranslationCache;
 
   try {
@@ -111,7 +111,14 @@ export function filterBlockingDirtyFiles(porcelainLines: string[]): string[] {
     });
 }
 
-export async function checkRemoteUpdate(doFetch = true): Promise<RemoteUpdateStatus> {
+export function getCachedUpdateStatus(): RemoteUpdateStatus | null {
+  return lastStatus;
+}
+
+export async function checkRemoteUpdate(
+  doFetch = true,
+  waitTranslation = doFetch
+): Promise<RemoteUpdateStatus> {
   const checkedAt = new Date().toISOString();
   const supervised = process.env.MINAI_SUPERVISED === "1";
 
@@ -180,15 +187,18 @@ export async function checkRemoteUpdate(doFetch = true): Promise<RemoteUpdateSta
     const dirtyFiles = porcelain ? filterBlockingDirtyFiles(porcelain.split(/\r?\n/)) : [];
     const dirtyWorkingTree = dirtyFiles.length > 0;
 
-    if (doFetch) {
-      const pendingItems = commits.map((line) => {
-        const idx = line.indexOf(" ");
-        return {
-          hash: idx > 0 ? line.slice(0, idx).trim() : "",
-          message: idx > 0 ? line.slice(idx + 1).trim() : line,
-        };
-      });
-      await translateCommitsToIndonesian([...recentCommits, ...pendingItems]);
+    const pendingItems = commits.map((line) => {
+      const idx = line.indexOf(" ");
+      return {
+        hash: idx > 0 ? line.slice(0, idx).trim() : "",
+        message: idx > 0 ? line.slice(idx + 1).trim() : line,
+      };
+    });
+    const toTranslate = [...pendingItems, ...recentCommits];
+    if (waitTranslation) {
+      await translateCommitsToIndonesian(toTranslate);
+    } else {
+      void translateCommitsToIndonesian(toTranslate);
     }
 
     const translatedRecent = recentCommits.map((c) => {

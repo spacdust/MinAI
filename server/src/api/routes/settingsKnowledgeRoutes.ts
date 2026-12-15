@@ -11,7 +11,11 @@ import {
   parseZipBuffer,
   restoreMediaFilesFromZip,
 } from "../../utils/backup.js";
-import { checkRemoteUpdate, requestGracefulUpdateRestart } from "../../utils/autoUpdater.js";
+import {
+  checkRemoteUpdate,
+  getCachedUpdateStatus,
+  requestGracefulUpdateRestart,
+} from "../../utils/autoUpdater.js";
 import { logActivity, maskSensitiveValue, queryActivityLogs } from "../../utils/activityLogger.js";
 import { saveOutgoingMediaBuffer } from "../../whatsapp/media.js";
 import { parseAccountId, uploadBackupZip, uploadImage } from "./helpers.js";
@@ -113,8 +117,19 @@ export function registerSettingsKnowledgeRoutes(apiRouter: Router, io: SocketIOS
     res.json(getBackupInfo());
   });
 
-  apiRouter.get("/system/update-status", async (_req, res) => {
-    const status = await checkRemoteUpdate(true);
+  apiRouter.get("/system/update-status", async (req, res) => {
+    const forceRefresh = req.query.refresh === "1";
+    let status = forceRefresh
+      ? await checkRemoteUpdate(true, true)
+      : getCachedUpdateStatus() ?? (await checkRemoteUpdate(false, false));
+
+    if (!forceRefresh) {
+      const checkedMs = Date.parse(status.checkedAt || "");
+      const isStale = Number.isNaN(checkedMs) || Date.now() - checkedMs > 60_000;
+      if (isStale) {
+        void checkRemoteUpdate(true, true);
+      }
+    }
     const intervalMinutes = Math.min(
       1440,
       Math.max(1, Number(settingsRepo.get("auto_update_interval_minutes", 1) ?? 5) || 5)

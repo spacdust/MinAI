@@ -48,7 +48,7 @@ export function SettingsUpdatesTab() {
   const loadStatus = async (showToast = false) => {
     if (showToast) setChecking(true);
     try {
-      const data = await api.getSystemUpdateStatus();
+      const data = await api.getSystemUpdateStatus(showToast);
       setStatus(data);
       if (showToast) {
         toast({
@@ -138,7 +138,7 @@ export function SettingsUpdatesTab() {
     }, 10_000);
 
     void api
-      .getSystemUpdateStatus()
+      .getSystemUpdateStatus(true)
       .then((latest) => {
         if (!cancelled) {
           setStatus(latest);

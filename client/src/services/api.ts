@@ -611,7 +611,7 @@ export const api = {
     };
   },
 
-  getSystemUpdateStatus: () =>
+  getSystemUpdateStatus: (refresh = false) =>
     requestJson<{
       supported: boolean;
       supervised: boolean;
@@ -627,7 +627,7 @@ export const api = {
       dirtyFiles?: string[];
       checkedAt: string;
       error?: string;
-    }>("/api/system/update-status"),
+    }>(refresh ? "/api/system/update-status?refresh=1" : "/api/system/update-status"),
   applySystemUpdate: () =>
     requestJson<{
       ok: boolean;
