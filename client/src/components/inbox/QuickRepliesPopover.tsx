@@ -89,7 +89,7 @@ export function QuickRepliesPopover({
   );
 
   return (
-    <div className="absolute bottom-full left-3 right-3 z-40 mb-2 max-w-xl rounded-xl border border-border bg-popover p-2 shadow-xl">
+    <div className="absolute bottom-full left-3 right-3 z-50 mb-2 max-w-xl rounded-xl border border-border bg-card p-2 text-card-foreground shadow-xl">
       <div className="mb-1.5 flex items-center justify-between border-b border-border/60 px-2 pb-1.5">
         <span className="flex items-center gap-1.5 text-[11px] font-semibold text-muted-foreground">
           <Zap className="h-3.5 w-3.5 text-amber-500" />

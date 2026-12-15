@@ -21,6 +21,7 @@ import {
 import { notifyAccountAdmins } from "./adminNotify.js";
 import { applyAutoLabelRules } from "./autoLabeler.js";
 import { maybeAutoSaveLeadContact } from "./contactSync.js";
+import { syncManualOrderAndNameFromText } from "./manualOrderParser.js";
 import { MessageDebouncer, type DebouncedPayload } from "./debouncer.js";
 import { saveIncomingMedia } from "./media.js";
 
@@ -198,16 +199,6 @@ export function parseIncomingMessage(msg: WAMessage): ParsedIncomingMessage | nu
 
   // Ignore internal protocol, context-only, or reaction messages
   return null;
-}
-
-function extractCustomerNameFromText(text: string): string | null {
-  const match = text.match(/(?:^|\n)\s*[-*]?\s*Nama(?:\s+Penerima)?\s*[:=]\s*([^\n]+)/i);
-  if (!match) return null;
-  const candidate = match[1].replace(/[*_`]/g, "").trim();
-  if (!candidate || candidate === "-" || candidate.length < 2 || candidate.length > 60) {
-    return null;
-  }
-  return candidate;
 }
 
 export function extractQuotedContext(
@@ -462,7 +453,17 @@ export async function handleIncomingMessages(
 
       const pauseMinutes = settingsRepo.getAutoPauseMinutes(accountId);
       leadRepo.resolveCrmNeedHumanAfterReply(lead.id);
-      const updatedLead = leadRepo.setPaused(lead.id, true, pauseMinutes) ?? lead;
+      let updatedLead = leadRepo.setPaused(lead.id, true, pauseMinutes) ?? lead;
+      if (parsed.displayText) {
+        updatedLead = await syncManualOrderAndNameFromText({
+          accountId,
+          lead: updatedLead,
+          text: parsed.displayText,
+          actor: "admin",
+          io,
+          detectOrder: upsertType !== "append",
+        });
+      }
       debouncer.clear(jid, accountId);
 
       io.emit("chat:message", { accountId, leadId: lead.id, message: savedMsg });
@@ -504,11 +505,6 @@ export async function handleIncomingMessages(
       labelRepo.syncLabelsForLead(accountId, lead.id, chatKeys);
     }
 
-    const detectedName = extractCustomerNameFromText(parsed.displayText);
-    if (detectedName) {
-      lead = leadRepo.updateCustomName(lead.id, detectedName) ?? lead;
-    }
-
     if (isNewLead) {
       void maybeAutoSaveLeadContact(lead.id, "on_new_chat", { io });
       void applyAutoLabelRules(lead.id, "on_new_chat");
@@ -516,10 +512,14 @@ export async function handleIncomingMessages(
     if (parsed.messageType === "text" && parsed.displayText) {
       void applyAutoLabelRules(lead.id, "on_keyword", { text: parsed.displayText });
     }
-    if (detectedName) {
-      void maybeAutoSaveLeadContact(lead.id, "on_name_known", {
-        overrideName: detectedName,
+    if (parsed.displayText) {
+      lead = await syncManualOrderAndNameFromText({
+        accountId,
+        lead,
+        text: parsed.displayText,
+        actor: "customer",
         io,
+        detectOrder: upsertType !== "append",
       });
     }
 

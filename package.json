@@ -12,9 +12,11 @@
     "start": "npm --prefix server run start",
     "typecheck": "npm --prefix server run typecheck && npm --prefix client run typecheck",
     "test": "npm --prefix server run test",
-    "test:realcase": "npm --prefix server run test:realcase"
+    "test:realcase": "npm --prefix server run test:realcase",
+    "test:e2e": "npm run build && node --test tests/e2e/*.mjs"
   },
   "devDependencies": {
-    "concurrently": "^9.1.2"
+    "concurrently": "^9.1.2",
+    "playwright": "^1.66.0"
   }
 }

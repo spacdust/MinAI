@@ -1,11 +1,13 @@
-import type { FormEvent } from "react";
+import { useState, type FormEvent } from "react";
 import { createPortal } from "react-dom";
-import { Check, ExternalLink, Loader2, MapPin, Package, Save, UserCheck, UserPlus, X } from "lucide-react";
+import { Check, ExternalLink, Loader2, MapPin, Package, Plus, Save, UserCheck, UserPlus, X } from "lucide-react";
 import { LeadAvatar } from "@/components/LeadAvatar";
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import { Textarea } from "@/components/ui/textarea";
+import { useToast } from "@/components/ui/toast";
+import { api } from "@/services/api";
 import type { Lead, Order } from "@/types";
 import { LEAD_STATUS_LABELS, ORDER_STATUS_LABELS } from "@/utils/labels";
 
@@ -40,6 +42,7 @@ interface LeadProfileModalProps {
   bulkSaving: boolean;
   selectedIds: number[];
   handleBulkSaveContacts: () => Promise<void>;
+  onManualOrderCreated?: (order: Order, updatedLead: Lead) => void;
 }
 
 export function LeadProfileModal({
@@ -73,7 +76,14 @@ export function LeadProfileModal({
   bulkSaving,
   selectedIds,
   handleBulkSaveContacts,
+  onManualOrderCreated,
 }: LeadProfileModalProps) {
+  const { toast } = useToast();
+  const [showOrderForm, setShowOrderForm] = useState(false);
+  const [orderItems, setOrderItems] = useState("");
+  const [orderAddress, setOrderAddress] = useState("");
+  const [orderNotes, setOrderNotes] = useState("");
+  const [creatingOrder, setCreatingOrder] = useState(false);
   return (
     <>
       {/* Modal Detail Profil Lengkap Customer */}
@@ -250,10 +260,93 @@ export function LeadProfileModal({
 
             {/* Riwayat Pesanan Customer */}
             <div className="mt-5 border-t border-border pt-4">
-              <div className="mb-2 flex items-center gap-1.5 text-xs font-semibold">
-                <Package className="h-3.5 w-3.5 text-primary" />
-                Riwayat Pesanan ({detailOrders.length})
+              <div className="mb-2 flex items-center justify-between gap-2">
+                <div className="flex items-center gap-1.5 text-xs font-semibold">
+                  <Package className="h-3.5 w-3.5 text-primary" />
+                  Riwayat Pesanan ({detailOrders.length})
+                </div>
+                <Button
+                  type="button"
+                  size="sm"
+                  variant="outline"
+                  className="h-7 px-2 text-xs"
+                  onClick={() => {
+                    setOrderAddress(formAddress || selectedLead.address || "");
+                    setShowOrderForm((v) => !v);
+                  }}
+                >
+                  <Plus className="h-3.5 w-3.5" />
+                  Catat Order
+                </Button>
               </div>
+              {showOrderForm && (
+                <form
+                  className="mb-3 space-y-2 rounded-lg border border-border bg-secondary/20 p-3"
+                  onSubmit={async (e) => {
+                    e.preventDefault();
+                    if (!orderItems.trim() || !orderAddress.trim() || creatingOrder) return;
+                    setCreatingOrder(true);
+                    try {
+                      const res = await api.createLeadOrder(selectedLead.id, {
+                        customerName: formName.trim() || undefined,
+                        phone: formPhone.trim() || undefined,
+                        itemsSummary: orderItems.trim(),
+                        address: orderAddress.trim(),
+                        notes: orderNotes.trim() || undefined,
+                      });
+                      onManualOrderCreated?.(res.order, res.lead);
+                      setOrderItems("");
+                      setOrderNotes("");
+                      setShowOrderForm(false);
+                      toast({ type: "success", title: "Order manual dicatat" });
+                    } catch (err) {
+                      toast({
+                        type: "error",
+                        title: "Gagal mencatat order",
+                        description: err instanceof Error ? err.message : undefined,
+                      });
+                    } finally {
+                      setCreatingOrder(false);
+                    }
+                  }}
+                >
+                  <Input
+                    value={orderItems}
+                    onChange={(e) => setOrderItems(e.target.value)}
+                    placeholder="Pesanan & Jumlah (mis. 2 Cup Montong - Rp 197.000)"
+                    className="h-8 text-xs"
+                    required
+                  />
+                  <Textarea
+                    rows={2}
+                    value={orderAddress}
+                    onChange={(e) => setOrderAddress(e.target.value)}
+                    placeholder="Alamat lengkap pengiriman..."
+                    className="text-xs"
+                    required
+                  />
+                  <Input
+                    value={orderNotes}
+                    onChange={(e) => setOrderNotes(e.target.value)}
+                    placeholder="Catatan / Pembayaran (mis. COD)"
+                    className="h-8 text-xs"
+                  />
+                  <div className="flex justify-end gap-1.5">
+                    <Button
+                      type="button"
+                      size="sm"
+                      variant="ghost"
+                      className="h-7 text-xs"
+                      onClick={() => setShowOrderForm(false)}
+                    >
+                      Batal
+                    </Button>
+                    <Button type="submit" size="sm" className="h-7 text-xs" disabled={creatingOrder}>
+                      {creatingOrder ? "Menyimpan..." : "Simpan Order"}
+                    </Button>
+                  </div>
+                </form>
+              )}
               {loadingDetail ? (
                 <div className="flex items-center gap-2 py-4 text-xs text-muted-foreground">
                   <Loader2 className="h-3.5 w-3.5 animate-spin" /> Memuat riwayat pesanan...

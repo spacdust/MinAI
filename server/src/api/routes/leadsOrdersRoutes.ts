@@ -22,6 +22,7 @@ import {
   unsyncLeadFromWhatsAppContact,
 } from "../../whatsapp/contactSync.js";
 import { logActivity } from "../../utils/activityLogger.js";
+import { syncManualOrderAndNameFromText } from "../../whatsapp/manualOrderParser.js";
 import { saveOutgoingMediaBuffer } from "../../whatsapp/media.js";
 import { parseAccountId, uploadImage } from "./helpers.js";
 
@@ -557,7 +558,15 @@ export function registerLeadsOrdersRoutes(apiRouter: Router, io: SocketIOServer)
       const pauseMinutes = settingsRepo.getAutoPauseMinutes(accountId);
       leadRepo.resolveCrmNeedHumanAfterReply(lead.id);
       leadRepo.setUnread(lead.id, false);
-      const updatedLead = leadRepo.setPaused(lead.id, true, pauseMinutes) ?? lead;
+      let updatedLead = leadRepo.setPaused(lead.id, true, pauseMinutes) ?? lead;
+      updatedLead = await syncManualOrderAndNameFromText({
+        accountId,
+        lead: updatedLead,
+        text,
+        actor: "admin",
+        io,
+        detectOrder: true,
+      });
 
       const leadWithLabels = { ...updatedLead, labels: labelRepo.getForLead(updatedLead.id) };
       io.emit("chat:message", { accountId, leadId: lead.id, message: savedMsg });
@@ -702,6 +711,70 @@ export function registerLeadsOrdersRoutes(apiRouter: Router, io: SocketIOServer)
     res.json({ lead: leadWithLabels });
   });
 
+  apiRouter.post("/leads/:id/orders", async (req, res) => {
+    const leadId = Number(req.params.id);
+    const lead = leadRepo.findById(leadId);
+    if (!lead) {
+      res.status(404).json({ error: "Prospek tidak ditemukan" });
+      return;
+    }
+
+    const body = req.body as {
+      customerName?: string;
+      phone?: string;
+      address?: string;
+      itemsSummary?: string;
+      notes?: string;
+    };
+    const itemsSummary = String(body.itemsSummary ?? "").trim();
+    const address = String(body.address ?? "").trim();
+    if (!itemsSummary || !address) {
+      res.status(400).json({ error: "Ringkasan pesanan dan alamat wajib diisi" });
+      return;
+    }
+
+    const accountId = lead.account_id ?? 1;
+    const customerName =
+      String(body.customerName ?? "").trim() ||
+      lead.custom_name ||
+      lead.push_name ||
+      lead.phone;
+    const phone = String(body.phone ?? "").trim().replace(/\D/g, "") || lead.phone;
+    const notes = String(body.notes ?? "").trim();
+
+    const order = orderRepo.create({
+      accountId,
+      leadId: lead.id,
+      customerName,
+      phone,
+      address,
+      itemsSummary,
+      notes,
+    });
+
+    if (customerName && customerName !== lead.phone && customerName !== lead.custom_name) {
+      leadRepo.updateCustomName(lead.id, customerName);
+    }
+    leadRepo.updateStatus(lead.id, "ORDERED");
+    const updatedLead = leadRepo.findById(lead.id) ?? lead;
+    await applyAutoLabelRules(lead.id, "on_order");
+    await applyAutoLabelRules(lead.id, "on_status", { status: "ORDERED" });
+
+    const leadWithLabels = { ...updatedLead, labels: labelRepo.getForLead(updatedLead.id) };
+    io.emit("order:created", { accountId, order, lead: leadWithLabels });
+    io.emit("lead:updated", { accountId, lead: leadWithLabels });
+    logActivity({
+      accountId,
+      actor: "admin",
+      category: "order",
+      action: "save_manual_order",
+      summary: `Admin mencatat Order #${order.id} untuk ${customerName} (${itemsSummary})`,
+      target: lead.phone,
+    });
+
+    res.json({ ok: true, order, lead: leadWithLabels });
+  });
+
   apiRouter.post("/leads/:id/send-image", uploadImage.single("image"), async (req, res) => {
     const leadId = Number(req.params.id);
     const lead = leadRepo.findById(leadId);
@@ -754,7 +827,17 @@ export function registerLeadsOrdersRoutes(apiRouter: Router, io: SocketIOServer)
       const pauseMinutes = settingsRepo.getAutoPauseMinutes(accountId);
       leadRepo.resolveCrmNeedHumanAfterReply(lead.id);
       leadRepo.setUnread(lead.id, false);
-      const updatedLead = leadRepo.setPaused(lead.id, true, pauseMinutes) ?? lead;
+      let updatedLead = leadRepo.setPaused(lead.id, true, pauseMinutes) ?? lead;
+      if (caption) {
+        updatedLead = await syncManualOrderAndNameFromText({
+          accountId,
+          lead: updatedLead,
+          text: caption,
+          actor: "admin",
+          io,
+          detectOrder: true,
+        });
+      }
 
       const leadWithLabels = { ...updatedLead, labels: labelRepo.getForLead(updatedLead.id) };
       io.emit("chat:message", { accountId, leadId: lead.id, message: savedMsg });
@@ -832,7 +915,17 @@ export function registerLeadsOrdersRoutes(apiRouter: Router, io: SocketIOServer)
       const pauseMinutes = settingsRepo.getAutoPauseMinutes(accountId);
       leadRepo.resolveCrmNeedHumanAfterReply(lead.id);
       leadRepo.setUnread(lead.id, false);
-      const updatedLead = leadRepo.setPaused(lead.id, true, pauseMinutes) ?? lead;
+      let updatedLead = leadRepo.setPaused(lead.id, true, pauseMinutes) ?? lead;
+      if (caption) {
+        updatedLead = await syncManualOrderAndNameFromText({
+          accountId,
+          lead: updatedLead,
+          text: caption,
+          actor: "admin",
+          io,
+          detectOrder: true,
+        });
+      }
 
       const leadWithLabels = { ...updatedLead, labels: labelRepo.getForLead(updatedLead.id) };
       io.emit("chat:message", { accountId, leadId: lead.id, message: savedMsg });

@@ -214,6 +214,20 @@ export const api = {
     requestJson<{ lead: Lead; orders: Order[]; messageCount: number }>(
       `/api/leads/${leadId}/profile`
     ),
+  createLeadOrder: (
+    leadId: number,
+    payload: {
+      customerName?: string;
+      phone?: string;
+      address: string;
+      itemsSummary: string;
+      notes?: string;
+    }
+  ) =>
+    requestJson<{ ok: boolean; order: Order; lead: Lead }>(`/api/leads/${leadId}/orders`, {
+      method: "POST",
+      body: JSON.stringify(payload),
+    }),
   updateLeadProfile: (
     leadId: number,
     patch: {

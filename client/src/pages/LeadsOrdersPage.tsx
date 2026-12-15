@@ -68,10 +68,10 @@ export function LeadsOrdersPage({ onOpenInInbox }: LeadsOrdersPageProps) {
   const [bulkSaving, setBulkSaving] = useState(false);
   const [confirmBulkSaveOpen, setConfirmBulkSaveOpen] = useState(false);
   const [confirmSingleSaveLead, setConfirmSingleSaveLead] = useState<Lead | null>(null);
-  const [confirmUnsaveLead, setConfirmUnsaveLead] = useState<Lead | null>(null);
-  const [unsavingLead, setUnsavingLead] = useState(false);
-  const [confirmDeleteLead, setConfirmDeleteLead] = useState<Lead | null>(null);
-  const [deletingLead, setDeletingLead] = useState(false);
+  const [confirmBulkUnsaveOpen, setConfirmBulkUnsaveOpen] = useState(false);
+  const [bulkUnsaving, setBulkUnsaving] = useState(false);
+  const [confirmBulkDeleteOpen, setConfirmBulkDeleteOpen] = useState(false);
+  const [bulkDeleting, setBulkDeleting] = useState(false);
   const [drawerLeadId, setDrawerLeadId] = useState<number | null>(null);
   const [syncingLabels, setSyncingLabels] = useState(false);
   const [exportMenuOpen, setExportMenuOpen] = useState(false);
@@ -383,6 +383,44 @@ export function LeadsOrdersPage({ onOpenInInbox }: LeadsOrdersPageProps) {
               : selectedIds.length > 0
                 ? `Simpan ke WA (${selectedIds.length})`
                 : "Simpan ke WA"}
+          </Button>
+          <Button
+            type="button"
+            variant="outline"
+            size="sm"
+            disabled={selectedIds.length === 0 || bulkUnsaving || bulkSaving || bulkDeleting}
+            onClick={() => setConfirmBulkUnsaveOpen(true)}
+            className="border-amber-500/40 text-amber-700 hover:bg-amber-500/10 dark:text-amber-400"
+          >
+            {bulkUnsaving ? (
+              <Loader2 className="h-4 w-4 animate-spin" />
+            ) : (
+              <UserMinus className="h-4 w-4" />
+            )}
+            {bulkUnsaving
+              ? "Meng-unsave..."
+              : selectedIds.length > 0
+                ? `Unsave WA (${selectedIds.length})`
+                : "Unsave WA"}
+          </Button>
+          <Button
+            type="button"
+            variant="outline"
+            size="sm"
+            disabled={selectedIds.length === 0 || bulkDeleting || bulkSaving || bulkUnsaving}
+            onClick={() => setConfirmBulkDeleteOpen(true)}
+            className="border-destructive/40 text-destructive hover:bg-destructive/10"
+          >
+            {bulkDeleting ? (
+              <Loader2 className="h-4 w-4 animate-spin" />
+            ) : (
+              <Trash2 className="h-4 w-4" />
+            )}
+            {bulkDeleting
+              ? "Menghapus..."
+              : selectedIds.length > 0
+                ? `Hapus (${selectedIds.length})`
+                : "Hapus"}
           </Button>
           <Button
             type="button"
@@ -792,28 +830,6 @@ export function LeadsOrdersPage({ onOpenInInbox }: LeadsOrdersPageProps) {
                           <Eye className="h-3.5 w-3.5" />
                           Detail
                         </Button>
-                        {l.contact_saved_at && (
-                          <Button
-                            type="button"
-                            size="sm"
-                            variant="ghost"
-                            title="Unsave Kontak WA"
-                            onClick={() => setConfirmUnsaveLead(l)}
-                            className="h-7 px-2 text-xs text-amber-600 hover:text-amber-700 dark:text-amber-400"
-                          >
-                            <UserMinus className="h-3.5 w-3.5" />
-                          </Button>
-                        )}
-                        <Button
-                          type="button"
-                          size="sm"
-                          variant="ghost"
-                          title="Hapus Data Kontak & Chat"
-                          onClick={() => setConfirmDeleteLead(l)}
-                          className="h-7 px-2 text-xs text-destructive hover:text-destructive"
-                        >
-                          <Trash2 className="h-3.5 w-3.5" />
-                        </Button>
                       </div>
                     </td>
                   </tr>
@@ -903,6 +919,14 @@ export function LeadsOrdersPage({ onOpenInInbox }: LeadsOrdersPageProps) {
         bulkSaving={bulkSaving}
         selectedIds={selectedIds}
         handleBulkSaveContacts={handleBulkSaveContacts}
+        onManualOrderCreated={(order, updatedLead) => {
+          setDetailOrders((prev) => [order, ...prev]);
+          setSelectedLead(updatedLead);
+          setLeads((prev) =>
+            prev.map((item) => (item.id === updatedLead.id ? { ...item, ...updatedLead } : item))
+          );
+          void fetchData();
+        }}
       />
 
       <ChatQuickDrawer
@@ -912,74 +936,85 @@ export function LeadsOrdersPage({ onOpenInInbox }: LeadsOrdersPageProps) {
       />
 
       <ConfirmDialog
-        open={Boolean(confirmUnsaveLead)}
-        title="Unsave Kontak WhatsApp?"
-        description={`Kontak "${confirmUnsaveLead?.custom_name || confirmUnsaveLead?.push_name || confirmUnsaveLead?.phone || ""}" akan dihapus dari status tersimpan (dan buku alamat WA bila terhubung). Riwayat chat tetap aman.`}
-        confirmLabel="Ya, Unsave Kontak"
+        open={confirmBulkUnsaveOpen}
+        title={`Unsave ${selectedIds.length} Kontak WhatsApp?`}
+        description="Kontak yang dipilih akan dihapus dari status tersimpan (dan buku alamat WA bila terhubung). Riwayat chat tetap aman."
+        confirmLabel={`Ya, Unsave (${selectedIds.length})`}
         variant="default"
-        loading={unsavingLead}
-        onCancel={() => setConfirmUnsaveLead(null)}
+        loading={bulkUnsaving}
+        onCancel={() => setConfirmBulkUnsaveOpen(false)}
         onConfirm={async () => {
-          if (!confirmUnsaveLead) return;
-          setUnsavingLead(true);
+          if (selectedIds.length === 0) return;
+          setBulkUnsaving(true);
+          let okCount = 0;
+          let failCount = 0;
           try {
-            const res = await api.unsaveLeadContact(confirmUnsaveLead.id);
-            setLeads((prev) =>
-              prev.map((item) => (item.id === res.lead.id ? { ...item, ...res.lead } : item))
-            );
-            setSelectedLead((prev) => (prev && prev.id === res.lead.id ? { ...prev, ...res.lead } : prev));
-            setConfirmUnsaveLead(null);
+            for (const id of selectedIds) {
+              try {
+                const res = await api.unsaveLeadContact(id);
+                okCount += 1;
+                setLeads((prev) =>
+                  prev.map((item) => (item.id === res.lead.id ? { ...item, ...res.lead } : item))
+                );
+                setSelectedLead((prev) =>
+                  prev && prev.id === res.lead.id ? { ...prev, ...res.lead } : prev
+                );
+              } catch {
+                failCount += 1;
+              }
+            }
+            setConfirmBulkUnsaveOpen(false);
+            setSelectedIds([]);
             toast({
-              type: "success",
-              title: "Kontak di-unsave",
-              description: res.removedFromWa
-                ? "Kontak dihapus dari WA dan status lokal."
-                : "Status tersimpan lokal dihapus.",
-            });
-          } catch (err) {
-            toast({
-              type: "error",
-              title: "Gagal unsave kontak",
-              description: err instanceof Error ? err.message : undefined,
+              type: failCount > 0 ? "info" : "success",
+              title: `${okCount} kontak di-unsave`,
+              description: failCount > 0 ? `${failCount} kontak gagal di-unsave.` : undefined,
             });
           } finally {
-            setUnsavingLead(false);
+            setBulkUnsaving(false);
           }
         }}
       />
 
       <ConfirmDialog
-        open={Boolean(confirmDeleteLead)}
-        title="Hapus Data Kontak & Chat?"
-        description={`Seluruh riwayat chat, label, dan data kontak "${confirmDeleteLead?.custom_name || confirmDeleteLead?.push_name || confirmDeleteLead?.phone || ""}" akan dihapus permanen dari aplikasi.`}
-        confirmLabel="Ya, Hapus Permanen"
+        open={confirmBulkDeleteOpen}
+        title={`Hapus ${selectedIds.length} Data Kontak & Chat?`}
+        description="Seluruh riwayat chat, label, dan data kontak yang dipilih akan dihapus permanen dari aplikasi."
+        confirmLabel={`Ya, Hapus (${selectedIds.length})`}
         variant="danger"
-        loading={deletingLead}
-        onCancel={() => setConfirmDeleteLead(null)}
+        loading={bulkDeleting}
+        onCancel={() => setConfirmBulkDeleteOpen(false)}
         onConfirm={async () => {
-          if (!confirmDeleteLead) return;
-          setDeletingLead(true);
+          if (selectedIds.length === 0) return;
+          setBulkDeleting(true);
+          let okCount = 0;
+          let failCount = 0;
+          const deletedSet = new Set<number>();
           try {
-            const targetId = confirmDeleteLead.id;
-            await api.deleteLead(targetId);
-            setLeads((prev) => prev.filter((item) => item.id !== targetId));
-            setSelectedIds((prev) => prev.filter((id) => id !== targetId));
-            setSelectedLead((prev) => (prev?.id === targetId ? null : prev));
-            if (drawerLeadId === targetId) setDrawerLeadId(null);
-            setConfirmDeleteLead(null);
+            for (const id of selectedIds) {
+              try {
+                await api.deleteLead(id);
+                okCount += 1;
+                deletedSet.add(id);
+              } catch {
+                failCount += 1;
+              }
+            }
+            if (deletedSet.size > 0) {
+              setLeads((prev) => prev.filter((item) => !deletedSet.has(item.id)));
+              setSelectedLead((prev) => (prev && deletedSet.has(prev.id) ? null : prev));
+              if (drawerLeadId && deletedSet.has(drawerLeadId)) setDrawerLeadId(null);
+            }
+            setConfirmBulkDeleteOpen(false);
+            setSelectedIds([]);
             toast({
-              type: "success",
-              title: "Data kontak dihapus",
+              type: failCount > 0 ? "info" : "success",
+              title: `${okCount} data kontak dihapus`,
+              description: failCount > 0 ? `${failCount} kontak gagal dihapus.` : undefined,
             });
             void fetchData();
-          } catch (err) {
-            toast({
-              type: "error",
-              title: "Gagal menghapus kontak",
-              description: err instanceof Error ? err.message : undefined,
-            });
           } finally {
-            setDeletingLead(false);
+            setBulkDeleting(false);
           }
         }}
       />

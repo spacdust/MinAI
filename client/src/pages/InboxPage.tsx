@@ -2269,7 +2269,7 @@ export function InboxPage({
 
             <form
               onSubmit={handleSendReply}
-              className="relative flex items-end gap-2 border-t border-border bg-card p-3"
+              className="relative z-30 flex items-end gap-2 border-t border-border bg-card p-3"
             >
               <QuickRepliesPopover
                 templates={quickReplies}

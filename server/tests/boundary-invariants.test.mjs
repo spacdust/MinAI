@@ -889,4 +889,60 @@ describe("MinAI Boundary & Invariant Test Suite (BUG-001 to BUG-056)", () => {
     const afterClear = messageRepo.upsertReactionByWaId("wa-ack-react-1", accountId, jid, "");
     assert.equal(afterClear?.reactions_json, null);
   });
+
+  it("extracts Nama Pemesan & auto-records manual order from admin/customer recap without duplicating", async () => {
+    const { extractCustomerNameFromText, syncManualOrderAndNameFromText } = await import(
+      "../dist/whatsapp/manualOrderParser.js"
+    );
+    const { orderRepo } = await import("../dist/database/repositories.js");
+
+    const sampleRecap = [
+      "CS : Anin",
+      "",
+      "Nama Pemesan : Arif budi mas",
+      "Pembayaran : COD",
+      "Jumlah Cup : 2 Cup (197)",
+      "No. Wa: 628811414514",
+      "Alamat Lengkap : RT 006, RW 001, Kelurahan Bojong Pondok Terong, Kecamatan Cipayung, Kota Depok, 16444",
+    ].join("\n");
+
+    assert.equal(extractCustomerNameFromText(sampleRecap), "Arif budi mas");
+
+    const phone = "628811414514";
+    const jid = `${phone}@s.whatsapp.net`;
+    const lead = leadRepo.upsertFromIncoming({ accountId, jid, phone, pushName: "Arif WA" });
+
+    const emitted = [];
+    const mockIo = { emit: (ev, payload) => emitted.push({ ev, payload }) };
+
+    const updated = await syncManualOrderAndNameFromText({
+      accountId,
+      lead,
+      text: sampleRecap,
+      actor: "admin",
+      io: mockIo,
+      detectOrder: true,
+    });
+    assert.equal(updated.custom_name, "Arif budi mas");
+    assert.equal(updated.status, "ORDERED");
+
+    const latestOrder = orderRepo.findLatestForLead(lead.id, lead.phone, accountId);
+    assert.ok(latestOrder);
+    assert.equal(orderRepo.countForLead(lead.id), 1);
+    assert.equal(latestOrder.customer_name, "Arif budi mas");
+    assert.equal(latestOrder.items_summary, "2 Cup (197)");
+    assert.equal(latestOrder.notes, "Pembayaran: COD");
+    assert.equal(emitted.some((e) => e.ev === "order:created"), true);
+
+    // Repeating identical recap within 30 mins must NOT duplicate order
+    await syncManualOrderAndNameFromText({
+      accountId,
+      lead: updated,
+      text: sampleRecap,
+      actor: "customer",
+      io: mockIo,
+      detectOrder: true,
+    });
+    assert.equal(orderRepo.countForLead(lead.id), 1);
+  });
 });
