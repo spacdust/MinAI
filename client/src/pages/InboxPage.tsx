@@ -233,7 +233,7 @@ export function InboxPage({
         if (l.status !== statusFilter) return false;
       } else if (filter === "whitelist") {
         if (l.status !== "WHITELIST") return false;
-      } else if (l.status === "WHITELIST") {
+      } else if (filter !== "groups" && l.status === "WHITELIST") {
         return false;
       }
       if (filter === "need_human" && l.status !== "NEED_HUMAN") {
@@ -267,6 +267,32 @@ export function InboxPage({
       );
     }).sort((a, b) => (b.is_pinned ? 1 : 0) - (a.is_pinned ? 1 : 0));
   }, [leads, search, filter, statusFilter, labelFilterId, crmLeadIdSet, crmPhoneSet]);
+
+  const tabAlertCounts = useMemo(() => {
+    const counts: Partial<Record<InboxFilter, number>> = {};
+    for (const l of leads) {
+      if (!l.last_message_preview) continue;
+      const needsReply = l.last_sender === "customer" || Boolean(l.is_unread);
+      if (!needsReply) continue;
+      if (l.jid.endsWith("@g.us")) {
+        counts.groups = (counts.groups ?? 0) + 1;
+        continue;
+      }
+      if (l.status === "WHITELIST") {
+        counts.whitelist = (counts.whitelist ?? 0) + 1;
+        continue;
+      }
+      if (l.status === "NEED_HUMAN") {
+        counts.need_human = (counts.need_human ?? 0) + 1;
+      }
+      const digits = l.phone.replace(/\D/g, "");
+      const isInCrm = crmLeadIdSet.has(l.id) || Boolean(digits && crmPhoneSet.has(digits));
+      if (isInCrm || l.status === "CRM_NEED_HUMAN") {
+        counts.crm = (counts.crm ?? 0) + 1;
+      }
+    }
+    return counts;
+  }, [leads, crmLeadIdSet, crmPhoneSet]);
 
   useEffect(() => {
     if (focusedLeadId) {
@@ -1030,25 +1056,36 @@ export function InboxPage({
                 { id: "groups", label: "Grup" },
                 { id: "whitelist", label: "Whitelist" },
               ] as const
-            ).map((f) => (
+            ).map((f) => {
+              const alertCount = tabAlertCounts[f.id] ?? 0;
+              return (
               <button
                 key={f.id}
                 type="button"
-                title={f.label}
+                title={alertCount > 0 ? `${f.label} (${alertCount} belum dibalas)` : f.label}
                 onClick={() => {
                   setFilter(f.id);
                   setStatusFilter("ALL");
                 }}
                 className={cn(
-                  "w-full truncate whitespace-nowrap rounded-md px-1 py-1.5 text-center text-[11px] font-medium transition-colors",
+                  "inline-flex w-full items-center justify-center gap-1 whitespace-nowrap rounded-md px-1 py-1.5 text-center text-[11px] font-medium transition-colors",
                   filter === f.id
                     ? "bg-primary text-primary-foreground shadow-xs"
                     : "bg-secondary/80 text-muted-foreground hover:bg-secondary hover:text-foreground"
                 )}
               >
-                {f.label}
+                <span className="truncate">{f.label}</span>
+                {alertCount > 0 && (
+                  <span
+                    className={cn(
+                      "h-1.5 w-1.5 shrink-0 rounded-full",
+                      filter === f.id ? "bg-white" : "bg-rose-500"
+                    )}
+                  />
+                )}
               </button>
-            ))}
+              );
+            })}
           </div>
           <div className={cn("grid gap-1.5", waLabels.length > 0 ? "grid-cols-2" : "grid-cols-1")}>
             <div className="relative">

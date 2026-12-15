@@ -25,6 +25,15 @@ Setiap bug yang sudah diperbaiki wajib dicatat menggunakan format berikut:
 
 ## Daftar Bug Teratasi
 
+### [BUG-061] Chat Grup Menghilang dari Tab `Grup` Setelah Isolasi Status `WHITELIST`
+- **Tanggal Ditemukan / Diperbaiki**: 2026-12-15
+- **Komponen**: `client/pages/InboxPage`
+- **Tingkat Keparahan**: High
+- **Gejala (Symptom)**: Semua obrolan grup (`@g.us`) tiba-tiba hilang dari Kotak Masuk meskipun admin sudah membuka tab **Grup**.
+- **Akar Masalah (Root Cause)**: Obrolan grup disimpan dengan `status = "WHITELIST"`. Saat filter isolasi `WHITELIST` ditambahkan di `filteredLeads` (`else if (l.status === "WHITELIST") return false;`), kondisi tersebut tidak mengecualikan `filter === "groups"`, sehingga seluruh grup ikut tersaring keluar.
+- **Perbaikan (Fix)**: Menambahkan guard `filter !== "groups"` sebelum mengecualikan `status === "WHITELIST"` di `InboxPage.tsx`, sekaligus menambahkan titik notifikasi merah pada tab **Ke Admin**, **CRM**, **Grup**, dan **Whitelist** jika ada chat belum dibalas/belum terbaca.
+- **Status**: Resolved / Verified
+
 ### [BUG-060] Pelanggan Berlabel `Order baru` Langsung Masuk ke Daftar & Tab CRM Sebelum `Order Selesai`
 - **Tanggal Ditemukan / Diperbaiki**: 2026-12-15
 - **Komponen**: `server/database/repos/crmRepo`, `server/database/repos/orderRepo`

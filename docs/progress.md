@@ -53,6 +53,7 @@ Dokumen ini mencatat status pengerjaan aktual dari proyek **MinAI (Admin AI)**.
 ---
 
 ## Catatan Update
+- **2026-12-15 (Fix Tab `Grup` Hilang `[BUG-061]` & Titik Notifikasi Chat Belum Dibalas di Tab)**: Memperbaiki filter `WHITELIST` di `InboxPage.tsx` agar tidak menyaring keluar obrolan `@g.us` pada tab **Grup**, serta menambahkan titik notifikasi merah (`tabAlertCounts`) pada tab **Ke Admin**, **CRM**, **Grup**, dan **Whitelist** saat ada chat belum dibalas/belum terbaca.
 - **2026-12-15 (Ganti Label Tab `Admin` → `Ke Admin` di Kotak Masuk)**: Mengganti label tab kedua dari **Admin** menjadi **Ke Admin** di `InboxPage.tsx` agar artinya jelas (chat yang dialihkan ke Admin / `NEED_HUMAN`) dan tetap muat rapi di grid 4×2.
 - **2026-12-15 (Ganti Label Tab `Semua` → `Pelanggan` di Kotak Masuk)**: Mengganti label tab pertama dari **Semua** menjadi **Pelanggan** di `InboxPage.tsx` agar akurat mencerminkan chat pelanggan/prospek pribadi (terpisah dari tab **Grup** dan **Whitelist**).
 - **2026-12-15 (Dropdown Filter `Semua Status` di Panel Kiri Kotak Masuk)**: Menambahkan dropdown filter **Semua Status** sejajar dengan **Semua Label WA** di `InboxPage.tsx` agar admin dapat langsung menyaring chat berdasarkan seluruh 9 status funnel (`Proses Pesan`, `Tertarik`, `Sudah Pesan`, `Bertanya`, `Chat Baru`, `Riwayat Lama`, `Butuh Admin`, `CRM Butuh Admin`, `Whitelist`) lengkap dengan titik warna dan jumlah chat per status.
