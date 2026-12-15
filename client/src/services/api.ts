@@ -524,8 +524,7 @@ export const api = {
       remoteCommit: string;
       behindCount: number;
       commits: string[];
-      recentCommits: Array<{ hash: string; date: string; message: string }>;
-      changelog: Array<{ title: string; summary: string }>;
+      recentCommits: Array<{ hash: string; date: string; message: string; notes?: string }>;
       updateLogs: Array<{ id: string; ts: string; actor: string; summary: string }>;
       dirtyWorkingTree: boolean;
       checkedAt: string;

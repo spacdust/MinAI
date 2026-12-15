@@ -20,8 +20,7 @@ export interface RemoteUpdateStatus {
   remoteCommit: string;
   behindCount: number;
   commits: string[];
-  recentCommits: Array<{ hash: string; date: string; message: string }>;
-  changelog: Array<{ title: string; summary: string }>;
+  recentCommits: Array<{ hash: string; date: string; message: string; notes?: string }>;
   dirtyWorkingTree: boolean;
   checkedAt: string;
   error?: string;
@@ -40,36 +39,9 @@ async function runGit(args: string[]): Promise<string> {
   return String(stdout ?? "").trim();
 }
 
-function readRecentChangelog(limit = 15): Array<{ title: string; summary: string }> {
-  try {
-    const progressPath = path.join(env.rootDir, "docs", "progress.md");
-    if (!fs.existsSync(progressPath)) return [];
-    const raw = fs.readFileSync(progressPath, "utf8");
-    const marker = "## Catatan Update";
-    const idx = raw.indexOf(marker);
-    if (idx < 0) return [];
-    const lines = raw
-      .slice(idx + marker.length)
-      .split(/\r?\n/)
-      .map((l) => l.trim())
-      .filter((l) => l.startsWith("- **"));
-
-    return lines.slice(0, limit).map((line) => {
-      const m = /^- \*\*([^*]+)\*\*:\s*(.*)$/.exec(line);
-      if (m) {
-        return { title: m[1].trim(), summary: m[2].trim() };
-      }
-      return { title: "Update", summary: line.replace(/^- /, "").trim() };
-    });
-  } catch {
-    return [];
-  }
-}
-
 export async function checkRemoteUpdate(doFetch = true): Promise<RemoteUpdateStatus> {
   const checkedAt = new Date().toISOString();
   const supervised = process.env.MINAI_SUPERVISED === "1";
-  const changelog = readRecentChangelog(15);
 
   if (!fs.existsSync(path.join(env.rootDir, ".git"))) {
     const status: RemoteUpdateStatus = {
@@ -80,7 +52,6 @@ export async function checkRemoteUpdate(doFetch = true): Promise<RemoteUpdateSta
       behindCount: 0,
       commits: [],
       recentCommits: [],
-      changelog,
       dirtyWorkingTree: false,
       checkedAt,
       error: "Folder .git tidak ditemukan",
@@ -98,16 +69,22 @@ export async function checkRemoteUpdate(doFetch = true): Promise<RemoteUpdateSta
     let behindCount = 0;
     let commits: string[] = [];
 
-    let recentCommits: Array<{ hash: string; date: string; message: string }> = [];
+    let recentCommits: Array<{ hash: string; date: string; message: string; notes?: string }> = [];
     try {
-      const logLocal = await runGit(["log", "-n", "12", "--pretty=format:%h|%cs|%s"]);
+      const logLocal = await runGit(["log", "-n", "15", "--pretty=format:%h%x1f%cs%x1f%s%x1f%b%x1e"]);
       recentCommits = logLocal
         ? logLocal
-            .split(/\r?\n/)
+            .split("\x1e")
+            .map((rec) => rec.trim())
             .filter(Boolean)
-            .map((line) => {
-              const [hash = "", date = "", ...rest] = line.split("|");
-              return { hash, date, message: rest.join("|") };
+            .map((rec) => {
+              const [hash = "", date = "", message = "", notes = ""] = rec.split("\x1f");
+              return {
+                hash: hash.trim(),
+                date: date.trim(),
+                message: message.trim(),
+                ...(notes.trim() ? { notes: notes.trim() } : {}),
+              };
             })
         : [];
     } catch {
@@ -137,7 +114,6 @@ export async function checkRemoteUpdate(doFetch = true): Promise<RemoteUpdateSta
       behindCount,
       commits,
       recentCommits,
-      changelog,
       dirtyWorkingTree,
       checkedAt,
     };
@@ -152,7 +128,6 @@ export async function checkRemoteUpdate(doFetch = true): Promise<RemoteUpdateSta
       behindCount: 0,
       commits: [],
       recentCommits: lastStatus?.recentCommits ?? [],
-      changelog,
       dirtyWorkingTree: false,
       checkedAt,
       error: err instanceof Error ? err.message : "Gagal mengecek GitHub",
