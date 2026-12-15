@@ -192,6 +192,8 @@ export function initDatabase(): DatabaseSync {
       media_mime TEXT,
       media_name TEXT,
       tokens_used INTEGER DEFAULT 0,
+      edited_at TEXT,
+      is_deleted INTEGER NOT NULL DEFAULT 0,
       created_at TEXT NOT NULL DEFAULT (datetime('now')),
       FOREIGN KEY (lead_id) REFERENCES leads(id) ON DELETE CASCADE
     );
@@ -285,6 +287,13 @@ export function initDatabase(): DatabaseSync {
   `);
 
   const leadCols = db.prepare(`PRAGMA table_info(leads)`).all() as Array<{ name: string }>;
+  const msgEditCols = db.prepare(`PRAGMA table_info(messages)`).all() as Array<{ name: string }>;
+  if (!msgEditCols.some((c) => c.name === "edited_at")) {
+    db.exec(`ALTER TABLE messages ADD COLUMN edited_at TEXT`);
+  }
+  if (!msgEditCols.some((c) => c.name === "is_deleted")) {
+    db.exec(`ALTER TABLE messages ADD COLUMN is_deleted INTEGER NOT NULL DEFAULT 0`);
+  }
   if (!leadCols.some((c) => c.name === "custom_name")) {
     db.exec(`ALTER TABLE leads ADD COLUMN custom_name TEXT`);
   }

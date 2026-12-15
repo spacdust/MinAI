@@ -2,7 +2,17 @@ import type { Router } from "express";
 import type { Server as SocketIOServer } from "socket.io";
 import { crmRepo, labelRepo, leadRepo, messageRepo, orderRepo, settingsRepo, type LeadStatus, type OrderStatus } from "../../database/repositories.js";
 import { applyAutoLabelRules } from "../../whatsapp/autoLabeler.js";
-import { getWaState, resyncWaLabels, sendWhatsAppImage, sendWhatsAppText, syncAssignChatLabel, syncCreateOrUpdateWaLabel, syncDeleteWaLabel } from "../../whatsapp/client.js";
+import {
+  deleteWhatsAppMessage,
+  editWhatsAppText,
+  getWaState,
+  resyncWaLabels,
+  sendWhatsAppImage,
+  sendWhatsAppText,
+  syncAssignChatLabel,
+  syncCreateOrUpdateWaLabel,
+  syncDeleteWaLabel,
+} from "../../whatsapp/client.js";
 import {
   formatWhatsAppContactName,
   maybeAutoSaveLeadContact,
@@ -516,6 +526,98 @@ export function registerLeadsOrdersRoutes(apiRouter: Router, io: SocketIOServer)
     } catch (err) {
       res.status(500).json({
         error: err instanceof Error ? err.message : "Gagal mengirim pesan WhatsApp",
+      });
+    }
+  });
+
+  apiRouter.patch("/leads/:id/messages/:msgId", async (req, res) => {
+    const leadId = Number(req.params.id);
+    const msgId = Number(req.params.msgId);
+    const { message } = req.body as { message?: string };
+    const text = message?.trim();
+    if (!text) {
+      res.status(400).json({ error: "Isi pesan tidak boleh kosong" });
+      return;
+    }
+
+    const lead = leadRepo.findById(leadId);
+    const msg = messageRepo.findById(msgId);
+    if (!lead || !msg || msg.lead_id !== lead.id) {
+      res.status(404).json({ error: "Pesan tidak ditemukan" });
+      return;
+    }
+    if (msg.is_deleted) {
+      res.status(400).json({ error: "Pesan yang sudah ditarik tidak bisa diedit" });
+      return;
+    }
+    if (msg.sender_type === "customer") {
+      res.status(400).json({ error: "Hanya pesan yang dikirim admin/bot yang bisa diedit" });
+      return;
+    }
+    if (!msg.wa_message_id) {
+      res.status(400).json({ error: "Pesan ini tidak memiliki ID WhatsApp untuk diedit" });
+      return;
+    }
+
+    const accountId = lead.account_id ?? 1;
+    try {
+      await editWhatsAppText(lead.jid, msg.wa_message_id, text, accountId);
+      const updated = messageRepo.updateContent(msg.id, text, true) ?? { ...msg, content: text };
+      io.emit("chat:message_updated", { accountId, leadId: lead.id, message: updated });
+      logActivity({
+        accountId,
+        actor: "admin",
+        category: "chat",
+        action: "edit_message",
+        summary: `Admin mengedit pesan ke ${lead.custom_name || lead.push_name || lead.phone}`,
+        target: lead.phone,
+        detail: text.slice(0, 120),
+      });
+      res.json({ ok: true, message: updated });
+    } catch (err) {
+      res.status(500).json({
+        error: err instanceof Error ? err.message : "Gagal mengedit pesan WhatsApp",
+      });
+    }
+  });
+
+  apiRouter.delete("/leads/:id/messages/:msgId", async (req, res) => {
+    const leadId = Number(req.params.id);
+    const msgId = Number(req.params.msgId);
+    const lead = leadRepo.findById(leadId);
+    const msg = messageRepo.findById(msgId);
+    if (!lead || !msg || msg.lead_id !== lead.id) {
+      res.status(404).json({ error: "Pesan tidak ditemukan" });
+      return;
+    }
+    if (msg.is_deleted) {
+      res.json({ ok: true, message: msg });
+      return;
+    }
+    if (msg.sender_type === "customer") {
+      res.status(400).json({ error: "Hanya pesan yang dikirim admin/bot yang bisa ditarik" });
+      return;
+    }
+
+    const accountId = lead.account_id ?? 1;
+    try {
+      if (msg.wa_message_id) {
+        await deleteWhatsAppMessage(lead.jid, msg.wa_message_id, accountId);
+      }
+      const updated = messageRepo.markDeleted(msg.id) ?? { ...msg, is_deleted: 1 };
+      io.emit("chat:message_updated", { accountId, leadId: lead.id, message: updated });
+      logActivity({
+        accountId,
+        actor: "admin",
+        category: "chat",
+        action: "delete_message",
+        summary: `Admin menarik/menghapus pesan ke ${lead.custom_name || lead.push_name || lead.phone}`,
+        target: lead.phone,
+      });
+      res.json({ ok: true, message: updated });
+    } catch (err) {
+      res.status(500).json({
+        error: err instanceof Error ? err.message : "Gagal menarik pesan WhatsApp",
       });
     }
   });

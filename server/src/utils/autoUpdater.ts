@@ -95,6 +95,22 @@ async function runGit(args: string[]): Promise<string> {
   return String(stdout ?? "").trim();
 }
 
+const IGNORED_DIRTY_FILES = new Set([
+  "package-lock.json",
+  "client/package-lock.json",
+  "server/package-lock.json",
+]);
+
+export function filterBlockingDirtyFiles(porcelainLines: string[]): string[] {
+  return porcelainLines
+    .map((l) => l.trim())
+    .filter(Boolean)
+    .filter((line) => {
+      const filePart = line.replace(/^[MADRCU?!\s]+/, "").trim();
+      return !IGNORED_DIRTY_FILES.has(filePart);
+    });
+}
+
 export async function checkRemoteUpdate(doFetch = true): Promise<RemoteUpdateStatus> {
   const checkedAt = new Date().toISOString();
   const supervised = process.env.MINAI_SUPERVISED === "1";
@@ -161,7 +177,7 @@ export async function checkRemoteUpdate(doFetch = true): Promise<RemoteUpdateSta
     }
 
     const porcelain = await runGit(["status", "--porcelain", "--untracked-files=no"]);
-    const dirtyFiles = porcelain ? porcelain.split(/\r?\n/).map((l) => l.trim()).filter(Boolean) : [];
+    const dirtyFiles = porcelain ? filterBlockingDirtyFiles(porcelain.split(/\r?\n/)) : [];
     const dirtyWorkingTree = dirtyFiles.length > 0;
 
     if (doFetch) {

@@ -172,6 +172,15 @@ export const api = {
       method: "PATCH",
       body: JSON.stringify({ name }),
     }),
+  editLeadMessage: (leadId: number, msgId: number, message: string) =>
+    requestJson<{ ok: boolean; message: Message }>(`/api/leads/${leadId}/messages/${msgId}`, {
+      method: "PATCH",
+      body: JSON.stringify({ message }),
+    }),
+  deleteLeadMessage: (leadId: number, msgId: number) =>
+    requestJson<{ ok: boolean; message: Message }>(`/api/leads/${leadId}/messages/${msgId}`, {
+      method: "DELETE",
+    }),
   getLeadProfile: (leadId: number) =>
     requestJson<{ lead: Lead; orders: Order[]; messageCount: number }>(
       `/api/leads/${leadId}/profile`

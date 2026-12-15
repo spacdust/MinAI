@@ -530,6 +530,19 @@ describe("MinAI Boundary & Invariant Test Suite (BUG-001 to BUG-056)", () => {
       }),
       false
     );
+    assert.deepEqual(
+      autoUpdaterMod.filterBlockingDirtyFiles([
+        " M package-lock.json",
+        " M client/package-lock.json",
+        " M server/package-lock.json",
+      ]),
+      [],
+      "Lockfile drift from npm install must not block auto-update"
+    );
+    assert.deepEqual(
+      autoUpdaterMod.filterBlockingDirtyFiles([" M package-lock.json", " M server/src/index.ts"]),
+      ["M server/src/index.ts"]
+    );
   });
 
   it("ingests offline messages (upsertType='append') into existing inbox chronologically without AI blast ([BUG-059])", async () => {
@@ -566,5 +579,70 @@ describe("MinAI Boundary & Invariant Test Suite (BUG-001 to BUG-056)", () => {
       "Offline append message must be saved into existing inbox"
     );
     assert.equal(processorCalled, false, "Stale (>15m) offline append message must NOT trigger AI auto-reply blast");
+  });
+
+  it("syncs 2-way message edit and revoke (protocolMessage 14 & 0) and excludes deleted messages from AI context", async () => {
+    const phone = "628999000666";
+    const jid = `${phone}@s.whatsapp.net`;
+    const lead = leadRepo.upsertFromIncoming({ accountId, jid, phone, pushName: "Edit Revoke Test" });
+    const msg = messageRepo.create({
+      accountId,
+      leadId: lead.id,
+      waMessageId: "wa-edit-revoke-1",
+      senderType: "admin",
+      content: "Harga awal Rp 100.000",
+    });
+
+    const emitted = [];
+    const mockIo = { emit: (ev, payload) => emitted.push({ ev, payload }) };
+
+    // Simulate WA protocolMessage type 14 (MESSAGE_EDIT)
+    await msgHandlerMod.handleIncomingMessages(
+      [
+        {
+          key: { id: "proto-edit-1", remoteJid: jid, fromMe: true },
+          message: {
+            protocolMessage: {
+              type: 14,
+              key: { id: "wa-edit-revoke-1", remoteJid: jid, fromMe: true },
+              editedMessage: { conversation: "Harga revisi Rp 95.000" },
+            },
+          },
+        },
+      ],
+      mockIo,
+      accountId
+    );
+    const afterEdit = messageRepo.findById(msg.id);
+    assert.equal(afterEdit?.content, "Harga revisi Rp 95.000");
+    assert.ok(afterEdit?.edited_at);
+    assert.equal(
+      emitted.some((e) => e.ev === "chat:message_updated" && e.payload.message.id === msg.id),
+      true
+    );
+
+    // Simulate WA protocolMessage type 0 (REVOKE)
+    await msgHandlerMod.handleIncomingMessages(
+      [
+        {
+          key: { id: "proto-revoke-1", remoteJid: jid, fromMe: true },
+          message: {
+            protocolMessage: {
+              type: 0,
+              key: { id: "wa-edit-revoke-1", remoteJid: jid, fromMe: true },
+            },
+          },
+        },
+      ],
+      mockIo,
+      accountId
+    );
+    const afterRevoke = messageRepo.findById(msg.id);
+    assert.equal(afterRevoke?.is_deleted, 1);
+    assert.equal(
+      messageRepo.getRecentForContext(lead.id, 10).some((m) => m.id === msg.id),
+      false,
+      "Revoked message must be excluded from AI context"
+    );
   });
 });

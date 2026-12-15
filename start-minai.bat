@@ -68,6 +68,7 @@ if not exist ".git" (
 
 echo [1/4] Mengecek update terbaru dari GitHub...
 for /f "delims=" %%H in ('git rev-parse --short HEAD 2^>nul') do set "OLD_HEAD=%%H"
+git checkout -- package-lock.json client/package-lock.json server/package-lock.json >nul 2>nul
 git pull --ff-only
 if errorlevel 1 (
   echo [PERINGATAN] Gagal pull otomatis ^(offline atau ada perubahan lokal^).
@@ -102,6 +103,7 @@ if "!NEED_INSTALL!"=="1" (
     echo [ERROR] Gagal install dependensi!
     goto :rollback_or_exit
   )
+  git checkout -- package-lock.json client/package-lock.json server/package-lock.json >nul 2>nul
   echo [OK] Dependensi selesai diinstall.
 ) else (
   echo [2/4] Dependensi sudah siap.

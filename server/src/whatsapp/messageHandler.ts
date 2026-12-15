@@ -252,6 +252,37 @@ export async function handleIncomingMessages(
     const rawJid = msg.key.remoteJid;
     if (!isPrivateUserJid(rawJid)) continue;
     const jid = normalizeDeviceJid(rawJid);
+
+    // Handle protocolMessage (REVOKE = 0 / MESSAGE_EDIT = 14) for 2-way WA sync
+    const protoMsg = msg.message?.protocolMessage;
+    if (protoMsg) {
+      const targetId = protoMsg.key?.id;
+      if (targetId && protoMsg.type === 0) {
+        const updated = messageRepo.markDeletedByWaId(targetId, accountId);
+        if (updated) {
+          io.emit("chat:message_updated", { accountId, leadId: updated.lead_id, message: updated });
+        }
+        continue;
+      }
+      if (targetId && protoMsg.type === 14 && protoMsg.editedMessage) {
+        const editedInner = protoMsg.editedMessage;
+        const newText = (
+          editedInner.conversation ??
+          editedInner.extendedTextMessage?.text ??
+          editedInner.imageMessage?.caption ??
+          editedInner.videoMessage?.caption ??
+          ""
+        ).trim();
+        if (newText) {
+          const updated = messageRepo.updateContentByWaId(targetId, accountId, newText);
+          if (updated) {
+            io.emit("chat:message_updated", { accountId, leadId: updated.lead_id, message: updated });
+          }
+        }
+        continue;
+      }
+    }
+
     const keyAny = msg.key as { remoteJidAlt?: string; senderPn?: string } | undefined;
     const altPnJid = keyAny?.remoteJidAlt || keyAny?.senderPn || null;
     const rawTs = Number((msg as { messageTimestamp?: unknown }).messageTimestamp ?? 0);

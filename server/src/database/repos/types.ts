@@ -67,6 +67,8 @@ export interface Message {
   media_mime: string | null;
   media_name: string | null;
   tokens_used: number;
+  edited_at?: string | null;
+  is_deleted?: number;
   created_at: string;
 }
 

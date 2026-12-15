@@ -6,7 +6,7 @@ import { Input } from "@/components/ui/input";
 import { useToast } from "@/components/ui/toast";
 import { getSocket } from "@/lib/socket";
 import { cn } from "@/lib/utils";
-import { api } from "@/services/api";
+import { api, getActiveAccountId } from "@/services/api";
 import type { Lead, Message } from "@/types";
 import { formatChatDateDivider, getChatDateKey, SENDER_LABELS } from "@/utils/labels";
 
@@ -72,10 +72,18 @@ export function ChatQuickDrawer({ leadId, onClose, onOpenInInbox }: ChatQuickDra
       }
     };
 
+    const onMessageUpdated = (payload?: { accountId?: number; leadId?: number; message?: Message }) => {
+      if (!payload?.message || payload.leadId !== leadId) return;
+      if (payload.accountId !== undefined && payload.accountId !== getActiveAccountId()) return;
+      setMessages((prev) => prev.map((m) => (m.id === payload.message!.id ? payload.message! : m)));
+    };
+
     socket.on("chat:message", onChatMessage);
+    socket.on("chat:message_updated", onMessageUpdated);
     socket.on("lead:updated", onLeadUpdated);
     return () => {
       socket.off("chat:message", onChatMessage);
+      socket.off("chat:message_updated", onMessageUpdated);
       socket.off("lead:updated", onLeadUpdated);
     };
   }, [leadId, toast]);
@@ -203,20 +211,25 @@ export function ChatQuickDrawer({ leadId, onClose, onOpenInInbox }: ChatQuickDra
                     <div className="mb-0.5 flex items-center justify-between gap-2 text-[10px] opacity-75">
                       <span>{SENDER_LABELS[m.sender_type] ?? m.sender_type}</span>
                       <span>
+                        {m.edited_at && !m.is_deleted ? "diedit · " : ""}
                         {new Date(`${m.created_at}Z`).toLocaleTimeString("id-ID", {
                           hour: "2-digit",
                           minute: "2-digit",
                         })}
                       </span>
                     </div>
-                    {m.media_url && m.message_type === "image" && (
+                    {m.media_url && m.message_type === "image" && !m.is_deleted && (
                       <img
                         src={m.media_url}
                         alt="Media"
                         className="mb-1.5 max-h-48 rounded border border-white/10 object-cover"
                       />
                     )}
-                    <p className="whitespace-pre-wrap break-words leading-relaxed">{m.content}</p>
+                    {m.is_deleted ? (
+                      <p className="italic opacity-75">🚫 Pesan ini telah ditarik</p>
+                    ) : (
+                      <p className="whitespace-pre-wrap break-words leading-relaxed">{m.content}</p>
+                    )}
                   </div>
                   </div>
                 </div>

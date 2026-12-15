@@ -501,6 +501,51 @@ export async function startWhatsApp(
       );
     });
 
+    socket.ev.on("messages.update", async (updates) => {
+      if (rt.sock !== socket) return;
+      for (const item of updates) {
+        const waMsgId = item.key?.id;
+        if (!waMsgId) continue;
+        const upd = item.update as {
+          messageStubType?: number | null;
+          message?: proto.IMessage | null;
+        };
+
+        const protoMsg = upd.message?.protocolMessage;
+        const isRevoked =
+          upd.messageStubType === proto.WebMessageInfo.StubType.REVOKE ||
+          protoMsg?.type === proto.Message.ProtocolMessage.Type.REVOKE;
+
+        if (isRevoked) {
+          const targetId = protoMsg?.key?.id || waMsgId;
+          const updated = messageRepo.markDeletedByWaId(targetId, accountId);
+          if (updated) {
+            io.emit("chat:message_updated", { accountId, leadId: updated.lead_id, message: updated });
+          }
+          continue;
+        }
+
+        const editedInner =
+          upd.message?.editedMessage?.message ?? protoMsg?.editedMessage;
+        if (editedInner) {
+          const newText = (
+            editedInner.conversation ??
+            editedInner.extendedTextMessage?.text ??
+            editedInner.imageMessage?.caption ??
+            editedInner.videoMessage?.caption ??
+            ""
+          ).trim();
+          if (newText) {
+            const targetId = protoMsg?.key?.id || waMsgId;
+            const updated = messageRepo.updateContentByWaId(targetId, accountId, newText);
+            if (updated) {
+              io.emit("chat:message_updated", { accountId, leadId: updated.lead_id, message: updated });
+            }
+          }
+        }
+      }
+    });
+
     const toSqliteUtc = (ts: unknown): string | null => {
       const sec = Number(ts ?? 0);
       if (!Number.isFinite(sec) || sec <= 0) return null;
@@ -883,6 +928,44 @@ export async function sendWhatsAppText(
   const msgId = sent?.key?.id ?? null;
   markSentByBot(msgId, accountId);
   return msgId;
+}
+
+export async function editWhatsAppText(
+  jid: string,
+  waMessageId: string,
+  newText: string,
+  accountId = 1
+): Promise<void> {
+  const rt = getRuntime(accountId);
+  if (!rt.sock || rt.state.status !== "connected") {
+    throw new Error("WhatsApp belum terhubung");
+  }
+  await rt.sock.sendMessage(jid, {
+    text: newText,
+    edit: {
+      remoteJid: jid,
+      fromMe: true,
+      id: waMessageId,
+    },
+  });
+}
+
+export async function deleteWhatsAppMessage(
+  jid: string,
+  waMessageId: string,
+  accountId = 1
+): Promise<void> {
+  const rt = getRuntime(accountId);
+  if (!rt.sock || rt.state.status !== "connected") {
+    throw new Error("WhatsApp belum terhubung");
+  }
+  await rt.sock.sendMessage(jid, {
+    delete: {
+      remoteJid: jid,
+      fromMe: true,
+      id: waMessageId,
+    },
+  });
 }
 
 export async function sendWhatsAppImage(

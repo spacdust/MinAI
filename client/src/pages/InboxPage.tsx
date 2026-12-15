@@ -30,11 +30,13 @@ import {
   VideoOff,
   X,
 } from "lucide-react";
+import { EmojiPickerPopover } from "@/components/inbox/EmojiPickerPopover";
 import { InboxModals } from "@/components/inbox/InboxModals";
 import { LabelsModal } from "@/components/LabelsModal";
 import { LeadAvatar } from "@/components/LeadAvatar";
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
+import { ConfirmDialog } from "@/components/ui/confirm-dialog";
 import { Input } from "@/components/ui/input";
 import { useToast } from "@/components/ui/toast";
 import { getSocket } from "@/lib/socket";
@@ -117,6 +119,11 @@ export function InboxPage({
   const [labelFilterId, setLabelFilterId] = useState<string>("ALL");
   const [labelFilterDropdownOpen, setLabelFilterDropdownOpen] = useState(false);
   const [replyText, setReplyText] = useState("");
+  const replyInputRef = useRef<HTMLInputElement | null>(null);
+  const [editingMessage, setEditingMessage] = useState<{ id: number; content: string } | null>(null);
+  const [savingEdit, setSavingEdit] = useState(false);
+  const [confirmDeleteMsg, setConfirmDeleteMsg] = useState<Message | null>(null);
+  const [deletingMsg, setDeletingMsg] = useState(false);
   const [sending, setSending] = useState(false);
 
   const [editingName, setEditingName] = useState(false);
@@ -285,12 +292,29 @@ export function InboxPage({
       setMessagesLeadId(null);
       setSelectedLeadId(null);
     };
+    const onMessageUpdated = (payload?: { accountId?: number; leadId?: number; message?: Message }) => {
+      if (!payload?.message || payload.leadId === undefined) return;
+      if (payload.accountId !== undefined && payload.accountId !== getActiveAccountId()) return;
+      const updated = payload.message;
+      const cached = messagesCacheRef.current.get(payload.leadId);
+      if (cached) {
+        messagesCacheRef.current.set(
+          payload.leadId,
+          cached.map((m) => (m.id === updated.id ? updated : m))
+        );
+      }
+      if (payload.leadId === selectedLeadId) {
+        setMessages((prev) => prev.map((m) => (m.id === updated.id ? updated : m)));
+      }
+    };
     socket.on("connect", onReconnect);
     socket.on("data:cleared", onDataCleared);
+    socket.on("chat:message_updated", onMessageUpdated);
     return () => {
       cancelled = true;
       socket.off("connect", onReconnect);
       socket.off("data:cleared", onDataCleared);
+      socket.off("chat:message_updated", onMessageUpdated);
     };
   }, [selectedLeadId, toast]);
 
@@ -1247,12 +1271,40 @@ export function InboxPage({
 
                 const isCustomer = m.sender_type === "customer";
                 const msgType = m.message_type ?? "text";
+                const isDeletedMsg = Boolean(m.is_deleted);
+                const canEditMsg = !isCustomer && !isDeletedMsg && msgType === "text" && Boolean(m.wa_message_id);
+                const canDeleteMsg = !isCustomer && !isDeletedMsg;
+                const isEditingThis = editingMessage?.id === m.id;
                 return (
                   <div key={m.id} className="space-y-2">
                     {dateDividerEl}
                     <div
-                      className={cn("flex", isCustomer ? "justify-start" : "justify-end")}
+                      className={cn("group flex items-end gap-1.5", isCustomer ? "justify-start" : "justify-end")}
                     >
+                      {(canEditMsg || canDeleteMsg) && !isEditingThis && (
+                        <div className="flex shrink-0 items-center gap-0.5 opacity-0 transition-opacity group-hover:opacity-100 focus-within:opacity-100">
+                          {canEditMsg && (
+                            <button
+                              type="button"
+                              title="Edit pesan"
+                              onClick={() => setEditingMessage({ id: m.id, content: m.content })}
+                              className="inline-flex h-6 w-6 items-center justify-center rounded-md text-muted-foreground hover:bg-accent hover:text-foreground"
+                            >
+                              <Pencil className="h-3 w-3" />
+                            </button>
+                          )}
+                          {canDeleteMsg && (
+                            <button
+                              type="button"
+                              title="Tarik / hapus pesan untuk semua"
+                              onClick={() => setConfirmDeleteMsg(m)}
+                              className="inline-flex h-6 w-6 items-center justify-center rounded-md text-muted-foreground hover:bg-destructive/15 hover:text-destructive"
+                            >
+                              <Trash2 className="h-3 w-3" />
+                            </button>
+                          )}
+                        </div>
+                      )}
                     <div
                       className={cn(
                         "max-w-[75%] rounded-2xl px-3.5 py-2 text-sm shadow-2xs",
@@ -1269,8 +1321,77 @@ export function InboxPage({
                           {m.sender_type === "admin" && <User className="h-3 w-3" />}
                           {SENDER_LABELS[m.sender_type]}
                         </span>
-                        <span>{formatTime(m.created_at)}</span>
+                        <span>
+                          {m.edited_at && !isDeletedMsg ? "diedit · " : ""}
+                          {formatTime(m.created_at)}
+                        </span>
                       </div>
+
+                      {isDeletedMsg ? (
+                        <p className="italic opacity-75">🚫 Pesan ini telah ditarik</p>
+                      ) : isEditingThis ? (
+                        <form
+                          className="space-y-2"
+                          onSubmit={async (e) => {
+                            e.preventDefault();
+                            if (!selectedLead || !editingMessage?.content.trim() || savingEdit) return;
+                            setSavingEdit(true);
+                            try {
+                              const res = await api.editLeadMessage(
+                                selectedLead.id,
+                                m.id,
+                                editingMessage.content.trim()
+                              );
+                              setMessages((prev) =>
+                                prev.map((item) => (item.id === res.message.id ? res.message : item))
+                              );
+                              setEditingMessage(null);
+                              toast({ type: "success", title: "Pesan diperbarui" });
+                            } catch (err) {
+                              toast({
+                                type: "error",
+                                title: "Gagal mengedit pesan",
+                                description: err instanceof Error ? err.message : undefined,
+                              });
+                            } finally {
+                              setSavingEdit(false);
+                            }
+                          }}
+                        >
+                          <input
+                            type="text"
+                            autoFocus
+                            value={editingMessage.content}
+                            onChange={(e) =>
+                              setEditingMessage((prev) =>
+                                prev ? { ...prev, content: e.target.value } : prev
+                              )
+                            }
+                            onKeyDown={(e) => {
+                              if (e.key === "Escape") setEditingMessage(null);
+                            }}
+                            className="w-full rounded-md border border-white/25 bg-black/20 px-2.5 py-1 text-xs text-inherit outline-none focus:border-white/60"
+                          />
+                          <div className="flex justify-end gap-1.5">
+                            <button
+                              type="button"
+                              disabled={savingEdit}
+                              onClick={() => setEditingMessage(null)}
+                              className="rounded px-2 py-0.5 text-[11px] opacity-80 hover:bg-black/20"
+                            >
+                              Batal
+                            </button>
+                            <button
+                              type="submit"
+                              disabled={savingEdit || !editingMessage.content.trim()}
+                              className="rounded bg-white/20 px-2.5 py-0.5 text-[11px] font-medium hover:bg-white/30 disabled:opacity-50"
+                            >
+                              {savingEdit ? "Menyimpan..." : "Simpan"}
+                            </button>
+                          </div>
+                        </form>
+                      ) : (
+                        <>
 
                       {(msgType === "image" ||
                         (msgType === "sticker" && !m.media_url?.endsWith(".was"))) &&
@@ -1338,6 +1459,8 @@ export function InboxPage({
                           !m.media_url.endsWith(".was")
                         )) && (
                         <p className="whitespace-pre-wrap break-words leading-relaxed">{m.content}</p>
+                      )}
+                        </>
                       )}
                     </div>
                     </div>
@@ -1429,7 +1552,27 @@ export function InboxPage({
               >
                 <ImagePlus className="h-4 w-4" />
               </Button>
+              <EmojiPickerPopover
+                disabled={sending}
+                onSelectEmoji={(emoji) => {
+                  const el = replyInputRef.current;
+                  if (el && typeof el.selectionStart === "number") {
+                    const start = el.selectionStart;
+                    const end = el.selectionEnd ?? start;
+                    const nextVal = `${replyText.slice(0, start)}${emoji}${replyText.slice(end)}`;
+                    setReplyText(nextVal);
+                    requestAnimationFrame(() => {
+                      el.focus();
+                      const pos = start + emoji.length;
+                      el.setSelectionRange(pos, pos);
+                    });
+                  } else {
+                    setReplyText((prev) => `${prev}${emoji}`);
+                  }
+                }}
+              />
               <Input
+                ref={replyInputRef}
                 value={replyText}
                 onChange={(e) => setReplyText(e.target.value)}
                 onPaste={(e) => {
@@ -1461,6 +1604,36 @@ export function InboxPage({
         open={labelsModalOpen}
         onClose={() => setLabelsModalOpen(false)}
         labels={waLabels}
+      />
+
+      <ConfirmDialog
+        open={Boolean(confirmDeleteMsg)}
+        title="Tarik Pesan untuk Semua?"
+        description="Pesan ini akan ditarik/dihapus dari chat WhatsApp pelanggan maupun riwayat Kotak Masuk aplikasi."
+        confirmLabel="Ya, Tarik Pesan"
+        variant="danger"
+        loading={deletingMsg}
+        onCancel={() => setConfirmDeleteMsg(null)}
+        onConfirm={async () => {
+          if (!selectedLead || !confirmDeleteMsg) return;
+          setDeletingMsg(true);
+          try {
+            const res = await api.deleteLeadMessage(selectedLead.id, confirmDeleteMsg.id);
+            setMessages((prev) =>
+              prev.map((item) => (item.id === res.message.id ? res.message : item))
+            );
+            setConfirmDeleteMsg(null);
+            toast({ type: "success", title: "Pesan ditarik" });
+          } catch (err) {
+            toast({
+              type: "error",
+              title: "Gagal menarik pesan",
+              description: err instanceof Error ? err.message : undefined,
+            });
+          } finally {
+            setDeletingMsg(false);
+          }
+        }}
       />
 
       <InboxModals

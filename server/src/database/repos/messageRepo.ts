@@ -73,6 +73,10 @@ export const messageRepo = {
       .get(Number(result.lastInsertRowid)) as unknown as Message;
   },
 
+  findById(id: number): Message | undefined {
+    return getDb().prepare(`SELECT * FROM messages WHERE id = ?`).get(id) as Message | undefined;
+  },
+
   listByLeadId(leadId: number, limit = 150): Message[] {
     const rows = getDb()
       .prepare(`SELECT * FROM messages WHERE lead_id = ? ORDER BY created_at DESC, id DESC LIMIT ?`)
@@ -82,7 +86,9 @@ export const messageRepo = {
 
   getRecentForContext(leadId: number, limit = 14): Message[] {
     const rows = getDb()
-      .prepare(`SELECT * FROM messages WHERE lead_id = ? ORDER BY created_at DESC, id DESC LIMIT ?`)
+      .prepare(
+        `SELECT * FROM messages WHERE lead_id = ? AND is_deleted = 0 ORDER BY created_at DESC, id DESC LIMIT ?`
+      )
       .all(leadId, limit) as unknown as Message[];
     return rows.reverse();
   },
@@ -114,9 +120,36 @@ export const messageRepo = {
       .get(waMessageId) as Message | undefined;
   },
 
-  updateContent(id: number, content: string): Message | undefined {
+  updateContent(id: number, content: string, markEdited = false): Message | undefined {
     const db = getDb();
-    db.prepare(`UPDATE messages SET content = ? WHERE id = ?`).run(content, id);
+    if (markEdited) {
+      db.prepare(`UPDATE messages SET content = ?, edited_at = datetime('now') WHERE id = ?`).run(
+        content,
+        id
+      );
+    } else {
+      db.prepare(`UPDATE messages SET content = ? WHERE id = ?`).run(content, id);
+    }
     return db.prepare(`SELECT * FROM messages WHERE id = ?`).get(id) as Message | undefined;
+  },
+
+  markDeleted(id: number): Message | undefined {
+    const db = getDb();
+    db.prepare(
+      `UPDATE messages SET is_deleted = 1, content = 'Pesan ini telah ditarik', media_url = NULL WHERE id = ?`
+    ).run(id);
+    return db.prepare(`SELECT * FROM messages WHERE id = ?`).get(id) as Message | undefined;
+  },
+
+  updateContentByWaId(waMessageId: string, accountId: number, content: string): Message | undefined {
+    const existing = this.findByWaMessageId(waMessageId, accountId);
+    if (!existing) return undefined;
+    return this.updateContent(existing.id, content, true);
+  },
+
+  markDeletedByWaId(waMessageId: string, accountId: number): Message | undefined {
+    const existing = this.findByWaMessageId(waMessageId, accountId);
+    if (!existing) return undefined;
+    return this.markDeleted(existing.id);
   },
 };
