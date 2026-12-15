@@ -199,6 +199,8 @@ export function initDatabase(): DatabaseSync {
       quoted_wa_message_id TEXT,
       quoted_sender TEXT,
       quoted_content TEXT,
+      wa_ack INTEGER NOT NULL DEFAULT 0,
+      reactions_json TEXT,
       created_at TEXT NOT NULL DEFAULT (datetime('now')),
       FOREIGN KEY (lead_id) REFERENCES leads(id) ON DELETE CASCADE
     );
@@ -307,6 +309,12 @@ export function initDatabase(): DatabaseSync {
   }
   if (!msgEditCols.some((c) => c.name === "quoted_content")) {
     db.exec(`ALTER TABLE messages ADD COLUMN quoted_content TEXT`);
+  }
+  if (!msgEditCols.some((c) => c.name === "wa_ack")) {
+    db.exec(`ALTER TABLE messages ADD COLUMN wa_ack INTEGER NOT NULL DEFAULT 0`);
+  }
+  if (!msgEditCols.some((c) => c.name === "reactions_json")) {
+    db.exec(`ALTER TABLE messages ADD COLUMN reactions_json TEXT`);
   }
   if (!leadCols.some((c) => c.name === "custom_name")) {
     db.exec(`ALTER TABLE leads ADD COLUMN custom_name TEXT`);

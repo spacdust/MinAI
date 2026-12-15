@@ -509,6 +509,7 @@ export async function startWhatsApp(
         const upd = item.update as {
           messageStubType?: number | null;
           message?: proto.IMessage | null;
+          status?: number | null;
         };
 
         const protoMsg = upd.message?.protocolMessage;
@@ -543,7 +544,37 @@ export async function startWhatsApp(
             }
           }
         }
+
+        if (typeof upd.status === "number") {
+          const mappedAck =
+            upd.status >= 4 ? 3 : upd.status === 3 ? 2 : upd.status === 2 ? 1 : 0;
+          if (mappedAck > 0) {
+            const updated = messageRepo.updateAckByWaId(waMsgId, accountId, mappedAck);
+            if (updated) {
+              io.emit("chat:message_updated", { accountId, leadId: updated.lead_id, message: updated });
+            }
+          }
+        }
       }
+    });
+
+    socket.ev.on("presence.update", ({ id, presences }) => {
+      if (rt.sock !== socket || !id || !isPrivateUserJid(id)) return;
+      const values = Object.values(presences ?? {});
+      if (values.length === 0) return;
+      const latest = values[0]?.lastKnownPresence;
+      const phone = extractPhoneFromJid(id);
+      const lead =
+        leadRepo.findByJid(id, accountId) ??
+        (phone ? leadRepo.findByPhone(phone, accountId) : undefined);
+      if (!lead) return;
+      io.emit("chat:presence", {
+        accountId,
+        leadId: lead.id,
+        jid: id,
+        isTyping: latest === "composing",
+        isRecording: latest === "recording",
+      });
     });
 
     const toSqliteUtc = (ts: unknown): string | null => {
@@ -1015,6 +1046,58 @@ export async function sendWhatsAppImage(
   const msgId = sent?.key?.id ?? null;
   markSentByBot(msgId, accountId);
   return msgId;
+}
+
+export async function sendWhatsAppDocument(
+  jid: string,
+  fileBuffer: Buffer,
+  fileName: string,
+  mimeType: string,
+  caption?: string,
+  accountId = 1,
+  quoted?: QuotedMessageRef
+): Promise<string | null> {
+  const rt = getRuntime(accountId);
+  if (!rt.sock || rt.state.status !== "connected") {
+    throw new Error("WhatsApp belum terhubung");
+  }
+
+  const sent = await rt.sock.sendMessage(
+    jid,
+    {
+      document: fileBuffer,
+      mimetype: mimeType || "application/octet-stream",
+      fileName: fileName || "dokumen",
+      caption: caption?.trim() || undefined,
+    },
+    quoted ? { quoted: buildQuotedPayload(jid, quoted) } : undefined
+  );
+  const msgId = sent?.key?.id ?? null;
+  markSentByBot(msgId, accountId);
+  return msgId;
+}
+
+export async function sendWhatsAppReaction(
+  jid: string,
+  targetWaMessageId: string,
+  targetFromMe: boolean,
+  emoji: string,
+  accountId = 1
+): Promise<void> {
+  const rt = getRuntime(accountId);
+  if (!rt.sock || rt.state.status !== "connected") {
+    throw new Error("WhatsApp belum terhubung");
+  }
+  await rt.sock.sendMessage(jid, {
+    react: {
+      text: emoji,
+      key: {
+        remoteJid: jid,
+        fromMe: targetFromMe,
+        id: targetWaMessageId,
+      },
+    },
+  });
 }
 
 export async function logoutWhatsApp(accountId = 1): Promise<void> {

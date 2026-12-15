@@ -841,4 +841,52 @@ describe("MinAI Boundary & Invariant Test Suite (BUG-001 to BUG-056)", () => {
     );
     assert.equal(messageRepo.searchGlobal(accountId + 1, "50%").length, 0);
   });
+
+  it("tracks monotonic wa_ack status and 2-way reactionMessage updates", async () => {
+    const phone = "628999000999";
+    const jid = `${phone}@s.whatsapp.net`;
+    const lead = leadRepo.upsertFromIncoming({ accountId, jid, phone, pushName: "Ack React Lead" });
+    const msg = messageRepo.create({
+      accountId,
+      leadId: lead.id,
+      waMessageId: "wa-ack-react-1",
+      senderType: "admin",
+      content: "Pesanan siap dikirim ya kak",
+    });
+
+    // Monotonic ack: 1 -> 3 -> 2 must stay 3
+    messageRepo.updateAckByWaId("wa-ack-react-1", accountId, 1);
+    messageRepo.updateAckByWaId("wa-ack-react-1", accountId, 3);
+    const afterRegress = messageRepo.updateAckByWaId("wa-ack-react-1", accountId, 2);
+    assert.equal(afterRegress?.wa_ack, 3, "wa_ack must never regress from read (3) to delivered (2)");
+
+    // Incoming reactionMessage from customer + removal
+    const emitted = [];
+    const mockIo = { emit: (ev, payload) => emitted.push({ ev, payload }) };
+    await msgHandlerMod.handleIncomingMessages(
+      [
+        {
+          key: { id: "wa-react-evt-1", remoteJid: jid, fromMe: false },
+          message: {
+            reactionMessage: {
+              key: { id: "wa-ack-react-1", remoteJid: jid, fromMe: true },
+              text: "❤️",
+            },
+          },
+        },
+      ],
+      mockIo,
+      accountId
+    );
+    const afterReact = messageRepo.findById(msg.id);
+    assert.ok(afterReact?.reactions_json?.includes("❤️"));
+    assert.equal(
+      emitted.some((e) => e.ev === "chat:message_updated" && e.payload.message.id === msg.id),
+      true
+    );
+
+    // Empty reaction removes the actor's reaction
+    const afterClear = messageRepo.upsertReactionByWaId("wa-ack-react-1", accountId, jid, "");
+    assert.equal(afterClear?.reactions_json, null);
+  });
 });

@@ -141,6 +141,8 @@ export interface Message {
   quoted_wa_message_id?: string | null;
   quoted_sender?: string | null;
   quoted_content?: string | null;
+  wa_ack?: number;
+  reactions_json?: string | null;
   created_at: string;
 }
 

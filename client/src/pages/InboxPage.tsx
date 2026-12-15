@@ -6,6 +6,7 @@ import {
   ArrowLeft,
   Bot,
   Check,
+  CheckCheck,
   ChevronDown,
   ChevronUp,
   Download,
@@ -14,6 +15,7 @@ import {
   MailOpen,
   MessageSquare,
   MoreVertical,
+  Paperclip,
   Pause,
   Pencil,
   PhoneCall,
@@ -26,6 +28,7 @@ import {
   Reply,
   Search,
   Send,
+  SmilePlus,
   Tag,
   Trash2,
   User,
@@ -146,6 +149,12 @@ export function InboxPage({
   const [inChatSearchQuery, setInChatSearchQuery] = useState("");
   const [inChatMatchIdx, setInChatMatchIdx] = useState(0);
   const inChatSearchInputRef = useRef<HTMLInputElement | null>(null);
+  const [typingStatus, setTypingStatus] = useState<{ leadId: number; text: string } | null>(null);
+  const typingTimerRef = useRef<number | null>(null);
+  const [reactingMsgId, setReactingMsgId] = useState<number | null>(null);
+  const [pendingDocFile, setPendingDocFile] = useState<File | null>(null);
+  const [docCaption, setDocCaption] = useState("");
+  const docInputRef = useRef<HTMLInputElement | null>(null);
   const [globalMsgResults, setGlobalMsgResults] = useState<
     Awaited<ReturnType<typeof api.searchMessages>>["results"]
   >([]);
@@ -351,16 +360,37 @@ export function InboxPage({
         setQuickReplies(parseQuickReplies(payload.settings.quick_replies_json));
       }
     };
+    const onPresence = (payload?: {
+      accountId?: number;
+      leadId?: number;
+      isTyping?: boolean;
+      isRecording?: boolean;
+    }) => {
+      if (!payload || payload.leadId !== selectedLeadId) return;
+      if (payload.accountId !== undefined && payload.accountId !== getActiveAccountId()) return;
+      if (typingTimerRef.current) window.clearTimeout(typingTimerRef.current);
+      if (payload.isTyping || payload.isRecording) {
+        setTypingStatus({
+          leadId: payload.leadId,
+          text: payload.isRecording ? "merekam suara..." : "sedang mengetik...",
+        });
+        typingTimerRef.current = window.setTimeout(() => setTypingStatus(null), 8000);
+      } else {
+        setTypingStatus(null);
+      }
+    };
     socket.on("connect", onReconnect);
     socket.on("data:cleared", onDataCleared);
     socket.on("chat:message_updated", onMessageUpdated);
     socket.on("settings:updated", onSettingsUpdated);
+    socket.on("chat:presence", onPresence);
     return () => {
       cancelled = true;
       socket.off("connect", onReconnect);
       socket.off("data:cleared", onDataCleared);
       socket.off("chat:message_updated", onMessageUpdated);
       socket.off("settings:updated", onSettingsUpdated);
+      socket.off("chat:presence", onPresence);
     };
   }, [selectedLeadId, toast]);
 
@@ -532,6 +562,62 @@ export function InboxPage({
       toast({
         type: "error",
         title: "Gagal mengubah status baca",
+        description: err instanceof Error ? err.message : undefined,
+      });
+    }
+  };
+
+  const handleSendDocument = async (e: React.FormEvent) => {
+    e.preventDefault();
+    if (!selectedLead || !pendingDocFile || sending) return;
+    setSending(true);
+    try {
+      const res = await api.sendAdminDocument(
+        selectedLead.id,
+        pendingDocFile,
+        docCaption.trim(),
+        replyToMessage?.id ?? null
+      );
+      setPendingDocFile(null);
+      setDocCaption("");
+      setReplyToMessage(null);
+      onLeadUpdated(res.lead);
+      setMessages((prev) =>
+        prev.some((m) => m.id === res.message.id) ? prev : [...prev, res.message]
+      );
+    } catch (err) {
+      toast({
+        type: "error",
+        title: "Gagal mengirim dokumen",
+        description: err instanceof Error ? err.message : undefined,
+      });
+    } finally {
+      setSending(false);
+    }
+  };
+
+  const handleReactMessage = async (msg: Message, emoji: string) => {
+    if (!selectedLead) return;
+    setReactingMsgId(null);
+    let currentOwnEmoji = "";
+    if (msg.reactions_json) {
+      try {
+        const list = JSON.parse(msg.reactions_json) as Array<{ actor: string; emoji: string }>;
+        currentOwnEmoji = list.find((r) => r.actor === "Anda")?.emoji ?? "";
+      } catch {
+        currentOwnEmoji = "";
+      }
+    }
+    const nextEmoji = currentOwnEmoji === emoji ? "" : emoji;
+    try {
+      const res = await api.reactToLeadMessage(selectedLead.id, msg.id, nextEmoji);
+      setMessages((prev) =>
+        prev.map((item) => (item.id === res.message.id ? res.message : item))
+      );
+    } catch (err) {
+      toast({
+        type: "error",
+        title: "Gagal mengirim reaksi",
         description: err instanceof Error ? err.message : undefined,
       });
     }
@@ -845,7 +931,7 @@ export function InboxPage({
   };
 
   return (
-    <div className="flex h-[calc(100vh-7rem)] overflow-hidden rounded-lg border border-border bg-card shadow-xs">
+    <div className="flex h-full min-h-0 flex-1 overflow-hidden rounded-lg border border-border bg-card shadow-xs">
       {/* Left: Lead List */}
       <div
         className={cn(
@@ -1304,13 +1390,19 @@ export function InboxPage({
                       )}
                     </div>
                   )}
-                  <p className="text-xs text-muted-foreground">
-                    {selectedLead.phone}
-                    {selectedLead.custom_name && selectedLead.push_name
-                      ? ` • WA: ${selectedLead.push_name}`
-                      : ""}
-                    {selectedLead.ad_title ? ` • Iklan: ${selectedLead.ad_title}` : ""}
-                  </p>
+                  {typingStatus?.leadId === selectedLead.id ? (
+                    <p className="text-xs font-medium text-emerald-600 dark:text-emerald-400">
+                      {typingStatus.text}
+                    </p>
+                  ) : (
+                    <p className="text-xs text-muted-foreground">
+                      {selectedLead.phone}
+                      {selectedLead.custom_name && selectedLead.push_name
+                        ? ` • WA: ${selectedLead.push_name}`
+                        : ""}
+                      {selectedLead.ad_title ? ` • Iklan: ${selectedLead.ad_title}` : ""}
+                    </p>
+                  )}
                 </div>
               </div>
 
@@ -1733,6 +1825,18 @@ export function InboxPage({
                       {canReplyMsg && (
                         <button
                           type="button"
+                          title="Beri reaksi emoji"
+                          onClick={() =>
+                            setReactingMsgId((prev) => (prev === m.id ? null : m.id))
+                          }
+                          className="inline-flex h-6 w-6 items-center justify-center rounded-md text-muted-foreground hover:bg-accent hover:text-foreground"
+                        >
+                          <SmilePlus className="h-3 w-3" />
+                        </button>
+                      )}
+                      {canReplyMsg && (
+                        <button
+                          type="button"
                           title="Balas pesan ini"
                           onClick={() => {
                             setReplyToMessage(m);
@@ -1794,9 +1898,24 @@ export function InboxPage({
                           {m.sender_type === "admin" && <User className="h-3 w-3" />}
                           {SENDER_LABELS[m.sender_type]}
                         </span>
-                        <span>
+                        <span className="inline-flex items-center gap-1">
                           {m.edited_at && !isDeletedMsg ? "diedit · " : ""}
                           {formatTime(m.created_at)}
+                          {!isCustomer && !isDeletedMsg && (
+                            (m.wa_ack ?? 0) >= 3 ? (
+                              <span title="Dibaca" className="inline-flex text-sky-400">
+                                <CheckCheck className="h-3.5 w-3.5" />
+                              </span>
+                            ) : (m.wa_ack ?? 0) === 2 ? (
+                              <span title="Terkirim ke HP" className="inline-flex opacity-85">
+                                <CheckCheck className="h-3.5 w-3.5" />
+                              </span>
+                            ) : (
+                              <span title="Terkirim" className="inline-flex opacity-75">
+                                <Check className="h-3 w-3" />
+                              </span>
+                            )
+                          )}
                         </span>
                       </div>
 
@@ -1963,6 +2082,62 @@ export function InboxPage({
                     </div>
                     {isCustomer && actionButtons}
                     </div>
+                    {reactingMsgId === m.id && (
+                      <div
+                        className={cn(
+                          "flex items-center gap-1",
+                          isCustomer ? "justify-start" : "justify-end"
+                        )}
+                      >
+                        <div className="inline-flex items-center gap-0.5 rounded-full border border-border bg-card px-2 py-1 shadow-md">
+                          {["👍", "❤️", "😂", "😮", "😢", "🙏"].map((em) => (
+                            <button
+                              key={em}
+                              type="button"
+                              onClick={() => void handleReactMessage(m, em)}
+                              className="rounded-full px-1.5 py-0.5 text-sm transition-transform hover:scale-125 hover:bg-accent"
+                            >
+                              {em}
+                            </button>
+                          ))}
+                        </div>
+                      </div>
+                    )}
+                    {m.reactions_json && !isDeletedMsg && (() => {
+                      let list: Array<{ actor: string; emoji: string }> = [];
+                      try {
+                        const parsed = JSON.parse(m.reactions_json);
+                        if (Array.isArray(parsed)) list = parsed;
+                      } catch {
+                        list = [];
+                      }
+                      if (list.length === 0) return null;
+                      const counts = new Map<string, number>();
+                      for (const r of list) {
+                        counts.set(r.emoji, (counts.get(r.emoji) ?? 0) + 1);
+                      }
+                      return (
+                        <div
+                          className={cn(
+                            "flex flex-wrap gap-1",
+                            isCustomer ? "justify-start pl-1" : "justify-end pr-1"
+                          )}
+                        >
+                          {Array.from(counts.entries()).map(([em, cnt]) => (
+                            <button
+                              key={em}
+                              type="button"
+                              onClick={() => void handleReactMessage(m, em)}
+                              title="Klik untuk toggle reaksi Anda"
+                              className="inline-flex items-center gap-1 rounded-full border border-border bg-card px-2 py-0.5 text-xs shadow-2xs hover:bg-accent"
+                            >
+                              <span>{em}</span>
+                              {cnt > 1 && <span className="text-[10px] text-muted-foreground">{cnt}</span>}
+                            </button>
+                          ))}
+                        </div>
+                      );
+                    })()}
                   </div>
                 );
               })}
@@ -2054,6 +2229,44 @@ export function InboxPage({
               </form>
             )}
 
+            {pendingDocFile && (
+              <form
+                onSubmit={handleSendDocument}
+                className="flex flex-wrap items-center gap-3 border-t border-border bg-card/95 p-3"
+              >
+                <div className="flex items-center gap-2 rounded-lg border border-border bg-secondary/40 px-3 py-2 text-xs">
+                  <FileText className="h-4 w-4 shrink-0 text-primary" />
+                  <span className="max-w-[200px] truncate font-medium">{pendingDocFile.name}</span>
+                </div>
+                <Input
+                  value={docCaption}
+                  onChange={(e) => setDocCaption(e.target.value)}
+                  placeholder="Tambah keterangan dokumen (opsional)..."
+                  disabled={sending}
+                  className="min-w-[180px] flex-1"
+                  autoFocus
+                />
+                <div className="flex items-center gap-2">
+                  <Button
+                    type="button"
+                    size="sm"
+                    variant="outline"
+                    onClick={() => {
+                      setPendingDocFile(null);
+                      setDocCaption("");
+                    }}
+                    disabled={sending}
+                  >
+                    Batal
+                  </Button>
+                  <Button type="submit" size="sm" disabled={sending}>
+                    <Send className="h-3.5 w-3.5" />
+                    {sending ? "Mengirim..." : "Kirim Dokumen"}
+                  </Button>
+                </div>
+              </form>
+            )}
+
             <form
               onSubmit={handleSendReply}
               className="relative flex items-end gap-2 border-t border-border bg-card p-3"
@@ -2079,6 +2292,20 @@ export function InboxPage({
                   e.target.value = "";
                 }}
               />
+              <input
+                ref={docInputRef}
+                type="file"
+                accept=".pdf,.doc,.docx,.xls,.xlsx,.csv,.txt,.zip,.rar"
+                className="hidden"
+                onChange={(e) => {
+                  const file = e.target.files?.[0];
+                  if (file) {
+                    setPendingDocFile(file);
+                    setDocCaption("");
+                  }
+                  e.target.value = "";
+                }}
+              />
               <Button
                 type="button"
                 variant="outline"
@@ -2088,6 +2315,16 @@ export function InboxPage({
                 onClick={() => fileInputRef.current?.click()}
               >
                 <ImagePlus className="h-4 w-4" />
+              </Button>
+              <Button
+                type="button"
+                variant="outline"
+                size="icon"
+                title="Kirim dokumen / PDF"
+                disabled={sending}
+                onClick={() => docInputRef.current?.click()}
+              >
+                <Paperclip className="h-4 w-4" />
               </Button>
               <Button
                 type="button"

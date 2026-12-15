@@ -159,6 +159,55 @@ export const messageRepo = {
     return this.markDeleted(existing.id);
   },
 
+  updateAckByWaId(waMessageId: string, accountId: number, ack: number): Message | undefined {
+    const existing = this.findByWaMessageId(waMessageId, accountId);
+    if (!existing) return undefined;
+    const safeAck = Math.max(0, Math.min(3, Math.floor(ack)));
+    getDb()
+      .prepare(
+        `UPDATE messages
+         SET wa_ack = MAX(COALESCE(wa_ack, 0), ?)
+         WHERE id = ?`
+      )
+      .run(safeAck, existing.id);
+    return this.findById(existing.id);
+  },
+
+  upsertReactionByWaId(
+    waMessageId: string,
+    accountId: number,
+    actor: string,
+    emoji: string
+  ): Message | undefined {
+    const existing = this.findByWaMessageId(waMessageId, accountId);
+    if (!existing || existing.is_deleted) return undefined;
+    let list: Array<{ actor: string; emoji: string }> = [];
+    if (existing.reactions_json) {
+      try {
+        const parsed = JSON.parse(existing.reactions_json);
+        if (Array.isArray(parsed)) {
+          list = parsed.filter(
+            (r): r is { actor: string; emoji: string } =>
+              Boolean(r) && typeof r.actor === "string" && typeof r.emoji === "string"
+          );
+        }
+      } catch {
+        list = [];
+      }
+    }
+    const cleanActor = actor.trim() || "unknown";
+    const cleanEmoji = emoji.trim();
+    const filtered = list.filter((r) => r.actor !== cleanActor);
+    if (cleanEmoji) {
+      filtered.push({ actor: cleanActor, emoji: cleanEmoji });
+    }
+    const nextJson = filtered.length > 0 ? JSON.stringify(filtered) : null;
+    getDb()
+      .prepare(`UPDATE messages SET reactions_json = ? WHERE id = ?`)
+      .run(nextJson, existing.id);
+    return this.findById(existing.id);
+  },
+
   searchGlobal(
     accountId: number,
     query: string,

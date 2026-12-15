@@ -205,6 +205,11 @@ export const api = {
     requestJson<{ ok: boolean; message: Message }>(`/api/leads/${leadId}/messages/${msgId}`, {
       method: "DELETE",
     }),
+  reactToLeadMessage: (leadId: number, msgId: number, emoji: string) =>
+    requestJson<{ ok: boolean; message: Message }>(`/api/leads/${leadId}/messages/${msgId}/react`, {
+      method: "POST",
+      body: JSON.stringify({ emoji }),
+    }),
   getLeadProfile: (leadId: number) =>
     requestJson<{ lead: Lead; orders: Order[]; messageCount: number }>(
       `/api/leads/${leadId}/profile`
@@ -290,6 +295,28 @@ export const api = {
       formData.append("replyToMessageId", String(replyToMessageId));
     }
     const res = await fetch(`/api/leads/${leadId}/send-image`, {
+      method: "POST",
+      body: formData,
+    });
+    const data = (await res.json()) as { ok: boolean; message: Message; lead: Lead; error?: string };
+    if (!res.ok) {
+      throw new Error(data.error ?? `Request failed (${res.status})`);
+    }
+    return data;
+  },
+  sendAdminDocument: async (
+    leadId: number,
+    file: File,
+    caption: string,
+    replyToMessageId?: number | null
+  ) => {
+    const formData = new FormData();
+    formData.append("file", file);
+    formData.append("caption", caption);
+    if (replyToMessageId) {
+      formData.append("replyToMessageId", String(replyToMessageId));
+    }
+    const res = await fetch(`/api/leads/${leadId}/send-document`, {
       method: "POST",
       body: formData,
     });

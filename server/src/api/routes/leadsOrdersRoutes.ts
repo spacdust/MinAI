@@ -7,7 +7,9 @@ import {
   editWhatsAppText,
   getWaState,
   resyncWaLabels,
+  sendWhatsAppDocument,
   sendWhatsAppImage,
+  sendWhatsAppReaction,
   sendWhatsAppText,
   syncAssignChatLabel,
   syncCreateOrUpdateWaLabel,
@@ -771,6 +773,120 @@ export function registerLeadsOrdersRoutes(apiRouter: Router, io: SocketIOServer)
     } catch (err) {
       res.status(500).json({
         error: err instanceof Error ? err.message : "Gagal mengirim gambar WhatsApp",
+      });
+    }
+  });
+
+  apiRouter.post("/leads/:id/send-document", uploadImage.single("file"), async (req, res) => {
+    const leadId = Number(req.params.id);
+    const lead = leadRepo.findById(leadId);
+    if (!lead) {
+      res.status(404).json({ error: "Prospek tidak ditemukan" });
+      return;
+    }
+
+    const file = req.file;
+    if (!file) {
+      res.status(400).json({ error: "File dokumen wajib dilampirkan" });
+      return;
+    }
+
+    const caption = typeof req.body?.caption === "string" ? req.body.caption.trim() : "";
+    const accountId = lead.account_id ?? 1;
+    const customerLabel = lead.custom_name || lead.push_name || lead.phone;
+    const quotedTarget = resolveQuotedTarget(lead.id, customerLabel, req.body?.replyToMessageId);
+    const fileName = file.originalname || "dokumen";
+
+    try {
+      const waMessageId = await sendWhatsAppDocument(
+        lead.jid,
+        file.buffer,
+        fileName,
+        file.mimetype,
+        caption,
+        accountId,
+        quotedTarget
+          ? {
+              waMessageId: quotedTarget.waMessageId,
+              fromMe: quotedTarget.fromMe,
+              content: quotedTarget.content,
+            }
+          : undefined
+      );
+      const mediaUrl = saveOutgoingMediaBuffer(file.buffer, file.mimetype, fileName);
+      const savedMsg = messageRepo.create({
+        accountId,
+        leadId: lead.id,
+        waMessageId,
+        senderType: "admin",
+        messageType: "document",
+        content: caption ? `📄 ${fileName}\n${caption}` : `📄 ${fileName}`,
+        mediaUrl,
+        mediaMime: file.mimetype,
+        mediaName: fileName,
+        quotedWaMessageId: quotedTarget?.waMessageId ?? null,
+        quotedSender: quotedTarget?.quotedSender ?? null,
+        quotedContent: quotedTarget?.content ?? null,
+      });
+
+      const pauseMinutes = settingsRepo.getAutoPauseMinutes(accountId);
+      leadRepo.resolveCrmNeedHumanAfterReply(lead.id);
+      leadRepo.setUnread(lead.id, false);
+      const updatedLead = leadRepo.setPaused(lead.id, true, pauseMinutes) ?? lead;
+
+      const leadWithLabels = { ...updatedLead, labels: labelRepo.getForLead(updatedLead.id) };
+      io.emit("chat:message", { accountId, leadId: lead.id, message: savedMsg });
+      io.emit("lead:updated", { accountId, lead: leadWithLabels });
+      logActivity({
+        accountId,
+        actor: "admin",
+        category: "chat",
+        action: "send_manual_document",
+        summary: `Admin mengirim dokumen (${fileName}) ke ${customerLabel}`,
+        target: lead.phone,
+        detail: caption ? caption.slice(0, 120) : fileName,
+      });
+
+      res.json({ ok: true, message: savedMsg, lead: leadWithLabels });
+    } catch (err) {
+      res.status(500).json({
+        error: err instanceof Error ? err.message : "Gagal mengirim dokumen WhatsApp",
+      });
+    }
+  });
+
+  apiRouter.post("/leads/:id/messages/:msgId/react", async (req, res) => {
+    const leadId = Number(req.params.id);
+    const msgId = Number(req.params.msgId);
+    const emoji = typeof req.body?.emoji === "string" ? req.body.emoji.trim() : "";
+
+    const lead = leadRepo.findById(leadId);
+    const msg = messageRepo.findById(msgId);
+    if (!lead || !msg || msg.lead_id !== lead.id) {
+      res.status(404).json({ error: "Pesan tidak ditemukan" });
+      return;
+    }
+    if (msg.is_deleted || !msg.wa_message_id) {
+      res.status(400).json({ error: "Pesan ini tidak dapat diberi reaksi" });
+      return;
+    }
+
+    const accountId = lead.account_id ?? 1;
+    try {
+      await sendWhatsAppReaction(
+        lead.jid,
+        msg.wa_message_id,
+        msg.sender_type !== "customer",
+        emoji,
+        accountId
+      );
+      const updated =
+        messageRepo.upsertReactionByWaId(msg.wa_message_id, accountId, "Anda", emoji) ?? msg;
+      io.emit("chat:message_updated", { accountId, leadId: lead.id, message: updated });
+      res.json({ ok: true, message: updated });
+    } catch (err) {
+      res.status(500).json({
+        error: err instanceof Error ? err.message : "Gagal mengirim reaksi WhatsApp",
       });
     }
   });

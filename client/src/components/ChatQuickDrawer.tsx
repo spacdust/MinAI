@@ -1,6 +1,6 @@
 import { useEffect, useLayoutEffect, useRef, useState } from "react";
 import { createPortal } from "react-dom";
-import { ExternalLink, MessageSquare, Send, X } from "lucide-react";
+import { Check, CheckCheck, ExternalLink, MessageSquare, Send, X } from "lucide-react";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import { useToast } from "@/components/ui/toast";
@@ -227,12 +227,21 @@ export function ChatQuickDrawer({ leadId, onClose, onOpenInInbox }: ChatQuickDra
                   >
                     <div className="mb-0.5 flex items-center justify-between gap-2 text-[10px] opacity-75">
                       <span>{SENDER_LABELS[m.sender_type] ?? m.sender_type}</span>
-                      <span>
+                      <span className="inline-flex items-center gap-1">
                         {m.edited_at && !m.is_deleted ? "diedit · " : ""}
                         {new Date(`${m.created_at}Z`).toLocaleTimeString("id-ID", {
                           hour: "2-digit",
                           minute: "2-digit",
                         })}
+                        {!isCustomer && !m.is_deleted && (
+                          (m.wa_ack ?? 0) >= 3 ? (
+                            <CheckCheck className="h-3 w-3 text-sky-400" />
+                          ) : (m.wa_ack ?? 0) === 2 ? (
+                            <CheckCheck className="h-3 w-3 opacity-85" />
+                          ) : (
+                            <Check className="h-3 w-3 opacity-75" />
+                          )
+                        )}
                       </span>
                     </div>
                     {m.quoted_content && !m.is_deleted && (
@@ -273,6 +282,25 @@ export function ChatQuickDrawer({ leadId, onClose, onOpenInInbox }: ChatQuickDra
                     )}
                   </div>
                   </div>
+                  {m.reactions_json && !m.is_deleted && (() => {
+                    let list: Array<{ actor: string; emoji: string }> = [];
+                    try {
+                      const parsed = JSON.parse(m.reactions_json);
+                      if (Array.isArray(parsed)) list = parsed;
+                    } catch {
+                      list = [];
+                    }
+                    if (list.length === 0) return null;
+                    return (
+                      <div className={cn("mt-0.5 flex flex-wrap gap-1", isCustomer ? "justify-start" : "justify-end")}>
+                        {list.map((r, idx) => (
+                          <span key={idx} className="rounded-full border border-border bg-card px-1.5 py-0.5 text-[11px]">
+                            {r.emoji}
+                          </span>
+                        ))}
+                      </div>
+                    );
+                  })()}
                 </div>
               );
             })

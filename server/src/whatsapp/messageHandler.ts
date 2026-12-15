@@ -342,6 +342,18 @@ export async function handleIncomingMessages(
       }
     }
 
+    const reactMsg = unwrapMessageContent(msg.message)?.reactionMessage;
+    if (reactMsg?.key?.id) {
+      const targetWaId = reactMsg.key.id;
+      const emoji = String(reactMsg.text ?? "").trim();
+      const actor = msg.key.fromMe ? "Anda" : jid;
+      const updated = messageRepo.upsertReactionByWaId(targetWaId, accountId, actor, emoji);
+      if (updated) {
+        io.emit("chat:message_updated", { accountId, leadId: updated.lead_id, message: updated });
+      }
+      continue;
+    }
+
     const keyAny = msg.key as { remoteJidAlt?: string; senderPn?: string } | undefined;
     const altPnJid = keyAny?.remoteJidAlt || keyAny?.senderPn || null;
     const rawTs = Number((msg as { messageTimestamp?: unknown }).messageTimestamp ?? 0);

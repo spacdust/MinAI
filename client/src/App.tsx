@@ -724,7 +724,13 @@ function DashboardShell() {
           onOpenMobileMenu={() => setMobileSidebarOpen(true)}
         />
 
-        <main className="min-w-0 flex-1 overflow-y-auto overflow-x-hidden p-3 sm:p-5 lg:p-6">
+        <main
+          className={
+            activeTab === "inbox"
+              ? "flex min-w-0 flex-1 flex-col overflow-hidden p-3 sm:p-4 lg:p-5"
+              : "min-w-0 flex-1 overflow-y-auto overflow-x-hidden p-3 sm:p-5 lg:p-6"
+          }
+        >
           <Suspense
             fallback={
               <div className="flex min-h-[240px] items-center justify-center gap-2 text-xs text-muted-foreground">
@@ -733,7 +739,14 @@ function DashboardShell() {
               </div>
             }
           >
-          <div key={activeAccountId} className="animate-account-switch">
+          <div
+            key={activeAccountId}
+            className={
+              activeTab === "inbox"
+                ? "flex min-h-0 flex-1 flex-col animate-account-switch"
+                : "animate-account-switch"
+            }
+          >
           {visitedTabs.has("overview") && (
             <div className={activeTab === "overview" ? "animate-page-enter" : "hidden"}>
               <OverviewPage
@@ -751,7 +764,13 @@ function DashboardShell() {
           )}
 
           {visitedTabs.has("inbox") && (
-            <div className={activeTab === "inbox" ? "animate-page-enter" : "hidden"}>
+            <div
+              className={
+                activeTab === "inbox"
+                  ? "flex min-h-0 flex-1 flex-col animate-page-enter"
+                  : "hidden"
+              }
+            >
               <InboxPage
                 key={activeAccountId}
                 leads={leads}
