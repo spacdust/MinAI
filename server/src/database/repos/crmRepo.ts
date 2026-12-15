@@ -225,8 +225,17 @@ export const crmRepo = {
       }
     }
 
+    const whitelistedLeadIds = new Set(
+      (
+        db
+          .prepare(`SELECT id FROM leads WHERE account_id = ? AND status = 'WHITELIST'`)
+          .all(accountId) as Array<{ id: number }>
+      ).map((r) => r.id)
+    );
+
     let count = 0;
     for (const o of orders) {
+      if (whitelistedLeadIds.has(o.lead_id)) continue;
       const phone = normalizeIndoPhone(o.phone);
       if (!phone) continue;
       if (requireLabel && !allowedLeadIds.has(o.lead_id) && !allowedPhones.has(phone)) {
@@ -358,10 +367,21 @@ export const crmRepo = {
     return Number(res.changes) > 0;
   },
 
+  disableForLead(accountId: number, leadId: number, phone: string): void {
+    const clean = normalizeIndoPhone(phone);
+    getDb()
+      .prepare(
+        `UPDATE crm_contacts
+         SET crm_enabled = 0
+         WHERE account_id = ? AND (lead_id = ? OR (? != '' AND phone = ?))`
+      )
+      .run(accountId, leadId, clean, clean);
+  },
+
   listActiveForScheduler(accountId?: number, maxSteps?: number): CrmContact[] {
     const conditions = [
       `c.crm_enabled = 1`,
-      `COALESCE(l.status, '') NOT IN ('NEED_HUMAN', 'CRM_NEED_HUMAN')`,
+      `COALESCE(l.status, '') NOT IN ('NEED_HUMAN', 'CRM_NEED_HUMAN', 'WHITELIST')`,
     ];
     const params: Array<string | number> = [];
     if (accountId !== undefined) {

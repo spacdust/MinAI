@@ -574,7 +574,7 @@ export async function processCustomerMessage(
   io: SocketIOServer
 ): Promise<void> {
   const lead = leadRepo.findById(payload.leadId);
-  if (!lead) return;
+  if (!lead || lead.status === "WHITELIST") return;
   const accountId = lead.account_id ?? payload.accountId ?? 1;
   const { apiKey, baseURL, model } = resolveLlmConfig(undefined, accountId);
   if (!apiKey) {
@@ -697,6 +697,7 @@ export async function processCustomerMessage(
     const latestLead = leadRepo.findById(lead.id);
     if (
       !latestLead ||
+      latestLead.status === "WHITELIST" ||
       settingsRepo.get("bot_enabled", accountId) === "false" ||
       (!toolPausedThisTurn && leadRepo.isCurrentlyPaused(latestLead))
     ) {

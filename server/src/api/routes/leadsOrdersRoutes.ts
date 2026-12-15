@@ -153,6 +153,7 @@ export function registerLeadsOrdersRoutes(apiRouter: Router, io: SocketIOServer)
       "ORDERED",
       "NEED_HUMAN",
       "CRM_NEED_HUMAN",
+      "WHITELIST",
     ];
     if (!status || !allowed.includes(status)) {
       res.status(400).json({ error: "Status funnel tidak valid" });
@@ -164,6 +165,9 @@ export function registerLeadsOrdersRoutes(apiRouter: Router, io: SocketIOServer)
       return;
     }
     leadRepo.updateStatus(leadId, status);
+    if (status === "WHITELIST") {
+      crmRepo.disableForLead(lead.account_id ?? 1, lead.id, lead.phone);
+    }
     void applyAutoLabelRules(leadId, "on_status", { status });
     const updated = leadRepo.findById(leadId);
     if (updated) {
@@ -755,7 +759,9 @@ export function registerLeadsOrdersRoutes(apiRouter: Router, io: SocketIOServer)
     if (customerName && customerName !== lead.phone && customerName !== lead.custom_name) {
       leadRepo.updateCustomName(lead.id, customerName);
     }
-    leadRepo.updateStatus(lead.id, "ORDERED");
+    if (lead.status !== "WHITELIST") {
+      leadRepo.updateStatus(lead.id, "ORDERED");
+    }
     const updatedLead = leadRepo.findById(lead.id) ?? lead;
     await applyAutoLabelRules(lead.id, "on_order");
     await applyAutoLabelRules(lead.id, "on_status", { status: "ORDERED" });

@@ -14,7 +14,8 @@ export type LeadStatus =
   | "CLOSING"
   | "ORDERED"
   | "NEED_HUMAN"
-  | "CRM_NEED_HUMAN";
+  | "CRM_NEED_HUMAN"
+  | "WHITELIST";
 
 export type SenderType = "customer" | "bot" | "admin";
 export type MessageType =

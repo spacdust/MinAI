@@ -76,6 +76,7 @@ export async function syncManualOrderAndNameFromText(opts: {
   detectOrder?: boolean;
 }): Promise<Lead> {
   let lead = opts.lead;
+  if (lead.status === "WHITELIST") return lead;
   const detectedName = extractCustomerNameFromText(opts.text);
   if (detectedName && detectedName !== lead.custom_name) {
     lead = leadRepo.updateCustomName(lead.id, detectedName) ?? lead;

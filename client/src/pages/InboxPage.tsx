@@ -93,6 +93,7 @@ const FUNNEL_STATUSES: LeadStatus[] = [
   "ORDERED",
   "NEED_HUMAN",
   "CRM_NEED_HUMAN",
+  "WHITELIST",
 ];
 
 function formatTime(iso: string): string {
@@ -225,7 +226,7 @@ export function InboxPage({
       ) {
         return false;
       }
-      if (filter === "ai" && l.is_paused) return false;
+      if (filter === "ai" && (l.is_paused || l.status === "WHITELIST")) return false;
       if (filter === "paused" && !l.is_paused) return false;
       if (
         filter === "followup" &&
@@ -1172,12 +1173,14 @@ export function InboxPage({
                         <span
                           className={cn(
                             "shrink-0 rounded px-1.5 py-0.5 text-[9px] font-medium leading-none",
-                            lead.is_paused
-                              ? "bg-rose-500/15 text-rose-600 dark:text-rose-400"
-                              : "bg-muted text-muted-foreground"
+                            lead.status === "WHITELIST"
+                              ? "bg-indigo-500/15 text-indigo-600 dark:text-indigo-400"
+                              : lead.is_paused
+                                ? "bg-rose-500/15 text-rose-600 dark:text-rose-400"
+                                : "bg-muted text-muted-foreground"
                           )}
                         >
-                          {lead.is_paused ? "Dijeda" : "AI"}
+                          {lead.status === "WHITELIST" ? "Whitelist" : lead.is_paused ? "Dijeda" : "AI"}
                         </span>
                       </div>
                     </div>
@@ -1550,7 +1553,13 @@ export function InboxPage({
                   size="sm"
                   onClick={handleTogglePause}
                 >
-                  {selectedLead.is_paused ? (
+                  {selectedLead.status === "WHITELIST" ? (
+              <div className="flex items-center border-t border-indigo-500/30 bg-indigo-500/10 px-4 py-1.5 text-xs text-indigo-700 dark:text-indigo-300">
+                <span className="flex items-center gap-1.5 font-medium">
+                  Nomor Whitelist — AI, Follow-Up, dan CRM otomatis dinonaktifkan untuk kontak ini.
+                </span>
+              </div>
+            ) : selectedLead.is_paused ? (
                     <>
                       <Play className="h-3.5 w-3.5" /> Lanjutkan AI
                     </>
@@ -2157,7 +2166,13 @@ export function InboxPage({
             )}
             </div>
 
-            {selectedLead.is_paused ? (
+            {selectedLead.status === "WHITELIST" ? (
+              <div className="flex items-center border-t border-indigo-500/30 bg-indigo-500/10 px-4 py-1.5 text-xs text-indigo-700 dark:text-indigo-300">
+                <span className="flex items-center gap-1.5 font-medium">
+                  Nomor Whitelist — AI, Follow-Up, dan CRM otomatis dinonaktifkan untuk kontak ini.
+                </span>
+              </div>
+            ) : selectedLead.is_paused ? (
               <div className="flex items-center border-t border-amber-500/30 bg-amber-500/10 px-4 py-1.5 text-xs text-amber-700 dark:text-amber-300">
                 <span className="flex items-center gap-1.5 font-medium">
                   <AlertTriangle className="h-3.5 w-3.5 shrink-0" />

@@ -945,4 +945,47 @@ describe("MinAI Boundary & Invariant Test Suite (BUG-001 to BUG-056)", () => {
     });
     assert.equal(orderRepo.countForLead(lead.id), 1);
   });
+
+  it("blocks AI, Follow-Up, CRM, and auto-order for WHITELIST contacts while keeping Inbox chat active", async () => {
+    const { crmRepo } = await import("../dist/database/repositories.js");
+    const phone = "628999000555";
+    const jid = `${phone}@s.whatsapp.net`;
+    const lead = leadRepo.upsertFromIncoming({ accountId, jid, phone, pushName: "Kurir JNE" });
+    leadRepo.updateStatus(lead.id, "WHITELIST");
+    crmRepo.upsertFromOrder({ accountId, phone, name: "Kurir JNE", leadId: lead.id });
+
+    let aiCalled = false;
+    msgHandlerMod.registerMessageProcessor(async () => {
+      aiCalled = true;
+    });
+
+    await msgHandlerMod.handleIncomingMessages(
+      [
+        {
+          key: { id: "wl-msg-1", remoteJid: jid, fromMe: false },
+          pushName: "Kurir JNE",
+          message: { conversation: "Paket sudah sampai depan pagar ya pak" },
+        },
+      ],
+      { emit() {} },
+      accountId
+    );
+    await new Promise((r) => setTimeout(r, 40));
+
+    const fresh = leadRepo.findById(lead.id);
+    assert.equal(fresh?.status, "WHITELIST");
+    assert.equal(fresh?.is_unread, 1);
+    assert.equal(aiCalled, false, "AI must never run for WHITELIST contacts");
+    assert.equal(
+      messageRepo.getRecentForContext(lead.id, 10).some((m) => m.wa_message_id === "wl-msg-1"),
+      true,
+      "WHITELIST incoming message must still be saved in Inbox"
+    );
+
+    const fuCandidates = leadRepo.listFollowUpCandidates(accountId, 1, 30);
+    assert.equal(fuCandidates.some((l) => l.id === lead.id), false);
+
+    const crmCandidates = crmRepo.listActiveForScheduler(accountId);
+    assert.equal(crmCandidates.some((c) => c.lead_id === lead.id), false);
+  });
 });

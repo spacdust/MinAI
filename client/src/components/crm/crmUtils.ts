@@ -55,6 +55,9 @@ export function formatCrmCountdown(
   tzOffsetHours = 7
 ): { text: string; ready: boolean } {
   if (!contact.crm_enabled) return { text: "Dijeda", ready: false };
+  if (contact.lead_status === "WHITELIST") {
+    return { text: "Whitelist (Non-CRM)", ready: false };
+  }
   if (contact.lead_status === "CRM_NEED_HUMAN" || contact.lead_status === "NEED_HUMAN") {
     return { text: "Menunggu balasan admin (Butuh Admin)", ready: false };
   }

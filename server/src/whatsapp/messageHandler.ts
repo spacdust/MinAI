@@ -505,22 +505,25 @@ export async function handleIncomingMessages(
       labelRepo.syncLabelsForLead(accountId, lead.id, chatKeys);
     }
 
-    if (isNewLead) {
-      void maybeAutoSaveLeadContact(lead.id, "on_new_chat", { io });
-      void applyAutoLabelRules(lead.id, "on_new_chat");
-    }
-    if (parsed.messageType === "text" && parsed.displayText) {
-      void applyAutoLabelRules(lead.id, "on_keyword", { text: parsed.displayText });
-    }
-    if (parsed.displayText) {
-      lead = await syncManualOrderAndNameFromText({
-        accountId,
-        lead,
-        text: parsed.displayText,
-        actor: "customer",
-        io,
-        detectOrder: upsertType !== "append",
-      });
+    const isWhitelisted = lead.status === "WHITELIST";
+    if (!isWhitelisted) {
+      if (isNewLead) {
+        void maybeAutoSaveLeadContact(lead.id, "on_new_chat", { io });
+        void applyAutoLabelRules(lead.id, "on_new_chat");
+      }
+      if (parsed.messageType === "text" && parsed.displayText) {
+        void applyAutoLabelRules(lead.id, "on_keyword", { text: parsed.displayText });
+      }
+      if (parsed.displayText) {
+        lead = await syncManualOrderAndNameFromText({
+          accountId,
+          lead,
+          text: parsed.displayText,
+          actor: "customer",
+          io,
+          detectOrder: upsertType !== "append",
+        });
+      }
     }
 
     const mapsMatch = parsed.displayText.match(
@@ -665,7 +668,7 @@ export async function handleIncomingMessages(
       continue;
     }
 
-      if (!isStaleAppend) {
+      if (!isStaleAppend && !isWhitelisted) {
         debouncer.enqueue(jid, lead.id, parsed.aiText, accountId);
       }
     } finally {

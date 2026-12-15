@@ -171,4 +171,22 @@ describe("MinAI HTTP API & Socket.IO Contract Suite", () => {
     const getSet1 = await (await fetch(`${baseUrl}/api/settings?accountId=1`)).json();
     assert.equal(getSet1.settings.quick_replies_json, qrPayload);
   });
+
+  it("allows setting lead status to WHITELIST via PATCH /api/leads/:id/status", async () => {
+    const lead = leadRepo.upsertFromIncoming({
+      accountId: 1,
+      jid: "628777000444@s.whatsapp.net",
+      phone: "628777000444",
+      pushName: "Kurir API",
+    });
+
+    const res = await fetch(`${baseUrl}/api/leads/${lead.id}/status`, {
+      method: "PATCH",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ status: "WHITELIST" }),
+    });
+    assert.equal(res.status, 200);
+    const body = await res.json();
+    assert.equal(body.lead.status, "WHITELIST");
+  });
 });
