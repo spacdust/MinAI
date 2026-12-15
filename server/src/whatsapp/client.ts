@@ -1100,6 +1100,50 @@ export async function sendWhatsAppReaction(
   });
 }
 
+const groupSubjectCache = new Map<string, { subject: string; cachedAt: number }>();
+
+export async function fetchWaGroups(
+  accountId = 1
+): Promise<Array<{ id: string; subject: string; size: number }>> {
+  const rt = getRuntime(accountId);
+  if (!rt.sock || rt.state.status !== "connected") {
+    throw new Error("WhatsApp belum terhubung");
+  }
+  const map = await rt.sock.groupFetchAllParticipating();
+  const list: Array<{ id: string; subject: string; size: number }> = [];
+  for (const [id, meta] of Object.entries(map ?? {})) {
+    const subject = meta?.subject?.trim() || id;
+    groupSubjectCache.set(`${accountId}:${id}`, { subject, cachedAt: Date.now() });
+    list.push({
+      id,
+      subject,
+      size: Array.isArray(meta?.participants) ? meta.participants.length : 0,
+    });
+  }
+  list.sort((a, b) => a.subject.localeCompare(b.subject, "id"));
+  return list;
+}
+
+export async function resolveGroupSubject(jid: string, accountId = 1): Promise<string | null> {
+  const cacheKey = `${accountId}:${jid}`;
+  const cached = groupSubjectCache.get(cacheKey);
+  if (cached && Date.now() - cached.cachedAt < 10 * 60_000) {
+    return cached.subject;
+  }
+  const rt = getRuntime(accountId);
+  if (!rt.sock || rt.state.status !== "connected") return cached?.subject ?? null;
+  try {
+    const meta = await rt.sock.groupMetadata(jid);
+    const subject = meta?.subject?.trim() || null;
+    if (subject) {
+      groupSubjectCache.set(cacheKey, { subject, cachedAt: Date.now() });
+    }
+    return subject;
+  } catch {
+    return cached?.subject ?? null;
+  }
+}
+
 export async function logoutWhatsApp(accountId = 1): Promise<void> {
   const rt = getRuntime(accountId);
   const authDir = getAuthDir(accountId);

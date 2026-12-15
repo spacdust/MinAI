@@ -35,6 +35,7 @@ export const leadRepo = {
     pushName?: string | null;
     adSource?: string | null;
     adTitle?: string | null;
+    status?: LeadStatus;
     markUnread?: boolean;
   }): Lead {
     const accountId = input.accountId ?? 1;
@@ -54,7 +55,7 @@ export const leadRepo = {
     if (!existing) {
       db.prepare(
         `INSERT INTO leads (account_id, jid, phone, push_name, ad_source, ad_title, status, is_unread, last_message_at)
-         VALUES (?, ?, ?, ?, ?, ?, 'NEW_LEAD', ?, datetime('now'))`
+         VALUES (?, ?, ?, ?, ?, ?, ?, ?, datetime('now'))`
       ).run(
         accountId,
         input.jid,
@@ -62,6 +63,7 @@ export const leadRepo = {
         input.pushName ?? null,
         input.adSource ?? null,
         input.adTitle ?? null,
+        input.status ?? "NEW_LEAD",
         input.markUnread ? 1 : 0
       );
       return this.findByJid(input.jid, accountId)!;

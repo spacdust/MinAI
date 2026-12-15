@@ -988,4 +988,59 @@ describe("MinAI Boundary & Invariant Test Suite (BUG-001 to BUG-056)", () => {
     const crmCandidates = crmRepo.listActiveForScheduler(accountId);
     assert.equal(crmCandidates.some((c) => c.lead_id === lead.id), false);
   });
+
+  it("ingests @g.us group chats as WHITELIST without AI/Follow-Up/CRM and renders courier group template", async () => {
+    const { renderCourierOrderMessage } = await import("../dist/whatsapp/courierGroup.js");
+    const { orderRepo } = await import("../dist/database/repositories.js");
+    const groupJid = "120363000111222333@g.us";
+
+    let aiCalled = false;
+    msgHandlerMod.registerMessageProcessor(async () => {
+      aiCalled = true;
+    });
+
+    await msgHandlerMod.handleIncomingMessages(
+      [
+        {
+          key: { id: "grp-msg-1", remoteJid: groupJid, fromMe: false, participant: "628111222@s.whatsapp.net" },
+          pushName: "Kurir Budi",
+          message: { conversation: "Otw ambil paket Depok" },
+        },
+      ],
+      { emit() {} },
+      accountId
+    );
+    await new Promise((r) => setTimeout(r, 40));
+
+    const groupLead = leadRepo.findByJid(groupJid, accountId);
+    assert.ok(groupLead, "Group chat must be saved in Inbox");
+    assert.equal(groupLead.status, "WHITELIST");
+    assert.equal(aiCalled, false, "AI must never reply to @g.us group chats");
+
+    const msgs = messageRepo.getRecentForContext(groupLead.id, 10);
+    assert.equal(msgs.some((m) => m.content === "Kurir Budi: Otw ambil paket Depok"), true);
+
+    const custLead = leadRepo.upsertFromIncoming({
+      accountId,
+      jid: "628555444333@s.whatsapp.net",
+      phone: "628555444333",
+      pushName: "Pelanggan Test",
+    });
+    leadRepo.updateShareloc(custLead.id, "https://maps.google.com/?q=-6.4,106.8");
+    const freshCust = leadRepo.findById(custLead.id);
+    const ord = orderRepo.create({
+      accountId,
+      leadId: custLead.id,
+      customerName: "Arif",
+      phone: "628555444333",
+      address: "Jl. Margonda",
+      itemsSummary: "2 Cup (197)",
+      notes: "Pembayaran: COD",
+    });
+    const rendered = renderCourierOrderMessage(accountId, ord, freshCust);
+    assert.ok(rendered.includes("Arif"));
+    assert.ok(rendered.includes("COD"));
+    assert.ok(rendered.includes("2 Cup (197)"));
+    assert.ok(rendered.includes("https://maps.google.com/?q=-6.4,106.8"));
+  });
 });

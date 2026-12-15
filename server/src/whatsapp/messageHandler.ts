@@ -7,12 +7,13 @@ import { crmRepo, labelRepo, leadRepo, messageRepo, settingsRepo, type MessageTy
 import { getKnowledge } from "../knowledge/loader.js";
 import { logActivity } from "../utils/activityLogger.js";
 import { logger } from "../utils/logger.js";
-import { isPrivateUserJid } from "../utils/phone.js";
+import { isGroupJid, isPrivateUserJid } from "../utils/phone.js";
 import {
   fetchProfilePictureUrl,
   getWaSocket,
   getWaState,
   normalizeDeviceJid,
+  resolveGroupSubject,
   resolveLeadChatKeys,
   resolvePhoneNumber,
   sendWhatsAppText,
@@ -300,8 +301,9 @@ export async function handleIncomingMessages(
 
   for (const msg of messages) {
     const rawJid = msg.key.remoteJid;
-    if (!isPrivateUserJid(rawJid)) continue;
-    const jid = normalizeDeviceJid(rawJid);
+    const isGroup = isGroupJid(rawJid);
+    if (!isPrivateUserJid(rawJid) && !isGroup) continue;
+    const jid = isGroup ? rawJid : normalizeDeviceJid(rawJid);
 
     // Handle protocolMessage (REVOKE = 0 / MESSAGE_EDIT = 14) for 2-way WA sync
     const protoMsg = msg.message?.protocolMessage;
@@ -428,8 +430,16 @@ export async function handleIncomingMessages(
         continue;
       }
 
-      const phone = await resolvePhoneNumber(jid, altPnJid, accountId);
-      const lead = leadRepo.upsertFromIncoming({ accountId, jid, phone, markUnread: false });
+      const phone = isGroup ? jid.split("@")[0] ?? jid : await resolvePhoneNumber(jid, altPnJid, accountId);
+      const groupSubject = isGroup ? await resolveGroupSubject(jid, accountId) : null;
+      const lead = leadRepo.upsertFromIncoming({
+        accountId,
+        jid,
+        phone,
+        pushName: groupSubject ?? undefined,
+        status: isGroup ? "WHITELIST" : undefined,
+        markUnread: false,
+      });
       const adminQuoted = extractQuotedContext(
         msg,
         accountId,
@@ -485,20 +495,29 @@ export async function handleIncomingMessages(
       continue;
     }
 
-    const phone = await resolvePhoneNumber(jid, altPnJid, accountId);
-    const { adSource, adTitle } = extractFacebookAdMetadata(msg, parsed.displayText, accountId);
-    const prevLead = leadRepo.findByJid(jid, accountId) ?? (phone ? leadRepo.findByPhone(phone, accountId) : undefined);
+    const phone = isGroup ? jid.split("@")[0] ?? jid : await resolvePhoneNumber(jid, altPnJid, accountId);
+    const groupSubject = isGroup ? await resolveGroupSubject(jid, accountId) : null;
+    const { adSource, adTitle } = isGroup
+      ? { adSource: null, adTitle: null }
+      : extractFacebookAdMetadata(msg, parsed.displayText, accountId);
+    const prevLead = leadRepo.findByJid(jid, accountId) ?? (!isGroup && phone ? leadRepo.findByPhone(phone, accountId) : undefined);
     const isNewLead = !prevLead || prevLead.status === "HISTORY_CHAT";
 
     let lead = leadRepo.upsertFromIncoming({
       accountId,
       jid,
       phone,
-      pushName: msg.pushName ?? null,
+      pushName: isGroup ? groupSubject || msg.pushName || jid : msg.pushName ?? null,
       adSource,
       adTitle,
+      status: isGroup ? "WHITELIST" : undefined,
       markUnread: true,
     });
+
+    const storedText =
+      isGroup && msg.pushName?.trim()
+        ? `${msg.pushName.trim()}: ${parsed.displayText}`
+        : parsed.displayText;
 
     if (isNewLead) {
       const chatKeys = await resolveLeadChatKeys(accountId, jid, phone);
@@ -547,7 +566,7 @@ export async function handleIncomingMessages(
       waMessageId,
       senderType: "customer",
       messageType: parsed.messageType,
-      content: parsed.displayText,
+      content: storedText,
       mediaUrl,
       mediaMime: parsed.mimeType ?? null,
       mediaName: parsed.fileName ?? null,

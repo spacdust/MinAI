@@ -22,6 +22,11 @@ import {
   unsyncLeadFromWhatsAppContact,
 } from "../../whatsapp/contactSync.js";
 import { logActivity } from "../../utils/activityLogger.js";
+import {
+  maybeAutoForwardOrderToCourierGroup,
+  renderCourierOrderMessage,
+  sendTextToCourierGroup,
+} from "../../whatsapp/courierGroup.js";
 import { syncManualOrderAndNameFromText } from "../../whatsapp/manualOrderParser.js";
 import { saveOutgoingMediaBuffer } from "../../whatsapp/media.js";
 import { parseAccountId, uploadImage } from "./helpers.js";
@@ -765,6 +770,7 @@ export function registerLeadsOrdersRoutes(apiRouter: Router, io: SocketIOServer)
     const updatedLead = leadRepo.findById(lead.id) ?? lead;
     await applyAutoLabelRules(lead.id, "on_order");
     await applyAutoLabelRules(lead.id, "on_status", { status: "ORDERED" });
+    void maybeAutoForwardOrderToCourierGroup(accountId, order, updatedLead, io);
 
     const leadWithLabels = { ...updatedLead, labels: labelRepo.getForLead(updatedLead.id) };
     io.emit("order:created", { accountId, order, lead: leadWithLabels });
@@ -779,6 +785,44 @@ export function registerLeadsOrdersRoutes(apiRouter: Router, io: SocketIOServer)
     });
 
     res.json({ ok: true, order, lead: leadWithLabels });
+  });
+
+  apiRouter.post("/leads/:id/forward-courier-group", async (req, res) => {
+    const leadId = Number(req.params.id);
+    const lead = leadRepo.findById(leadId);
+    if (!lead) {
+      res.status(404).json({ error: "Prospek tidak ditemukan" });
+      return;
+    }
+
+    const accountId = lead.account_id ?? 1;
+    const rawText = typeof (req.body as { text?: string })?.text === "string"
+      ? (req.body as { text: string }).text.trim()
+      : "";
+
+    let textToSend = rawText;
+    if (!textToSend) {
+      const latestOrder = orderRepo.findLatestForLead(lead.id, lead.phone, accountId);
+      if (latestOrder) {
+        textToSend = renderCourierOrderMessage(accountId, latestOrder, lead);
+      } else {
+        textToSend = [
+          `📦 *INFO ORDER (${lead.custom_name || lead.push_name || lead.phone})*`,
+          `No. WA : ${lead.phone}`,
+          `Alamat : ${lead.address || "-"}`,
+          `Shareloc : ${lead.shareloc_url || "-"}`,
+        ].join("\n");
+      }
+    }
+
+    try {
+      const result = await sendTextToCourierGroup(accountId, textToSend, io);
+      res.json({ ok: true, ...result });
+    } catch (err) {
+      res.status(400).json({
+        error: err instanceof Error ? err.message : "Gagal meneruskan ke Grup Kurir",
+      });
+    }
   });
 
   apiRouter.post("/leads/:id/send-image", uploadImage.single("image"), async (req, res) => {

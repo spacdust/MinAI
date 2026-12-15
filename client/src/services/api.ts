@@ -210,6 +210,18 @@ export const api = {
       method: "POST",
       body: JSON.stringify({ emoji }),
     }),
+  getWaGroups: () =>
+    requestJson<{ groups: Array<{ id: string; subject: string; size: number }> }>(
+      withAccountQuery("/api/whatsapp/groups")
+    ),
+  forwardLeadToCourierGroup: (leadId: number, text?: string) =>
+    requestJson<{ ok: boolean; groupJid: string; waMessageId: string | null }>(
+      `/api/leads/${leadId}/forward-courier-group`,
+      {
+        method: "POST",
+        body: JSON.stringify({ text }),
+      }
+    ),
   getLeadProfile: (leadId: number) =>
     requestJson<{ lead: Lead; orders: Order[]; messageCount: number }>(
       `/api/leads/${leadId}/profile`

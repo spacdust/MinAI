@@ -189,4 +189,26 @@ describe("MinAI HTTP API & Socket.IO Contract Suite", () => {
     const body = await res.json();
     assert.equal(body.lead.status, "WHITELIST");
   });
+
+  it("validates POST /api/leads/:id/forward-courier-group (404 & 400 when group not configured)", async () => {
+    const res404 = await fetch(`${baseUrl}/api/leads/999999/forward-courier-group`, {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({}),
+    });
+    assert.equal(res404.status, 404);
+
+    const lead = leadRepo.upsertFromIncoming({
+      accountId: 1,
+      jid: "628777000555@s.whatsapp.net",
+      phone: "628777000555",
+      pushName: "Forward Test",
+    });
+    const res400 = await fetch(`${baseUrl}/api/leads/${lead.id}/forward-courier-group`, {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({}),
+    });
+    assert.equal(res400.status, 400);
+  });
 });

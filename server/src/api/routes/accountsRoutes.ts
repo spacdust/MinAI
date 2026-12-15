@@ -5,7 +5,7 @@ import type { Server as SocketIOServer } from "socket.io";
 import { accountRepo, historySyncRepo, settingsRepo } from "../../database/repositories.js";
 import { deleteAccountKnowledge, initAccountKnowledge } from "../../knowledge/loader.js";
 import { deleteAccountActivityLogs, logActivity } from "../../utils/activityLogger.js";
-import { getAllWaStates, getHistorySyncState, getWaState, logoutWhatsApp, requestPairingCode, startWhatsApp } from "../../whatsapp/client.js";
+import { fetchWaGroups, getAllWaStates, getHistorySyncState, getWaState, logoutWhatsApp, requestPairingCode, startWhatsApp } from "../../whatsapp/client.js";
 import { getMediaDir } from "../../whatsapp/media.js";
 import { clearAccountQueue } from "../../whatsapp/sendQueue.js";
 import { parseAccountId } from "./helpers.js";
@@ -178,6 +178,18 @@ export function registerAccountsRoutes(apiRouter: Router, io: SocketIOServer): v
   apiRouter.get("/whatsapp/history-sync", (req, res) => {
     const accountId = parseAccountId(req);
     res.json(getHistorySyncState(accountId));
+  });
+
+  apiRouter.get("/whatsapp/groups", async (req, res) => {
+    const accountId = parseAccountId(req);
+    try {
+      const groups = await fetchWaGroups(accountId);
+      res.json({ groups });
+    } catch (err) {
+      res.status(400).json({
+        error: err instanceof Error ? err.message : "Gagal memuat daftar grup WhatsApp",
+      });
+    }
   });
 
   apiRouter.post("/whatsapp/connect", (req, res) => {

@@ -3,6 +3,7 @@ import { labelRepo, leadRepo, orderRepo, type Lead } from "../database/repositor
 import { logActivity } from "../utils/activityLogger.js";
 import { applyAutoLabelRules } from "./autoLabeler.js";
 import { maybeAutoSaveLeadContact } from "./contactSync.js";
+import { maybeAutoForwardOrderToCourierGroup } from "./courierGroup.js";
 
 export function extractCustomerNameFromText(text: string): string | null {
   const match = text.match(
@@ -119,6 +120,7 @@ export async function syncManualOrderAndNameFromText(opts: {
   lead = leadRepo.findById(lead.id) ?? lead;
   await applyAutoLabelRules(lead.id, "on_order");
   await applyAutoLabelRules(lead.id, "on_status", { status: "ORDERED" });
+  void maybeAutoForwardOrderToCourierGroup(opts.accountId, order, lead, opts.io);
 
   const leadWithLabels = { ...lead, labels: labelRepo.getForLead(lead.id) };
   opts.io?.emit("order:created", { accountId: opts.accountId, order, lead: leadWithLabels });

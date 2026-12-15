@@ -32,6 +32,7 @@ import { CustomSelect } from "@/components/ui/custom-select";
 import { Input } from "@/components/ui/input";
 import { SettingsAutoLabelTab, type AutoLabelRule, type AutoLabelTrigger } from "@/components/settings/SettingsAutoLabelTab";
 import { SettingsBackupTab } from "@/components/settings/SettingsBackupTab";
+import { SettingsCourierGroupCard } from "@/components/settings/SettingsCourierGroupCard";
 import { SettingsUpdatesTab } from "@/components/settings/SettingsUpdatesTab";
 import { SegmentedControl } from "@/components/ui/segmented-control";
 import { Switch } from "@/components/ui/switch";
@@ -1381,6 +1382,7 @@ export function SettingsPage({ waState, onConnectWa, onLogoutWa }: SettingsPageP
                 </div>
               </CardContent>
             </Card>
+            <SettingsCourierGroupCard />
           </div>
         )}
 
@@ -1490,6 +1492,7 @@ export function SettingsPage({ waState, onConnectWa, onLogoutWa }: SettingsPageP
                 </div>
               </CardContent>
             </Card>
+            <SettingsCourierGroupCard />
           </div>
         )}
 

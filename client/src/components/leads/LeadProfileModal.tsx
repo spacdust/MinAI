@@ -1,6 +1,6 @@
 import { useState, type FormEvent } from "react";
 import { createPortal } from "react-dom";
-import { Check, ExternalLink, Loader2, MapPin, Package, Plus, Save, UserCheck, UserPlus, X } from "lucide-react";
+import { Check, ExternalLink, Forward, Loader2, MapPin, Package, Plus, Save, UserCheck, UserPlus, X } from "lucide-react";
 import { LeadAvatar } from "@/components/LeadAvatar";
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
@@ -265,19 +265,42 @@ export function LeadProfileModal({
                   <Package className="h-3.5 w-3.5 text-primary" />
                   Riwayat Pesanan ({detailOrders.length})
                 </div>
-                <Button
-                  type="button"
-                  size="sm"
-                  variant="outline"
-                  className="h-7 px-2 text-xs"
-                  onClick={() => {
-                    setOrderAddress(formAddress || selectedLead.address || "");
-                    setShowOrderForm((v) => !v);
-                  }}
-                >
-                  <Plus className="h-3.5 w-3.5" />
-                  Catat Order
-                </Button>
+                <div className="flex items-center gap-1.5">
+                  <Button
+                    type="button"
+                    size="sm"
+                    variant="outline"
+                    className="h-7 px-2 text-xs"
+                    onClick={async () => {
+                      try {
+                        await api.forwardLeadToCourierGroup(selectedLead.id);
+                        toast({ type: "success", title: "Order diteruskan ke Grup Kurir" });
+                      } catch (err) {
+                        toast({
+                          type: "error",
+                          title: "Gagal meneruskan ke Grup Kurir",
+                          description: err instanceof Error ? err.message : undefined,
+                        });
+                      }
+                    }}
+                  >
+                    <Forward className="h-3.5 w-3.5" />
+                    Kirim ke Grup Kurir
+                  </Button>
+                  <Button
+                    type="button"
+                    size="sm"
+                    variant="outline"
+                    className="h-7 px-2 text-xs"
+                    onClick={() => {
+                      setOrderAddress(formAddress || selectedLead.address || "");
+                      setShowOrderForm((v) => !v);
+                    }}
+                  >
+                    <Plus className="h-3.5 w-3.5" />
+                    Catat Order
+                  </Button>
+                </div>
               </div>
               {showOrderForm && (
                 <form

@@ -43,6 +43,9 @@ export async function syncLeadToWhatsAppContact(
   if (!lead) {
     throw new Error("Prospek tidak ditemukan");
   }
+  if (lead.jid.endsWith("@g.us")) {
+    throw new Error("Grup WhatsApp tidak perlu disimpan ke kontak");
+  }
   const accountId = lead.account_id ?? 1;
   if (getWaState(accountId).status !== "connected") {
     throw new Error("WhatsApp belum terhubung. Scan QR terlebih dahulu.");
@@ -75,6 +78,9 @@ export async function unsyncLeadFromWhatsAppContact(
   const lead = leadRepo.findById(leadId);
   if (!lead) {
     throw new Error("Prospek tidak ditemukan");
+  }
+  if (lead.jid.endsWith("@g.us")) {
+    throw new Error("Grup WhatsApp tidak perlu disimpan ke kontak");
   }
   const accountId = lead.account_id ?? 1;
   const cleanDigits = lead.phone.replace(/\D/g, "");

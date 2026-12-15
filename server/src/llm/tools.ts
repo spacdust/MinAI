@@ -15,6 +15,7 @@ import {
 import { logActivity } from "../utils/activityLogger.js";
 import { logger } from "../utils/logger.js";
 import { notifyAccountAdmins } from "../whatsapp/adminNotify.js";
+import { maybeAutoForwardOrderToCourierGroup } from "../whatsapp/courierGroup.js";
 import {
   getWaState,
   sendWhatsAppImage,
@@ -182,6 +183,7 @@ export async function executeToolCall(
     const orderCount = orderRepo.countForLead(ctx.lead.id);
     await applyAutoLabelRules(ctx.lead.id, "on_order", { orderCount });
     await applyAutoLabelRules(ctx.lead.id, "on_status", { status: "ORDERED" });
+    void maybeAutoForwardOrderToCourierGroup(accountId, order, ctx.lead, ctx.io);
     void maybeAutoSaveLeadContact(ctx.lead.id, "on_order", {
       overrideName: customerName,
       io: ctx.io,

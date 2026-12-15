@@ -11,6 +11,7 @@ import {
   ChevronUp,
   Download,
   FileText,
+  Forward,
   ImagePlus,
   MailOpen,
   MessageSquare,
@@ -82,7 +83,7 @@ interface InboxPageProps {
   onClearQuickFilter?: () => void;
 }
 
-type InboxFilter = "all" | "need_human" | "ai" | "paused" | "followup" | "crm";
+type InboxFilter = "all" | "need_human" | "ai" | "paused" | "followup" | "crm" | "groups" | "whitelist";
 
 const FUNNEL_STATUSES: LeadStatus[] = [
   "HISTORY_CHAT",
@@ -226,6 +227,8 @@ export function InboxPage({
       ) {
         return false;
       }
+      if (filter === "groups" && !l.jid.endsWith("@g.us")) return false;
+      if (filter === "whitelist" && l.status !== "WHITELIST") return false;
       if (filter === "ai" && (l.is_paused || l.status === "WHITELIST")) return false;
       if (filter === "paused" && !l.is_paused) return false;
       if (
@@ -624,6 +627,23 @@ export function InboxPage({
     }
   };
 
+  const handleForwardCourierGroup = async (text?: string) => {
+    if (!selectedLead) return;
+    try {
+      await api.forwardLeadToCourierGroup(selectedLead.id, text);
+      toast({
+        type: "success",
+        title: "Diteruskan ke Grup Kurir",
+      });
+    } catch (err) {
+      toast({
+        type: "error",
+        title: "Gagal meneruskan ke Grup Kurir",
+        description: err instanceof Error ? err.message : undefined,
+      });
+    }
+  };
+
   const scrollToQuotedMessage = (quotedWaId: string | null | undefined) => {
     if (!quotedWaId) return;
     const target = messages.find((item) => item.wa_message_id === quotedWaId);
@@ -950,7 +970,7 @@ export function InboxPage({
               className="h-8 pl-8 text-xs"
             />
           </div>
-          <div className="grid grid-cols-3 gap-1">
+          <div className="flex flex-wrap gap-1">
             {(
               [
                 { id: "all", label: "Semua" },
@@ -959,6 +979,8 @@ export function InboxPage({
                 { id: "paused", label: "Dijeda" },
                 { id: "followup", label: "Follow-Up" },
                 { id: "crm", label: "CRM" },
+                { id: "groups", label: "Grup" },
+                { id: "whitelist", label: "Whitelist" },
               ] as const
             ).map((f) => (
               <button
@@ -966,7 +988,7 @@ export function InboxPage({
                 type="button"
                 onClick={() => setFilter(f.id)}
                 className={cn(
-                  "rounded-md px-1.5 py-1 text-center text-[11px] font-medium transition-colors",
+                  "rounded-md px-2 py-1 text-center text-[11px] font-medium transition-colors",
                   filter === f.id
                     ? "bg-primary text-primary-foreground shadow-xs"
                     : "bg-secondary/80 text-muted-foreground hover:bg-secondary hover:text-foreground"
@@ -1173,14 +1195,22 @@ export function InboxPage({
                         <span
                           className={cn(
                             "shrink-0 rounded px-1.5 py-0.5 text-[9px] font-medium leading-none",
-                            lead.status === "WHITELIST"
-                              ? "bg-indigo-500/15 text-indigo-600 dark:text-indigo-400"
-                              : lead.is_paused
-                                ? "bg-rose-500/15 text-rose-600 dark:text-rose-400"
-                                : "bg-muted text-muted-foreground"
+                            lead.jid.endsWith("@g.us")
+                              ? "bg-teal-500/15 text-teal-700 dark:text-teal-300"
+                              : lead.status === "WHITELIST"
+                                ? "bg-indigo-500/15 text-indigo-600 dark:text-indigo-400"
+                                : lead.is_paused
+                                  ? "bg-rose-500/15 text-rose-600 dark:text-rose-400"
+                                  : "bg-muted text-muted-foreground"
                           )}
                         >
-                          {lead.status === "WHITELIST" ? "Whitelist" : lead.is_paused ? "Dijeda" : "AI"}
+                          {lead.jid.endsWith("@g.us")
+                            ? "Grup"
+                            : lead.status === "WHITELIST"
+                              ? "Whitelist"
+                              : lead.is_paused
+                                ? "Dijeda"
+                                : "AI"}
                         </span>
                       </div>
                     </div>
@@ -1607,6 +1637,17 @@ export function InboxPage({
                           type="button"
                           onClick={() => {
                             setMenuOpen(false);
+                            void handleForwardCourierGroup();
+                          }}
+                          className="flex w-full items-center gap-2 rounded-md px-2.5 py-1.5 text-left text-xs font-medium hover:bg-accent"
+                        >
+                          <Forward className="h-3.5 w-3.5 text-muted-foreground" />
+                          Teruskan ke Grup Kurir
+                        </button>
+                        <button
+                          type="button"
+                          onClick={() => {
+                            setMenuOpen(false);
                             void handleTogglePin();
                           }}
                           className="flex w-full items-center gap-2 rounded-md px-2.5 py-1.5 text-left text-xs font-medium hover:bg-accent"
@@ -1827,6 +1868,16 @@ export function InboxPage({
                 const actionButtons =
                   (canReplyMsg || canEditMsg || canDeleteMsg) && !isEditingThis ? (
                     <div className="flex shrink-0 items-center gap-0.5 opacity-0 transition-opacity group-hover:opacity-100 focus-within:opacity-100">
+                      {canReplyMsg && (
+                        <button
+                          type="button"
+                          title="Teruskan pesan ke Grup Kurir"
+                          onClick={() => void handleForwardCourierGroup(m.content)}
+                          className="inline-flex h-6 w-6 items-center justify-center rounded-md text-muted-foreground hover:bg-accent hover:text-foreground"
+                        >
+                          <Forward className="h-3 w-3" />
+                        </button>
+                      )}
                       {canReplyMsg && (
                         <button
                           type="button"
