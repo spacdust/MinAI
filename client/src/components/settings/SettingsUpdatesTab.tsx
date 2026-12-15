@@ -314,7 +314,7 @@ export function SettingsUpdatesTab() {
             <div>
               <CardTitle>Catatan Update (Commit GitHub)</CardTitle>
               <p className="text-xs text-muted-foreground">
-                15 commit terakhir lengkap dengan catatan pembaruan yang terpasang di server ini.
+                30 commit terakhir beserta catatan pembaruan yang terpasang di server ini.
               </p>
             </div>
           </CardHeader>

@@ -71,7 +71,7 @@ export async function checkRemoteUpdate(doFetch = true): Promise<RemoteUpdateSta
 
     let recentCommits: Array<{ hash: string; date: string; message: string; notes?: string }> = [];
     try {
-      const logLocal = await runGit(["log", "-n", "15", "--pretty=format:%h%x1f%cs%x1f%s%x1f%b%x1e"]);
+      const logLocal = await runGit(["log", "-n", "30", "--pretty=format:%h%x1f%cs%x1f%s%x1f%b%x1e"]);
       recentCommits = logLocal
         ? logLocal
             .split("\x1e")
