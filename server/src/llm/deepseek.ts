@@ -60,7 +60,7 @@ export function resolveLlmConfig(
   return { apiKey, baseURL, model };
 }
 
-function createLlmClient(apiKey: string, baseURL: string): OpenAI {
+export function createLlmClient(apiKey: string, baseURL: string): OpenAI {
   return new OpenAI({
     apiKey,
     baseURL,

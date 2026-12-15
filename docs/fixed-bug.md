@@ -25,6 +25,15 @@ Setiap bug yang sudah diperbaiki wajib dicatat menggunakan format berikut:
 
 ## Daftar Bug Teratasi
 
+### [BUG-059] Pesan Masuk Saat Bot Offline (`messages.upsert` type `append`) Tidak Masuk ke Kotak Masuk
+- **Tanggal Ditemukan / Diperbaiki**: 2026-12-15
+- **Komponen**: `server/whatsapp/client`, `server/whatsapp/messageHandler`, `server/database/repos/messageRepo`
+- **Tingkat Keparahan**: Critical
+- **Gejala (Symptom)**: Saat server/bot sempat mati atau offline lalu dinyalakan kembali, chat masuk atau balasan dari HP yang terjadi selama offline tidak masuk ke percakapan di Kotak Masuk (terjadi kekosongan di tengah dibanding chat di HP).
+- **Akar Masalah (Root Cause)**: Listener `messages.upsert` di `client.ts` memblokir semua event selain `type === "notify"` (`if (type !== "notify") return;`), padahal Baileys mengirim pesan offline/terlewat dengan `type === "append"`.
+- **Perbaikan (Fix)**: Menerima `type === "append"` di `client.ts`, menambahkan parameter `createdAt` opsional di `messageRepo.create()` agar timestamp asli pesan offline terjaga kronologis, serta membatasi auto-reply AI pada `append` hanya untuk pesan terbaru (`<= 15 menit`) agar pesan lama tetap masuk Kotak Masuk tanpa memicu balasan AI mendadak.
+- **Status**: Resolved / Verified
+
 ### [BUG-058] Mode `on_name_known` Menyimpan Kontak Otomatis Hanya dari `push_name` Profil WA
 - **Tanggal Ditemukan / Diperbaiki**: 2026-12-15
 - **Komponen**: `server/whatsapp/messageHandler`, `server/whatsapp/contactSync`, `client/pages/SettingsPage`

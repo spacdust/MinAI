@@ -243,7 +243,8 @@ function extractFacebookAdMetadata(
 export async function handleIncomingMessages(
   messages: WAMessage[],
   io: SocketIOServer,
-  accountId = 1
+  accountId = 1,
+  upsertType: "notify" | "append" = "notify"
 ): Promise<void> {
   ioRef = io;
 
@@ -253,6 +254,15 @@ export async function handleIncomingMessages(
     const jid = normalizeDeviceJid(rawJid);
     const keyAny = msg.key as { remoteJidAlt?: string; senderPn?: string } | undefined;
     const altPnJid = keyAny?.remoteJidAlt || keyAny?.senderPn || null;
+    const rawTs = Number((msg as { messageTimestamp?: unknown }).messageTimestamp ?? 0);
+    const msgTimestampMs = Number.isFinite(rawTs) && rawTs > 0 ? (rawTs > 1e12 ? rawTs : rawTs * 1000) : null;
+    const msgCreatedAt = msgTimestampMs
+      ? new Date(msgTimestampMs).toISOString().replace("T", " ").slice(0, 19)
+      : null;
+    const isStaleAppend =
+      upsertType === "append" &&
+      msgTimestampMs !== null &&
+      Date.now() - msgTimestampMs > 15 * 60_000;
 
     const parsed = parseIncomingMessage(msg);
     if (!parsed) {
@@ -337,6 +347,7 @@ export async function handleIncomingMessages(
         mediaUrl,
         mediaMime: parsed.mimeType ?? null,
         mediaName: parsed.fileName ?? null,
+        createdAt: upsertType === "append" ? msgCreatedAt : null,
       });
 
       const pauseMinutes = settingsRepo.getAutoPauseMinutes(accountId);
@@ -421,6 +432,7 @@ export async function handleIncomingMessages(
       mediaUrl,
       mediaMime: parsed.mimeType ?? null,
       mediaName: parsed.fileName ?? null,
+      createdAt: upsertType === "append" ? msgCreatedAt : null,
     });
 
     const freshLead = leadRepo.findById(lead.id) ?? lead;
@@ -534,7 +546,9 @@ export async function handleIncomingMessages(
       continue;
     }
 
-      debouncer.enqueue(jid, lead.id, parsed.aiText, accountId);
+      if (!isStaleAppend) {
+        debouncer.enqueue(jid, lead.id, parsed.aiText, accountId);
+      }
     } finally {
       if (dedupKey) {
         processingWaMessageIds.delete(dedupKey);

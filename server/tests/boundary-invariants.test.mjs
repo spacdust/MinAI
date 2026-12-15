@@ -23,6 +23,7 @@ const envMod = await import(pathToFileURL(path.join(distDir, "config", "env.js")
 const historySyncMod = await import(pathToFileURL(path.join(distDir, "whatsapp", "waHistorySync.js")).href);
 const contactSyncMod = await import(pathToFileURL(path.join(distDir, "whatsapp", "contactSync.js")).href);
 const autoUpdaterMod = await import(pathToFileURL(path.join(distDir, "utils", "autoUpdater.js")).href);
+const msgHandlerMod = await import(pathToFileURL(path.join(distDir, "whatsapp", "messageHandler.js")).href);
 const historySyncRepoMod = repoMod.historySyncRepo;
 
 const { getDb, initDatabase } = dbMod;
@@ -529,5 +530,41 @@ describe("MinAI Boundary & Invariant Test Suite (BUG-001 to BUG-056)", () => {
       }),
       false
     );
+  });
+
+  it("ingests offline messages (upsertType='append') into existing inbox chronologically without AI blast ([BUG-059])", async () => {
+    const phone = "628999000555";
+    const jid = `${phone}@s.whatsapp.net`;
+    const lead = leadRepo.upsertFromIncoming({ accountId, jid, phone, pushName: "Offline Customer" });
+    messageRepo.create({ accountId, leadId: lead.id, senderType: "bot", content: "Halo kak, ada yang bisa dibantu?" });
+
+    let processorCalled = false;
+    msgHandlerMod.registerMessageProcessor(async () => {
+      processorCalled = true;
+    });
+
+    // Simulate a missed message that arrived 2 hours ago while bot was offline (type='append')
+    const twoHoursAgoSec = Math.floor((Date.now() - 2 * 3600_000) / 1000);
+    await msgHandlerMod.handleIncomingMessages(
+      [
+        {
+          key: { id: "offline-msg-1", remoteJid: jid, fromMe: false },
+          messageTimestamp: twoHoursAgoSec,
+          pushName: "Offline Customer",
+          message: { conversation: "Kak saya mau pesan 2 box dong" },
+        },
+      ],
+      { emit() {} },
+      accountId,
+      "append"
+    );
+
+    const msgs = messageRepo.getRecentForContext(lead.id, 20);
+    assert.equal(
+      msgs.some((m) => m.wa_message_id === "offline-msg-1" && m.content.includes("pesan 2 box")),
+      true,
+      "Offline append message must be saved into existing inbox"
+    );
+    assert.equal(processorCalled, false, "Stale (>15m) offline append message must NOT trigger AI auto-reply blast");
   });
 });

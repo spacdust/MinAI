@@ -492,8 +492,13 @@ export async function startWhatsApp(
 
     socket.ev.on("messages.upsert", async ({ messages, type }) => {
       if (rt.sock !== socket) return;
-      if (type !== "notify") return;
-      await handleIncomingMessages(messages as WAMessage[], io, accountId);
+      if (type !== "notify" && type !== "append") return;
+      await handleIncomingMessages(
+        messages as WAMessage[],
+        io,
+        accountId,
+        type === "append" ? "append" : "notify"
+      );
     });
 
     const toSqliteUtc = (ts: unknown): string | null => {

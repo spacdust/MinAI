@@ -4,6 +4,7 @@ import path from "node:path";
 import { promisify } from "node:util";
 import { env } from "../config/env.js";
 import { settingsRepo } from "../database/repositories.js";
+import { createLlmClient, resolveLlmConfig } from "../llm/deepseek.js";
 import { hasActiveQueueTasks } from "../whatsapp/sendQueue.js";
 import { logActivity } from "./activityLogger.js";
 import { logger } from "./logger.js";
@@ -30,6 +31,60 @@ export interface RemoteUpdateStatus {
 let updateCheckTimer: NodeJS.Timeout | null = null;
 let isRestartingForUpdate = false;
 let lastStatus: RemoteUpdateStatus | null = null;
+const commitTranslationCache = new Map<string, { message: string; notes?: string }>();
+
+async function translateCommitsToIndonesian(
+  items: Array<{ hash: string; message: string; notes?: string }>
+): Promise<Map<string, { message: string; notes?: string }>> {
+  const missing = items.filter((it) => it.hash && !commitTranslationCache.has(it.hash));
+  if (missing.length === 0) return commitTranslationCache;
+
+  try {
+    const { apiKey, baseURL, model } = resolveLlmConfig();
+    if (!apiKey) return commitTranslationCache;
+
+    const client = createLlmClient(apiKey, baseURL);
+    const payload = missing.map((it) => ({
+      hash: it.hash,
+      message: it.message,
+      ...(it.notes ? { notes: it.notes } : {}),
+    }));
+
+    const resp = await client.chat.completions.create({
+      model,
+      temperature: 0.2,
+      max_tokens: 1800,
+      messages: [
+        {
+          role: "system",
+          content:
+            "Terjemahkan daftar commit Git berikut ke Bahasa Indonesia yang natural, ringkas, dan jelas untuk admin toko. Pertahankan istilah teknis seperti JID, @lid, SQLite, CRM, Follow-Up, ZIP, CSV, API bila perlu. Balas HANYA JSON array valid dengan format: [{\"hash\":\"...\",\"message\":\"...\",\"notes\":\"...\"}] (hilangkan notes jika input tidak punya notes).",
+        },
+        {
+          role: "user",
+          content: JSON.stringify(payload),
+        },
+      ],
+    });
+
+    const rawText = resp.choices[0]?.message?.content?.trim() ?? "";
+    const jsonMatch = rawText.match(/\[[\s\S]*\]/);
+    if (!jsonMatch) return commitTranslationCache;
+    const parsed = JSON.parse(jsonMatch[0]) as Array<{ hash?: string; message?: string; notes?: string }>;
+    if (Array.isArray(parsed)) {
+      for (const row of parsed) {
+        const h = String(row.hash ?? "").trim();
+        const msg = String(row.message ?? "").trim();
+        if (!h || !msg) continue;
+        const notes = typeof row.notes === "string" && row.notes.trim() ? row.notes.trim() : undefined;
+        commitTranslationCache.set(h, { message: msg, ...(notes ? { notes } : {}) });
+      }
+    }
+  } catch {
+    // Fallback to original commit text if LLM is unavailable
+  }
+  return commitTranslationCache;
+}
 
 async function runGit(args: string[]): Promise<string> {
   const { stdout } = await execFileAsync("git", args, {
@@ -109,14 +164,36 @@ export async function checkRemoteUpdate(doFetch = true): Promise<RemoteUpdateSta
     const dirtyFiles = porcelain ? porcelain.split(/\r?\n/).map((l) => l.trim()).filter(Boolean) : [];
     const dirtyWorkingTree = dirtyFiles.length > 0;
 
+    if (doFetch) {
+      const pendingItems = commits.map((line) => {
+        const idx = line.indexOf(" ");
+        return {
+          hash: idx > 0 ? line.slice(0, idx).trim() : "",
+          message: idx > 0 ? line.slice(idx + 1).trim() : line,
+        };
+      });
+      await translateCommitsToIndonesian([...recentCommits, ...pendingItems]);
+    }
+
+    const translatedRecent = recentCommits.map((c) => {
+      const tr = commitTranslationCache.get(c.hash);
+      return tr ? { ...c, message: tr.message, ...(tr.notes ? { notes: tr.notes } : {}) } : c;
+    });
+    const translatedPending = commits.map((line) => {
+      const idx = line.indexOf(" ");
+      const hash = idx > 0 ? line.slice(0, idx).trim() : "";
+      const tr = hash ? commitTranslationCache.get(hash) : undefined;
+      return tr ? `${hash} ${tr.message}` : line;
+    });
+
     const status: RemoteUpdateStatus = {
       supported: true,
       supervised,
       currentCommit,
       remoteCommit,
       behindCount,
-      commits,
-      recentCommits,
+      commits: translatedPending,
+      recentCommits: translatedRecent,
       dirtyWorkingTree,
       dirtyFiles,
       checkedAt,

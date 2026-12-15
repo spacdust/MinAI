@@ -15,6 +15,7 @@ export const messageRepo = {
     mediaMime?: string | null;
     mediaName?: string | null;
     tokensUsed?: number;
+    createdAt?: string | null;
   }): Message {
     const db = getDb();
     const leadRow = db.prepare(`SELECT account_id FROM leads WHERE id = ?`).get(input.leadId) as
@@ -23,8 +24,8 @@ export const messageRepo = {
     const accountId = input.accountId ?? leadRow?.account_id ?? 1;
     const result = db
       .prepare(
-        `INSERT INTO messages (account_id, lead_id, wa_message_id, sender_type, message_type, content, media_url, media_mime, media_name, tokens_used)
-         VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`
+        `INSERT INTO messages (account_id, lead_id, wa_message_id, sender_type, message_type, content, media_url, media_mime, media_name, tokens_used, created_at)
+         VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, COALESCE(?, datetime('now')))`
       )
       .run(
         accountId,
@@ -36,7 +37,8 @@ export const messageRepo = {
         input.mediaUrl ?? null,
         input.mediaMime ?? null,
         input.mediaName ?? null,
-        input.tokensUsed ?? 0
+        input.tokensUsed ?? 0,
+        input.createdAt ?? null
       );
 
     if (input.senderType !== "bot") {
