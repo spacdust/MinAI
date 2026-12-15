@@ -1,5 +1,7 @@
-import { useEffect, useState } from "react";
+import { useEffect, useRef, useState } from "react";
 import {
+  AlertTriangle,
+  CheckCircle2,
   Clock,
   Download,
   GitBranch,
@@ -16,6 +18,7 @@ import { useToast } from "@/components/ui/toast";
 import { api } from "@/services/api";
 
 type SystemUpdateStatus = Awaited<ReturnType<typeof api.getSystemUpdateStatus>>;
+type UpdatePhase = "idle" | "stopping" | "building" | "verifying" | "done" | "timeout";
 
 function formatIsoWib(iso: string): string {
   const d = new Date(iso);
@@ -35,6 +38,11 @@ export function SettingsUpdatesTab() {
   const [loading, setLoading] = useState(true);
   const [checking, setChecking] = useState(false);
   const [applying, setApplying] = useState(false);
+  const [updatePhase, setUpdatePhase] = useState<UpdatePhase>("idle");
+  const [elapsedSec, setElapsedSec] = useState(0);
+  const [targetCommitLabel, setTargetCommitLabel] = useState("");
+  const sawOfflineRef = useRef(false);
+  const startedAtRef = useRef(0);
 
   const loadStatus = async (showToast = false) => {
     if (showToast) setChecking(true);
@@ -67,6 +75,76 @@ export function SettingsUpdatesTab() {
   useEffect(() => {
     void loadStatus(false);
   }, []);
+
+  useEffect(() => {
+    if (updatePhase !== "stopping" && updatePhase !== "building") return;
+
+    const tickTimer = window.setInterval(() => {
+      setElapsedSec(Math.floor((Date.now() - startedAtRef.current) / 1000));
+    }, 1000);
+
+    let cancelled = false;
+    const pollHealth = async () => {
+      if (cancelled) return;
+      const ctrl = new AbortController();
+      const timeoutId = window.setTimeout(() => ctrl.abort(), 1800);
+      try {
+        const res = await fetch("/api/health", { cache: "no-store", signal: ctrl.signal });
+        window.clearTimeout(timeoutId);
+        if (cancelled) return;
+        if (res.ok) {
+          const elapsed = Date.now() - startedAtRef.current;
+          if (sawOfflineRef.current || elapsed >= 8000) {
+            setUpdatePhase("verifying");
+            try {
+              const latest = await api.getSystemUpdateStatus();
+              if (!cancelled) {
+                setStatus(latest);
+                setUpdatePhase("done");
+                setApplying(false);
+              }
+            } catch {
+              if (!cancelled) {
+                setUpdatePhase("done");
+                setApplying(false);
+              }
+            }
+          }
+        } else {
+          sawOfflineRef.current = true;
+          setUpdatePhase("building");
+        }
+      } catch {
+        window.clearTimeout(timeoutId);
+        if (cancelled) return;
+        sawOfflineRef.current = true;
+        setUpdatePhase("building");
+      }
+
+      if (!cancelled && Date.now() - startedAtRef.current > 180_000) {
+        setUpdatePhase("timeout");
+        setApplying(false);
+      }
+    };
+
+    const pollTimer = window.setInterval(() => {
+      void pollHealth();
+    }, 2000);
+
+    return () => {
+      cancelled = true;
+      window.clearInterval(tickTimer);
+      window.clearInterval(pollTimer);
+    };
+  }, [updatePhase]);
+
+  useEffect(() => {
+    if (updatePhase !== "done") return;
+    const reloadTimer = window.setTimeout(() => {
+      window.location.reload();
+    }, 2000);
+    return () => window.clearTimeout(reloadTimer);
+  }, [updatePhase]);
 
   const handleToggleAutoUpdate = async (next: boolean) => {
     setStatus((prev) => (prev ? { ...prev, autoUpdateEnabled: next } : prev));
@@ -108,13 +186,13 @@ export function SettingsUpdatesTab() {
 
   const handleApplyUpdate = async () => {
     setApplying(true);
+    sawOfflineRef.current = false;
+    startedAtRef.current = Date.now();
+    setElapsedSec(0);
+    setTargetCommitLabel(status?.remoteCommit || "");
+    setUpdatePhase("stopping");
     try {
-      const res = await api.applySystemUpdate();
-      toast({
-        type: "success",
-        title: "Update dimulai",
-        description: res.message,
-      });
+      await api.applySystemUpdate();
     } catch (err) {
       toast({
         type: "error",
@@ -122,6 +200,7 @@ export function SettingsUpdatesTab() {
         description: err instanceof Error ? err.message : undefined,
       });
       setApplying(false);
+      setUpdatePhase("idle");
     }
   };
 
@@ -349,6 +428,113 @@ export function SettingsUpdatesTab() {
           </CardContent>
         </Card>
       </div>
+
+      {updatePhase !== "idle" && (
+        <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/60 p-4 backdrop-blur-xs">
+          <div className="w-full max-w-md rounded-xl border border-border bg-card p-5 shadow-2xl">
+            <div className="flex items-start gap-3">
+              {updatePhase === "done" ? (
+                <CheckCircle2 className="mt-0.5 h-6 w-6 shrink-0 text-emerald-500" />
+              ) : updatePhase === "timeout" ? (
+                <AlertTriangle className="mt-0.5 h-6 w-6 shrink-0 text-amber-500" />
+              ) : (
+                <Loader2 className="mt-0.5 h-6 w-6 shrink-0 animate-spin text-primary" />
+              )}
+              <div className="min-w-0 flex-1">
+                <h3 className="text-base font-semibold text-foreground">
+                  {updatePhase === "done"
+                    ? "Pembaruan Berhasil!"
+                    : updatePhase === "timeout"
+                      ? "Menunggu Server Terlalu Lama"
+                      : "Memperbarui Aplikasi MinAI..."}
+                </h3>
+                <p className="mt-1 text-xs text-muted-foreground">
+                  {updatePhase === "done"
+                    ? `Server sudah aktif kembali pada commit ${status?.currentCommit || targetCommitLabel || "terbaru"}. Halaman akan dimuat ulang otomatis...`
+                    : updatePhase === "timeout"
+                      ? "Proses melewati 3 menit. Periksa jendela terminal start-minai.bat di server untuk melihat detail log."
+                      : `Jangan tutup server. Proses tarik update & build ulang berjalan otomatis (${elapsedSec} detik).`}
+                </p>
+              </div>
+            </div>
+
+            <div className="mt-4 space-y-2 rounded-lg border border-border bg-secondary/20 p-3 text-xs">
+              {[
+                {
+                  key: "stopping",
+                  label: "1. Menghentikan server & antrean WA dengan aman",
+                  done: updatePhase !== "stopping",
+                  active: updatePhase === "stopping",
+                },
+                {
+                  key: "building",
+                  label: "2. Menarik update GitHub & build ulang (client + server)",
+                  done: updatePhase === "verifying" || updatePhase === "done",
+                  active: updatePhase === "building",
+                },
+                {
+                  key: "verifying",
+                  label: "3. Menyalakan ulang server & verifikasi versi",
+                  done: updatePhase === "done",
+                  active: updatePhase === "verifying",
+                },
+              ].map((step) => (
+                <div key={step.key} className="flex items-center gap-2">
+                  {step.done ? (
+                    <CheckCircle2 className="h-4 w-4 shrink-0 text-emerald-500" />
+                  ) : step.active ? (
+                    <Loader2 className="h-4 w-4 shrink-0 animate-spin text-primary" />
+                  ) : (
+                    <Clock className="h-4 w-4 shrink-0 text-muted-foreground/50" />
+                  )}
+                  <span
+                    className={
+                      step.done
+                        ? "font-medium text-emerald-600 dark:text-emerald-400"
+                        : step.active
+                          ? "font-medium text-foreground"
+                          : "text-muted-foreground"
+                    }
+                  >
+                    {step.label}
+                  </span>
+                </div>
+              ))}
+            </div>
+
+            <div className="mt-4 flex justify-end gap-2">
+              {updatePhase === "done" && (
+                <Button type="button" size="sm" onClick={() => window.location.reload()}>
+                  Muat Ulang Sekarang
+                </Button>
+              )}
+              {updatePhase === "timeout" && (
+                <>
+                  <Button
+                    type="button"
+                    size="sm"
+                    variant="outline"
+                    onClick={() => setUpdatePhase("idle")}
+                  >
+                    Tutup
+                  </Button>
+                  <Button
+                    type="button"
+                    size="sm"
+                    onClick={() => {
+                      startedAtRef.current = Date.now();
+                      setElapsedSec(0);
+                      setUpdatePhase("building");
+                    }}
+                  >
+                    Cek Ulang
+                  </Button>
+                </>
+              )}
+            </div>
+          </div>
+        </div>
+      )}
     </div>
   );
 }
