@@ -1,4 +1,5 @@
 import { useEffect, useRef, useState } from "react";
+import { createPortal } from "react-dom";
 import {
   AlertTriangle,
   CheckCircle2,
@@ -96,19 +97,7 @@ export function SettingsUpdatesTab() {
           const elapsed = Date.now() - startedAtRef.current;
           if (sawOfflineRef.current || elapsed >= 8000) {
             setUpdatePhase("verifying");
-            try {
-              const latest = await api.getSystemUpdateStatus();
-              if (!cancelled) {
-                setStatus(latest);
-                setUpdatePhase("done");
-                setApplying(false);
-              }
-            } catch {
-              if (!cancelled) {
-                setUpdatePhase("done");
-                setApplying(false);
-              }
-            }
+            return;
           }
         } else {
           sawOfflineRef.current = true;
@@ -135,6 +124,40 @@ export function SettingsUpdatesTab() {
       cancelled = true;
       window.clearInterval(tickTimer);
       window.clearInterval(pollTimer);
+    };
+  }, [updatePhase]);
+
+  useEffect(() => {
+    if (updatePhase !== "verifying") return;
+    let cancelled = false;
+    const fallbackTimer = window.setTimeout(() => {
+      if (!cancelled) {
+        setUpdatePhase("done");
+        setApplying(false);
+      }
+    }, 10_000);
+
+    void api
+      .getSystemUpdateStatus()
+      .then((latest) => {
+        if (!cancelled) {
+          setStatus(latest);
+        }
+      })
+      .catch(() => {
+        // Proceed to done even if status check fails transiently
+      })
+      .finally(() => {
+        window.clearTimeout(fallbackTimer);
+        if (!cancelled) {
+          setUpdatePhase("done");
+          setApplying(false);
+        }
+      });
+
+    return () => {
+      cancelled = true;
+      window.clearTimeout(fallbackTimer);
     };
   }, [updatePhase]);
 
@@ -429,8 +452,9 @@ export function SettingsUpdatesTab() {
         </Card>
       </div>
 
-      {updatePhase !== "idle" && (
-        <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/60 p-4 backdrop-blur-xs">
+      {updatePhase !== "idle" &&
+        createPortal(
+          <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/60 p-4 backdrop-blur-xs">
           <div className="w-full max-w-md rounded-xl border border-border bg-card p-5 shadow-2xl">
             <div className="flex items-start gap-3">
               {updatePhase === "done" ? (
@@ -533,8 +557,9 @@ export function SettingsUpdatesTab() {
               )}
             </div>
           </div>
-        </div>
-      )}
+        </div>,
+          document.body
+        )}
     </div>
   );
 }
