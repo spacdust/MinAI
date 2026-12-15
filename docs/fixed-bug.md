@@ -25,6 +25,15 @@ Setiap bug yang sudah diperbaiki wajib dicatat menggunakan format berikut:
 
 ## Daftar Bug Teratasi
 
+### [BUG-060] Pelanggan Berlabel `Order baru` Langsung Masuk ke Daftar & Tab CRM Sebelum `Order Selesai`
+- **Tanggal Ditemukan / Diperbaiki**: 2026-12-15
+- **Komponen**: `server/database/repos/crmRepo`, `server/database/repos/orderRepo`
+- **Tingkat Keparahan**: High
+- **Gejala (Symptom)**: Saat pengaturan `auto_crm_require_label` diisi (mis. `Order Selesai`), pelanggan yang baru memesan dan baru diberi label `Order baru` tetap langsung muncul di **Daftar Pelanggan CRM** dan tab **CRM** di Kotak Masuk.
+- **Akar Masalah (Root Cause)**: `orderRepo.create()` memanggil `crmRepo.upsertFromOrder()` tanpa memeriksa `auto_crm_require_label` dan status `WHITELIST`, dan `crmRepo.list()` / `crmRepo.findForLead()` belum menyaring kontak `source = 'order'` yang belum memiliki label pemicu.
+- **Perbaikan (Fix)**: Menambahkan helper `hasCrmTriggerLabel()` di `crmRepo.ts`, menegakkan pengecekan `WHITELIST` dan `auto_crm_require_label` di `upsertFromOrder()`, `list()`, dan `findForLead()`, serta melengkapi `enrollOnTriggerLabel()` agar repeat order ter-reset saat label pemicu dipasang.
+- **Status**: Resolved / Verified
+
 ### [BUG-059] Pesan Masuk Saat Bot Offline (`messages.upsert` type `append`) Tidak Masuk ke Kotak Masuk
 - **Tanggal Ditemukan / Diperbaiki**: 2026-12-15
 - **Komponen**: `server/whatsapp/client`, `server/whatsapp/messageHandler`, `server/database/repos/messageRepo`

@@ -1085,4 +1085,64 @@ describe("MinAI Boundary & Invariant Test Suite (BUG-001 to BUG-056)", () => {
     );
     assert.equal(groupQuote.quotedSender, "Dewi Admin");
   });
+
+  it("blocks Order baru from entering CRM when auto_crm_require_label is configured until trigger label is attached ([BUG-060])", async () => {
+    const { orderRepo } = await import("../dist/database/repositories.js");
+    const prevRequireLabel = settingsRepo.get("auto_crm_require_label", accountId) ?? "";
+    try {
+      settingsRepo.set("auto_crm_require_label", "Order Selesai", accountId);
+      const orderBaruLabel = labelRepo.upsert({
+        accountId,
+        id: "lbl-crm-order-baru",
+        name: "Order baru",
+        color: 1,
+      });
+      const orderSelesaiLabel = labelRepo.upsert({
+        accountId,
+        id: "lbl-crm-order-selesai",
+        name: "Order Selesai",
+        color: 2,
+      });
+
+      const phone = "628999000601";
+      const lead = leadRepo.upsertFromIncoming({
+        accountId,
+        jid: `${phone}@s.whatsapp.net`,
+        phone,
+        pushName: "Order Baru Customer",
+      });
+      labelRepo.attachToLead(lead.id, orderBaruLabel.id, accountId);
+
+      // Creating an order while lead only has "Order baru" must NOT enroll into CRM
+      orderRepo.create({
+        accountId,
+        leadId: lead.id,
+        customerName: "Order Baru Customer",
+        phone,
+        address: "Jl. Durian 60",
+        itemsSummary: "1 Box Montong",
+      });
+      assert.equal(
+        crmRepo.isCrmLead(lead.id, phone, accountId),
+        false,
+        "Lead with only Order baru must not enter CRM when auto_crm_require_label=Order Selesai"
+      );
+      assert.equal(
+        crmRepo.list({ accountId }).some((c) => c.phone === phone),
+        false,
+        "Order baru contact must not appear in Daftar Pelanggan CRM"
+      );
+
+      // Once "Order Selesai" is attached, enrollOnTriggerLabel enters CRM cleanly
+      labelRepo.attachToLead(lead.id, orderSelesaiLabel.id, accountId);
+      crmRepo.enrollOnTriggerLabel(lead, orderSelesaiLabel.name);
+      assert.equal(crmRepo.isCrmLead(lead.id, phone, accountId), true);
+      assert.equal(
+        crmRepo.list({ accountId }).some((c) => c.phone === phone),
+        true
+      );
+    } finally {
+      settingsRepo.set("auto_crm_require_label", prevRequireLabel, accountId);
+    }
+  });
 });

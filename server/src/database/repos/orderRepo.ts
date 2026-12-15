@@ -54,6 +54,7 @@ export const orderRepo = {
       name: input.customerName,
       leadId: input.leadId,
       orderedAt: created.created_at,
+      respectRequireLabel: true,
     });
 
     automationLogRepo.markConvertedForLead(input.leadId, input.phone, created.id, accountId);

@@ -4,6 +4,32 @@ import { settingsRepo } from "./settingsRepo.js";
 import { fetchLabelsMapByLeadIds, normalizeIndoPhone } from "./shared.js";
 import type { CrmContact, Lead } from "./types.js";
 
+function hasCrmTriggerLabel(
+  accountId: number,
+  leadId: number | null | undefined,
+  phone: string,
+  requireLabel: string
+): boolean {
+  const db = getDb();
+  const cleanPhone = normalizeIndoPhone(phone);
+  const targetLeadId =
+    leadId ??
+    (cleanPhone ? leadRepo.findByPhone(cleanPhone, accountId)?.id : undefined) ??
+    null;
+  if (!targetLeadId) return false;
+  const row = db
+    .prepare(
+      `SELECT 1 as ok
+       FROM lead_labels ll
+       JOIN wa_labels w ON w.id = ll.label_id AND w.account_id = ll.account_id
+       WHERE ll.account_id = ? AND ll.lead_id = ? AND w.deleted = 0
+         AND lower(trim(w.name)) = lower(trim(?))
+       LIMIT 1`
+    )
+    .get(accountId, targetLeadId, requireLabel);
+  return Boolean(row);
+}
+
 export const crmRepo = {
   list(opts: { accountId?: number; search?: string; filter?: "all" | "active" | "paused" } = {}): CrmContact[] {
     const accountId = opts.accountId ?? 1;
@@ -44,10 +70,16 @@ export const crmRepo = {
     const labelsMap = fetchLabelsMapByLeadIds(
       rows.map((r) => r.resolved_lead_id).filter((id): id is number => typeof id === "number" && id > 0)
     );
-    return rows.map(({ resolved_lead_id, ...contact }) => ({
-      ...contact,
-      labels: resolved_lead_id ? (labelsMap.get(resolved_lead_id) ?? []) : [],
-    }));
+    const requireLabel = settingsRepo.get("auto_crm_require_label", accountId)?.trim().toLowerCase();
+    return rows
+      .map(({ resolved_lead_id, ...contact }) => ({
+        ...contact,
+        labels: resolved_lead_id ? (labelsMap.get(resolved_lead_id) ?? []) : [],
+      }))
+      .filter((contact) => {
+        if (!requireLabel || contact.source !== "order") return true;
+        return contact.labels.some((lb) => lb.name.trim().toLowerCase() === requireLabel);
+      });
   },
 
   findById(id: number): CrmContact | undefined {
@@ -85,10 +117,26 @@ export const crmRepo = {
     name: string;
     leadId?: number | null;
     orderedAt?: string;
+    respectRequireLabel?: boolean;
   }): CrmContact | undefined {
     const accountId = input.accountId ?? 1;
     const phone = normalizeIndoPhone(input.phone);
     if (!phone) return undefined;
+    const linkedLead =
+      (input.leadId ? leadRepo.findById(input.leadId) : undefined) ??
+      leadRepo.findByPhone(phone, accountId);
+    if (linkedLead?.status === "WHITELIST") return undefined;
+
+    if (input.respectRequireLabel) {
+      const requireLabel = settingsRepo.get("auto_crm_require_label", accountId)?.trim();
+      if (
+        requireLabel &&
+        !hasCrmTriggerLabel(accountId, linkedLead?.id ?? input.leadId ?? null, phone, requireLabel)
+      ) {
+        return undefined;
+      }
+    }
+
     const db = getDb();
     const cleanName = input.name.trim() || phone;
     const ts = input.orderedAt ?? new Date().toISOString().slice(0, 19).replace("T", " ");
@@ -421,6 +469,7 @@ export const crmRepo = {
 
   enrollOnTriggerLabel(lead: Lead, labelName: string): void {
     const accountId = lead.account_id ?? 1;
+    if (lead.status === "WHITELIST") return;
     const targetLabel = settingsRepo.get("auto_crm_require_label", accountId)?.trim();
     if (!targetLabel) return;
     if (labelName.trim().toLowerCase() !== targetLabel.toLowerCase()) return;
@@ -437,6 +486,24 @@ export const crmRepo = {
       getDb()
         .prepare(`UPDATE crm_contacts SET last_order_at = datetime('now'), lead_id = COALESCE(lead_id, ?) WHERE id = ?`)
         .run(lead.id, existing.id);
+    } else {
+      const db = getDb();
+      const cleanPhone = normalizeIndoPhone(lead.phone);
+      const latestOrder = db
+        .prepare(
+          `SELECT created_at FROM orders
+           WHERE account_id = ? AND status != 'CANCELLED'
+             AND (lead_id = ? OR (? != '' AND phone = ?))
+           ORDER BY created_at DESC, id DESC LIMIT 1`
+        )
+        .get(accountId, lead.id, cleanPhone, cleanPhone) as { created_at: string } | undefined;
+      if (latestOrder && (!existing.last_order_at || latestOrder.created_at > existing.last_order_at)) {
+        db.prepare(
+          `UPDATE crm_contacts
+           SET last_order_at = ?, crm_step = 0, last_crm_at = NULL, crm_enabled = 1, lead_id = COALESCE(lead_id, ?)
+           WHERE id = ?`
+        ).run(latestOrder.created_at, lead.id, existing.id);
+      }
     }
   },
 
