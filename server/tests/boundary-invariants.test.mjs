@@ -719,7 +719,7 @@ describe("MinAI Boundary & Invariant Test Suite (BUG-001 to BUG-056)", () => {
     const phone = "628999000888";
     const jid = `${phone}@s.whatsapp.net`;
 
-    const q = msgHandlerMod.extractQuotedContext(
+    const q = await msgHandlerMod.extractQuotedContext(
       {
         key: { id: "wa-hist-quoted-1", remoteJid: jid, fromMe: false },
         pushName: "Sari History",
@@ -1063,5 +1063,26 @@ describe("MinAI Boundary & Invariant Test Suite (BUG-001 to BUG-056)", () => {
       accountId
     );
     assert.equal(resolved, "opick mau cari yg cantik @Dewi Admin");
+
+    // Quoted message in a group should show participant name, NOT group subject
+    const groupJid = "120363000111222333@g.us";
+    const groupQuote = await msgHandlerMod.extractQuotedContext(
+      {
+        key: { id: "grp-q-1", remoteJid: groupJid, fromMe: false },
+        message: {
+          extendedTextMessage: {
+            text: "iya betul",
+            contextInfo: {
+              stanzaId: "grp-unseen-src",
+              participant: mentionJid,
+              quotedMessage: { conversation: "biasa pa bot mah emg cntk" },
+            },
+          },
+        },
+      },
+      accountId,
+      "CLOSING AKUISISI"
+    );
+    assert.equal(groupQuote.quotedSender, "Dewi Admin");
   });
 });

@@ -194,7 +194,7 @@ export function registerWaHistorySyncHandlers(
           );
           if (!canonical.phone || canonical.phone.length < 7) continue;
 
-          const quoted = extractQuotedContext(
+          const quoted = await extractQuotedContext(
             msg,
             accountId,
             msg.pushName?.trim() || canonical.phone

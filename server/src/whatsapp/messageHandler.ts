@@ -204,15 +204,15 @@ export function parseIncomingMessage(msg: WAMessage): ParsedIncomingMessage | nu
   return null;
 }
 
-export function extractQuotedContext(
+export async function extractQuotedContext(
   msg: WAMessage,
   accountId: number,
   customerLabel: string | null
-): {
+): Promise<{
   quotedWaMessageId: string | null;
   quotedSender: string | null;
   quotedContent: string | null;
-} {
+}> {
   const m = unwrapMessageContent(msg.message);
   if (!m) {
     return { quotedWaMessageId: null, quotedSender: null, quotedContent: null };
@@ -229,12 +229,29 @@ export function extractQuotedContext(
     return { quotedWaMessageId: null, quotedSender: null, quotedContent: null };
   }
 
+  const isGroup = Boolean(msg.key?.remoteJid?.endsWith("@g.us"));
+  const resolvedGroupParticipant =
+    isGroup && ctx?.participant
+      ? await resolveMentionDisplayName(ctx.participant, accountId)
+      : null;
+
   const refMsg = messageRepo.findByWaMessageId(stanzaId, accountId);
   if (refMsg) {
+    let qSender = refMsg.sender_type === "customer" ? customerLabel || "Pelanggan" : "Anda";
+    let qContent = refMsg.content;
+    if (isGroup && refMsg.sender_type === "customer") {
+      const grpMatch = refMsg.content.match(/^([^:\n]{1,50}):\s*([\s\S]*)$/);
+      if (grpMatch) {
+        qSender = grpMatch[1].trim();
+        qContent = grpMatch[2];
+      } else if (resolvedGroupParticipant) {
+        qSender = resolvedGroupParticipant;
+      }
+    }
     return {
       quotedWaMessageId: stanzaId,
-      quotedSender: refMsg.sender_type === "customer" ? customerLabel || "Pelanggan" : "Anda",
-      quotedContent: refMsg.content,
+      quotedSender: qSender,
+      quotedContent: qContent,
     };
   }
 
@@ -258,7 +275,9 @@ export function extractQuotedContext(
 
   return {
     quotedWaMessageId: stanzaId,
-    quotedSender: isOwnQuoted ? "Anda" : customerLabel || "Pelanggan",
+    quotedSender: isOwnQuoted
+      ? "Anda"
+      : resolvedGroupParticipant || customerLabel || "Pelanggan",
     quotedContent,
   };
 }
@@ -487,7 +506,7 @@ export async function handleIncomingMessages(
         status: isGroup ? "WHITELIST" : undefined,
         markUnread: false,
       });
-      const adminQuoted = extractQuotedContext(
+      const adminQuoted = await extractQuotedContext(
         msg,
         accountId,
         lead.custom_name || lead.push_name || lead.phone
@@ -607,7 +626,7 @@ export async function handleIncomingMessages(
       }
     }
 
-    const custQuoted = extractQuotedContext(
+    const custQuoted = await extractQuotedContext(
       msg,
       accountId,
       lead.custom_name || lead.push_name || lead.phone

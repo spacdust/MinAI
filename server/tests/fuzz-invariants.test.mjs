@@ -113,7 +113,7 @@ describe("MinAI Property-Based / Fuzzing Invariants", () => {
     }
   });
 
-  it("fuzzes extractQuotedContext across 120 nested/malformed Baileys message payloads", () => {
+  it("fuzzes extractQuotedContext across 120 nested/malformed Baileys message payloads", async () => {
     const rng = createRng(303);
     const wrappers = ["direct", "ephemeral", "viewOnce", "empty"];
     const mediaKeys = ["conversation", "extendedTextMessage", "imageMessage", "videoMessage", "stickerMessage"];
@@ -155,7 +155,7 @@ describe("MinAI Property-Based / Fuzzing Invariants", () => {
             ? { viewOnceMessage: { message: inner } }
             : inner;
 
-      const res = msgHandlerMod.extractQuotedContext(
+      const res = await msgHandlerMod.extractQuotedContext(
         { key: { id: `m-${i}`, remoteJid: "628111000222@s.whatsapp.net", fromMe: false }, message },
         1,
         "Fuzz User"

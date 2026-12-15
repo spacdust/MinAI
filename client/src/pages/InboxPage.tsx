@@ -2077,7 +2077,17 @@ export function InboxPage({
                         </form>
                       ) : (
                         <>
-                      {m.quoted_content && (
+                      {m.quoted_content && (() => {
+                        const groupQuoteMatch =
+                          isGroupChat &&
+                          m.quoted_sender &&
+                          m.quoted_sender !== "Anda" &&
+                          m.quoted_sender === (selectedLead.custom_name || selectedLead.push_name)
+                            ? m.quoted_content.match(/^([^:\n]{1,50}):\s*([\s\S]*)$/)
+                            : null;
+                        const qSender = groupQuoteMatch?.[1]?.trim() || m.quoted_sender || "Pesan";
+                        const qBody = groupQuoteMatch ? groupQuoteMatch[2] : m.quoted_content;
+                        return (
                         <button
                           type="button"
                           onClick={() => scrollToQuotedMessage(m.quoted_wa_message_id)}
@@ -2095,13 +2105,14 @@ export function InboxPage({
                               isCustomer ? "text-primary" : "text-emerald-200"
                             )}
                           >
-                            {m.quoted_sender || "Pesan"}
+                            {qSender}
                           </p>
                           <p className="line-clamp-2 whitespace-pre-wrap break-words text-[11px] opacity-85">
-                            {m.quoted_content}
+                            {qBody}
                           </p>
                         </button>
-                      )}
+                        );
+                      })()}
 
                       {(msgType === "image" ||
                         (msgType === "sticker" && !m.media_url?.endsWith(".was"))) &&
