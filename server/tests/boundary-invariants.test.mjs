@@ -488,6 +488,7 @@ describe("MinAI Boundary & Invariant Test Suite (BUG-001 to BUG-056)", () => {
       behindCount: 2,
       commits: ["bbb2222 fix: test"],
       dirtyWorkingTree: false,
+      dirtyFiles: [],
       checkedAt: new Date().toISOString(),
     };
 

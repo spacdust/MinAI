@@ -527,6 +527,7 @@ export const api = {
       recentCommits: Array<{ hash: string; date: string; message: string; notes?: string }>;
       updateLogs: Array<{ id: string; ts: string; actor: string; summary: string }>;
       dirtyWorkingTree: boolean;
+      dirtyFiles?: string[];
       checkedAt: string;
       error?: string;
     }>("/api/system/update-status"),

@@ -22,6 +22,7 @@ export interface RemoteUpdateStatus {
   commits: string[];
   recentCommits: Array<{ hash: string; date: string; message: string; notes?: string }>;
   dirtyWorkingTree: boolean;
+  dirtyFiles: string[];
   checkedAt: string;
   error?: string;
 }
@@ -53,6 +54,7 @@ export async function checkRemoteUpdate(doFetch = true): Promise<RemoteUpdateSta
       commits: [],
       recentCommits: [],
       dirtyWorkingTree: false,
+      dirtyFiles: [],
       checkedAt,
       error: "Folder .git tidak ditemukan",
     };
@@ -103,8 +105,9 @@ export async function checkRemoteUpdate(doFetch = true): Promise<RemoteUpdateSta
       // No upstream tracking branch configured
     }
 
-    const porcelain = await runGit(["status", "--porcelain"]);
-    const dirtyWorkingTree = Boolean(porcelain);
+    const porcelain = await runGit(["status", "--porcelain", "--untracked-files=no"]);
+    const dirtyFiles = porcelain ? porcelain.split(/\r?\n/).map((l) => l.trim()).filter(Boolean) : [];
+    const dirtyWorkingTree = dirtyFiles.length > 0;
 
     const status: RemoteUpdateStatus = {
       supported: true,
@@ -115,6 +118,7 @@ export async function checkRemoteUpdate(doFetch = true): Promise<RemoteUpdateSta
       commits,
       recentCommits,
       dirtyWorkingTree,
+      dirtyFiles,
       checkedAt,
     };
     lastStatus = status;
@@ -129,6 +133,7 @@ export async function checkRemoteUpdate(doFetch = true): Promise<RemoteUpdateSta
       commits: [],
       recentCommits: lastStatus?.recentCommits ?? [],
       dirtyWorkingTree: false,
+      dirtyFiles: [],
       checkedAt,
       error: err instanceof Error ? err.message : "Gagal mengecek GitHub",
     };

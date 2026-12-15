@@ -145,7 +145,9 @@ export function registerSettingsKnowledgeRoutes(apiRouter: Router, io: SocketIOS
       return;
     }
     if (status.dirtyWorkingTree) {
-      res.status(400).json({ error: "Ada perubahan lokal yang belum di-commit di server." });
+      res.status(400).json({
+        error: `Ada perubahan lokal yang belum di-commit di server${status.dirtyFiles.length > 0 ? `: ${status.dirtyFiles.slice(0, 3).join(", ")}` : "."}`,
+      });
       return;
     }
     if (status.behindCount <= 0) {
