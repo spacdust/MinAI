@@ -142,3 +142,46 @@ export function formatLayerSentAt(ts?: string | null): string | null {
     minute: "2-digit",
   });
 }
+
+const GROUP_SENDER_COLOR_CLASSES = [
+  "text-emerald-600 dark:text-emerald-400",
+  "text-sky-600 dark:text-sky-400",
+  "text-violet-600 dark:text-violet-400",
+  "text-amber-600 dark:text-amber-400",
+  "text-rose-600 dark:text-rose-400",
+  "text-teal-600 dark:text-teal-400",
+  "text-indigo-600 dark:text-indigo-400",
+  "text-orange-600 dark:text-orange-400",
+];
+
+/**
+ * Extracts `SenderName: body` from stored WhatsApp group message text.
+ */
+export function parseGroupMessageSender(
+  content: string,
+  enabled: boolean
+): { senderName: string | null; body: string } {
+  if (!enabled || !content) return { senderName: null, body: content };
+  const match = content.match(/^([^:\n]{1,80}):(?:\s+([\s\S]*)|\s*)$/);
+  if (!match) return { senderName: null, body: content };
+  const candidate = match[1].trim();
+  const lower = candidate.toLowerCase();
+  if (!candidate || lower === "http" || lower === "https") {
+    return { senderName: null, body: content };
+  }
+  return {
+    senderName: candidate,
+    body: match[2] ?? "",
+  };
+}
+
+/**
+ * Returns a consistent WhatsApp-style Tailwind text color class for a group participant.
+ */
+export function getGroupSenderColorClass(senderName: string): string {
+  let hash = 0;
+  for (let i = 0; i < senderName.length; i += 1) {
+    hash = (hash * 31 + senderName.charCodeAt(i)) | 0;
+  }
+  return GROUP_SENDER_COLOR_CLASSES[Math.abs(hash) % GROUP_SENDER_COLOR_CLASSES.length];
+}

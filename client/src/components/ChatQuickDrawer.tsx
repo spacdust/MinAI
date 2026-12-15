@@ -8,7 +8,13 @@ import { getSocket } from "@/lib/socket";
 import { cn } from "@/lib/utils";
 import { api, getActiveAccountId } from "@/services/api";
 import type { Lead, Message } from "@/types";
-import { formatChatDateDivider, getChatDateKey, SENDER_LABELS } from "@/utils/labels";
+import {
+  formatChatDateDivider,
+  getChatDateKey,
+  getGroupSenderColorClass,
+  parseGroupMessageSender,
+  SENDER_LABELS,
+} from "@/utils/labels";
 
 interface ChatQuickDrawerProps {
   leadId: number | null;
@@ -197,6 +203,14 @@ export function ChatQuickDrawer({ leadId, onClose, onOpenInInbox }: ChatQuickDra
               const dateKey = getChatDateKey(m.created_at);
               const prevDateKey = idx > 0 ? getChatDateKey(messages[idx - 1].created_at) : "";
               const showDateDivider = Boolean(dateKey) && dateKey !== prevDateKey;
+              const isGroupChat = Boolean(lead?.jid.endsWith("@g.us"));
+              const { senderName: groupSenderName, body: displayBody } = parseGroupMessageSender(
+                m.content,
+                isGroupChat && isCustomer
+              );
+              const customerHeaderName = !isGroupChat && isCustomer
+                ? lead?.custom_name || lead?.push_name || SENDER_LABELS[m.sender_type] || "Pelanggan"
+                : SENDER_LABELS[m.sender_type] ?? m.sender_type;
               return (
                 <div key={m.id} className="space-y-2">
                   {showDateDivider && (
@@ -226,7 +240,14 @@ export function ChatQuickDrawer({ leadId, onClose, onOpenInInbox }: ChatQuickDra
                     )}
                   >
                     <div className="mb-0.5 flex items-center justify-between gap-2 text-[10px] opacity-75">
-                      <span>{SENDER_LABELS[m.sender_type] ?? m.sender_type}</span>
+                      <span
+                        className={cn(
+                          groupSenderName &&
+                            cn("font-semibold opacity-100", getGroupSenderColorClass(groupSenderName))
+                        )}
+                      >
+                        {groupSenderName || customerHeaderName}
+                      </span>
                       <span className="inline-flex items-center gap-1">
                         {m.edited_at && !m.is_deleted ? "diedit · " : ""}
                         {new Date(`${m.created_at}Z`).toLocaleTimeString("id-ID", {
@@ -278,7 +299,7 @@ export function ChatQuickDrawer({ leadId, onClose, onOpenInInbox }: ChatQuickDra
                     {m.is_deleted ? (
                       <p className="italic opacity-75">🚫 Pesan ini telah ditarik</p>
                     ) : (
-                      <p className="whitespace-pre-wrap break-words leading-relaxed">{m.content}</p>
+                      <p className="whitespace-pre-wrap break-words leading-relaxed">{displayBody}</p>
                     )}
                   </div>
                   </div>

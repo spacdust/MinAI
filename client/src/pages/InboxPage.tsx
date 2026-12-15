@@ -61,11 +61,13 @@ import { api, getActiveAccountId } from "@/services/api";
 import {
   formatChatDateDivider,
   getChatDateKey,
+  getGroupSenderColorClass,
   getLabelColorHex,
   LEAD_STATUS_BADGE_STYLES,
   LEAD_STATUS_DOT_COLORS,
   LEAD_STATUS_LABELS,
   LEAD_STATUS_TEXT_STYLES,
+  parseGroupMessageSender,
   SENDER_LABELS,
 } from "@/utils/labels";
 import type { CrmContact, Lead, LeadStatus, Message, WaLabel } from "@/types";
@@ -225,11 +227,7 @@ export function InboxPage({
       } else if (l.jid.endsWith("@g.us")) {
         return false;
       }
-      if (
-        filter === "need_human" &&
-        l.status !== "NEED_HUMAN" &&
-        l.status !== "CRM_NEED_HUMAN"
-      ) {
+      if (filter === "need_human" && l.status !== "NEED_HUMAN") {
         return false;
       }
       if (filter === "whitelist" && l.status !== "WHITELIST") return false;
@@ -244,7 +242,8 @@ export function InboxPage({
       }
       if (filter === "crm") {
         const digits = l.phone.replace(/\D/g, "");
-        if (!crmLeadIdSet.has(l.id) && !(digits && crmPhoneSet.has(digits))) {
+        const isInCrm = crmLeadIdSet.has(l.id) || Boolean(digits && crmPhoneSet.has(digits));
+        if (!isInCrm && l.status !== "CRM_NEED_HUMAN") {
           return false;
         }
       }
@@ -994,11 +993,11 @@ export function InboxPage({
               className="h-8 pl-8 text-xs"
             />
           </div>
-          <div className="flex flex-wrap gap-1">
+          <div className="grid grid-cols-4 gap-1">
             {(
               [
                 { id: "all", label: "Semua" },
-                { id: "need_human", label: "Butuh Admin" },
+                { id: "need_human", label: "Admin" },
                 { id: "ai", label: "AI" },
                 { id: "paused", label: "Dijeda" },
                 { id: "followup", label: "Follow-Up" },
@@ -1010,9 +1009,10 @@ export function InboxPage({
               <button
                 key={f.id}
                 type="button"
+                title={f.label}
                 onClick={() => setFilter(f.id)}
                 className={cn(
-                  "rounded-md px-2 py-1 text-center text-[11px] font-medium transition-colors",
+                  "w-full truncate whitespace-nowrap rounded-md px-1 py-1.5 text-center text-[11px] font-medium transition-colors",
                   filter === f.id
                     ? "bg-primary text-primary-foreground shadow-xs"
                     : "bg-secondary/80 text-muted-foreground hover:bg-secondary hover:text-foreground"
@@ -1884,12 +1884,13 @@ export function InboxPage({
 
                 const isCustomer = m.sender_type === "customer";
                 const isGroupChat = selectedLead.jid.endsWith("@g.us");
-                const groupMsgMatch =
+                const { senderName: groupSenderName, body: displayBody } = parseGroupMessageSender(
+                  m.content,
                   isGroupChat && isCustomer
-                    ? m.content.match(/^([^:\n]{1,50}):\s*([\s\S]*)$/)
-                    : null;
-                const groupSenderName = groupMsgMatch?.[1]?.trim() || null;
-                const displayBody = groupMsgMatch ? groupMsgMatch[2] : m.content;
+                );
+                const customerHeaderName = !isGroupChat && isCustomer
+                  ? selectedLead.custom_name || selectedLead.push_name || SENDER_LABELS[m.sender_type]
+                  : SENDER_LABELS[m.sender_type];
                 const msgType = m.message_type ?? "text";
                 const isDeletedMsg = Boolean(m.is_deleted);
                 const canReplyMsg = !isDeletedMsg && Boolean(m.wa_message_id);
@@ -1984,12 +1985,12 @@ export function InboxPage({
                           className={cn(
                             "flex items-center gap-1",
                             groupSenderName &&
-                              "font-semibold text-emerald-600 opacity-100 dark:text-emerald-400"
+                              cn("font-semibold opacity-100", getGroupSenderColorClass(groupSenderName))
                           )}
                         >
                           {m.sender_type === "bot" && <Bot className="h-3 w-3" />}
                           {m.sender_type === "admin" && <User className="h-3 w-3" />}
-                          {groupSenderName || SENDER_LABELS[m.sender_type]}
+                          {groupSenderName || customerHeaderName}
                         </span>
                         <span className="inline-flex items-center gap-1">
                           {m.edited_at && !isDeletedMsg ? "diedit · " : ""}
@@ -2078,15 +2079,23 @@ export function InboxPage({
                       ) : (
                         <>
                       {m.quoted_content && (() => {
-                        const groupQuoteMatch =
+                        const groupSubject = selectedLead.custom_name || selectedLead.push_name;
+                        const shouldParseGroupQuote =
                           isGroupChat &&
-                          m.quoted_sender &&
-                          m.quoted_sender !== "Anda" &&
-                          m.quoted_sender === (selectedLead.custom_name || selectedLead.push_name)
-                            ? m.quoted_content.match(/^([^:\n]{1,50}):\s*([\s\S]*)$/)
-                            : null;
-                        const qSender = groupQuoteMatch?.[1]?.trim() || m.quoted_sender || "Pesan";
-                        const qBody = groupQuoteMatch ? groupQuoteMatch[2] : m.quoted_content;
+                          (!m.quoted_sender ||
+                            m.quoted_sender === "Pelanggan" ||
+                            m.quoted_sender === groupSubject);
+                        const parsedQuote = parseGroupMessageSender(
+                          m.quoted_content,
+                          Boolean(shouldParseGroupQuote)
+                        );
+                        const qSender =
+                          parsedQuote.senderName ||
+                          (m.quoted_sender === "Pelanggan" && !isGroupChat
+                            ? selectedLead.custom_name || selectedLead.push_name || "Pelanggan"
+                            : m.quoted_sender) ||
+                          "Pesan";
+                        const qBody = parsedQuote.senderName ? parsedQuote.body : m.quoted_content;
                         return (
                         <button
                           type="button"
@@ -2102,7 +2111,11 @@ export function InboxPage({
                           <p
                             className={cn(
                               "truncate text-[11px] font-semibold",
-                              isCustomer ? "text-primary" : "text-emerald-200"
+                              isCustomer
+                                ? isGroupChat && qSender !== "Anda"
+                                  ? getGroupSenderColorClass(qSender)
+                                  : "text-primary"
+                                : "text-emerald-200"
                             )}
                           >
                             {qSender}
@@ -2278,20 +2291,31 @@ export function InboxPage({
               </div>
             ) : null}
 
-            {replyToMessage && (
+            {replyToMessage && (() => {
+              const isGroupReply = Boolean(selectedLead?.jid.endsWith("@g.us"));
+              const parsedReply = parseGroupMessageSender(
+                replyToMessage.content,
+                isGroupReply && replyToMessage.sender_type === "customer"
+              );
+              const replyTargetName =
+                replyToMessage.sender_type === "customer"
+                  ? parsedReply.senderName ||
+                    selectedLead?.custom_name ||
+                    selectedLead?.push_name ||
+                    selectedLead?.phone ||
+                    "Pelanggan"
+                  : "Anda";
+              const replyPreviewBody = parsedReply.senderName
+                ? parsedReply.body
+                : replyToMessage.content;
+              return (
               <div className="flex items-center justify-between gap-2 border-t border-border bg-muted/50 px-3 py-2">
                 <div className="min-w-0 flex-1 rounded-md border-l-4 border-primary bg-card/90 px-2.5 py-1.5">
                   <p className="truncate text-[11px] font-semibold text-primary">
-                    Membalas{" "}
-                    {replyToMessage.sender_type === "customer"
-                      ? selectedLead?.custom_name ||
-                        selectedLead?.push_name ||
-                        selectedLead?.phone ||
-                        "Pelanggan"
-                      : "Anda"}
+                    Membalas {replyTargetName}
                   </p>
                   <p className="truncate text-xs text-muted-foreground">
-                    {replyToMessage.content}
+                    {replyPreviewBody}
                   </p>
                 </div>
                 <button
@@ -2303,7 +2327,8 @@ export function InboxPage({
                   <X className="h-4 w-4" />
                 </button>
               </div>
-            )}
+              );
+            })()}
 
             {pendingImagePreview && (
               <form
