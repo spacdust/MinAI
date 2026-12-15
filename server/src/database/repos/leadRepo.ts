@@ -70,6 +70,16 @@ export const leadRepo = {
         ? input.jid
         : existing.jid;
 
+    const msgCountRow =
+      existing.status === "HISTORY_CHAT"
+        ? (db.prepare(`SELECT COUNT(*) as cnt FROM messages WHERE lead_id = ?`).get(existing.id) as
+            | { cnt: number }
+            | undefined)
+        : undefined;
+    const shouldPromoteHistoryToNewLead =
+      existing.status === "HISTORY_CHAT" &&
+      (Number(msgCountRow?.cnt ?? 0) === 0 || Boolean(input.adSource || input.adTitle));
+
     db.prepare(
       `UPDATE leads
        SET jid = ?,
@@ -80,6 +90,9 @@ export const leadRepo = {
            push_name = COALESCE(?, push_name),
            ad_source = COALESCE(?, ad_source),
            ad_title = COALESCE(?, ad_title),
+           status = CASE WHEN ? = 1 THEN 'NEW_LEAD' ELSE status END,
+           is_paused = CASE WHEN ? = 1 THEN 0 ELSE is_paused END,
+           paused_until = CASE WHEN ? = 1 THEN NULL ELSE paused_until END,
            last_message_at = datetime('now')
        WHERE id = ?`
     ).run(
@@ -90,6 +103,9 @@ export const leadRepo = {
       input.pushName ?? null,
       input.adSource ?? null,
       input.adTitle ?? null,
+      shouldPromoteHistoryToNewLead ? 1 : 0,
+      shouldPromoteHistoryToNewLead ? 1 : 0,
+      shouldPromoteHistoryToNewLead ? 1 : 0,
       existing.id
     );
 

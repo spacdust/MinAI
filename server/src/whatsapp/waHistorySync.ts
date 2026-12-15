@@ -91,16 +91,26 @@ export function registerWaHistorySyncHandlers(
     socket.ev.on("chats.upsert", async (chats) => {
       try {
         const resolved: HistorySyncContactInput[] = [];
+        const liveCutoffMs = Date.now() - 10 * 60_000;
         for (const chat of chats) {
           if (!chat.id || !isPrivateUserJid(chat.id)) continue;
           const pnJid = (chat as { pnJid?: string }).pnJid ?? null;
           const canonical = await resolveCanonicalJidAndPhone(chat.id, pnJid);
           if (!canonical.phone || canonical.phone.length < 7) continue;
+          const lastMsgIso = toSqliteUtc(chat.conversationTimestamp);
+          const lastMsgMs = lastMsgIso ? Date.parse(`${lastMsgIso.replace(" ", "T")}Z`) : NaN;
+          const existingLead =
+            leadRepo.findByJid(canonical.jid, accountId) ??
+            leadRepo.findByPhone(canonical.phone, accountId);
+          // Skip pre-creating HISTORY_CHAT for brand-new live chats so messages.upsert creates them as NEW_LEAD
+          if (!existingLead && Number.isFinite(lastMsgMs) && lastMsgMs >= liveCutoffMs) {
+            continue;
+          }
           resolved.push({
             jid: canonical.jid,
             phone: canonical.phone,
             pushName: chat.name || null,
-            lastMessageAt: toSqliteUtc(chat.conversationTimestamp),
+            lastMessageAt: lastMsgIso,
           });
         }
         if (resolved.length === 0) return;

@@ -21,6 +21,7 @@ const promptMod = await import(pathToFileURL(path.join(distDir, "llm", "promptBu
 const backupMod = await import(pathToFileURL(path.join(distDir, "utils", "backup.js")).href);
 const envMod = await import(pathToFileURL(path.join(distDir, "config", "env.js")).href);
 const historySyncMod = await import(pathToFileURL(path.join(distDir, "whatsapp", "waHistorySync.js")).href);
+const historySyncRepoMod = repoMod.historySyncRepo;
 
 const { getDb, initDatabase } = dbMod;
 const {
@@ -425,5 +426,35 @@ describe("MinAI Boundary & Invariant Test Suite (BUG-001 to BUG-056)", () => {
     const unsaved = leadRepo.markContactUnsaved(lead.id);
     assert.equal(unsaved?.contact_saved_at, null);
     assert.equal(unsaved?.phone, "628999000222");
+  });
+
+  it("promotes HISTORY_CHAT shell from contacts.upsert/chats.upsert race into NEW_LEAD with AI active ([BUG-057])", () => {
+    const phone = "628999000333";
+    const jid = `${phone}@s.whatsapp.net`;
+
+    // Simulate contacts.upsert / chats.upsert firing 2s before messages.upsert
+    historySyncRepoMod.ingestChunk(
+      {
+        contacts: [{ jid, phone, pushName: "FB Race Lead", contactSaved: false, lastMessageAt: null }],
+        messages: [],
+      },
+      accountId
+    );
+    const shell = leadRepo.findByPhone(phone, accountId);
+    assert.equal(shell?.status, "HISTORY_CHAT");
+    assert.equal(shell?.is_paused, 1);
+
+    // Now live FB Ad message arrives -> upsertFromIncoming must promote to NEW_LEAD and unpause AI
+    const promoted = leadRepo.upsertFromIncoming({
+      accountId,
+      jid,
+      phone,
+      pushName: "FB Race Lead",
+      adSource: "https://fb.me/test-race",
+      adTitle: "Promo hari ini",
+    });
+    assert.equal(promoted.status, "NEW_LEAD");
+    assert.equal(promoted.is_paused, 0);
+    assert.equal(promoted.ad_title, "Promo hari ini");
   });
 });

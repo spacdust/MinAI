@@ -365,7 +365,8 @@ export async function handleIncomingMessages(
 
     const phone = await resolvePhoneNumber(jid, altPnJid, accountId);
     const { adSource, adTitle } = extractFacebookAdMetadata(msg, parsed.displayText, accountId);
-    const isNewLead = !leadRepo.findByJid(jid, accountId);
+    const prevLead = leadRepo.findByJid(jid, accountId) ?? (phone ? leadRepo.findByPhone(phone, accountId) : undefined);
+    const isNewLead = !prevLead || prevLead.status === "HISTORY_CHAT";
 
     let lead = leadRepo.upsertFromIncoming({
       accountId,

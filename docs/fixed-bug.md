@@ -25,6 +25,15 @@ Setiap bug yang sudah diperbaiki wajib dicatat menggunakan format berikut:
 
 ## Daftar Bug Teratasi
 
+### [BUG-057] Lead Baru dari Facebook Masuk ke `HISTORY_CHAT` & AI Dijeda Akibat Race `chats.upsert` / `contacts.upsert`
+- **Tanggal Ditemukan / Diperbaiki**: 2026-12-15
+- **Komponen**: `server/database/repos/leadRepo`, `server/whatsapp/waHistorySync`, `server/whatsapp/messageHandler`
+- **Tingkat Keparahan**: Critical
+- **Gejala (Symptom)**: Lead baru dari iklan Facebook tercatat dengan `status = 'HISTORY_CHAT'` (Riwayat Lama) dan `is_paused = 1`, sehingga AI tidak membalas dan tidak terhitung di metrik prospek baru.
+- **Akar Masalah (Root Cause)**: Saat chat baru masuk, event Baileys `chats.upsert` / `contacts.upsert` sering tiba 1–2 detik lebih dulu daripada `messages.upsert`. `waHistorySync.ts` memanggil `historySyncRepo.ingestChunk()` yang membuat baris awal dengan `status = 'HISTORY_CHAT', is_paused = 1`. Saat `messages.upsert` tiba kemudian, `leadRepo.upsertFromIncoming()` hanya memperbarui `ad_source`/`ad_title`/`last_message_at` tanpa mempromosikan status kembali ke `NEW_LEAD` dan membuka `is_paused`.
+- **Perbaikan (Fix)**: `leadRepo.upsertFromIncoming()` kini otomatis mempromosikan `HISTORY_CHAT` menjadi `NEW_LEAD` (`is_paused = 0`) jika belum memiliki riwayat pesan di `messages` atau datang dari iklan (`adSource`/`adTitle`); `waHistorySync.ts` melewati pembuatan `HISTORY_CHAT` untuk `chats.upsert` baru dengan timestamp <= 10 menit terakhir; dan `messageHandler.ts` menganggap shell `HISTORY_CHAT` sebagai `isNewLead = true`.
+- **Status**: Resolved / Verified
+
 ### [BUG-056] Starvation Batch 50 di `crmScheduler` oleh Kontak `NEED_HUMAN` / Tanpa Label Pemicu
 - **Tanggal Ditemukan / Diperbaiki**: 2026-12-14
 - **Komponen**: `server/database/repos/crmRepo`, `server/whatsapp/crmScheduler`
