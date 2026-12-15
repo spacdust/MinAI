@@ -23,6 +23,7 @@ import {
 } from "../../whatsapp/contactSync.js";
 import { logActivity } from "../../utils/activityLogger.js";
 import {
+  extractStandaloneLocationCoords,
   maybeAutoForwardOrderToCourierGroup,
   renderCourierOrderMessage,
   sendTextToCourierGroup,
@@ -810,13 +811,15 @@ export function registerLeadsOrdersRoutes(apiRouter: Router, io: SocketIOServer)
           `📦 *INFO ORDER (${lead.custom_name || lead.push_name || lead.phone})*`,
           `No. WA : ${lead.phone}`,
           `Alamat : ${lead.address || "-"}`,
-          `Shareloc : ${lead.shareloc_url || "-"}`,
         ].join("\n");
       }
     }
 
     try {
       const result = await sendTextToCourierGroup(accountId, textToSend, io);
+      if (!rawText && lead.shareloc_url?.trim() && extractStandaloneLocationCoords(lead.shareloc_url)) {
+        await sendTextToCourierGroup(accountId, `📍 Lokasi: ${lead.shareloc_url.trim()}`, io);
+      }
       res.json({ ok: true, ...result });
     } catch (err) {
       res.status(400).json({

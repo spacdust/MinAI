@@ -15,7 +15,6 @@ const DEFAULT_COURIER_TEMPLATE = [
   "Pesanan : {pesanan}",
   "No. Wa : {nomor}",
   "Alamat Lengkap : {alamat}",
-  "Shareloc : {shareloc}",
 ].join("\n");
 
 export function SettingsCourierGroupCard() {
@@ -23,6 +22,7 @@ export function SettingsCourierGroupCard() {
   const [groups, setGroups] = useState<Array<{ id: string; subject: string; size: number }>>([]);
   const [loadingGroups, setLoadingGroups] = useState(false);
   const [groupJid, setGroupJid] = useState("");
+  const [savedGroupName, setSavedGroupName] = useState("");
   const [autoForward, setAutoForward] = useState(false);
   const [template, setTemplate] = useState(DEFAULT_COURIER_TEMPLATE);
   const [saving, setSaving] = useState(false);
@@ -32,8 +32,18 @@ export function SettingsCourierGroupCard() {
       .getSettings()
       .then((res) => {
         setGroupJid(res.settings?.courier_group_jid ?? "");
+        setSavedGroupName(res.settings?.courier_group_name ?? "");
         setAutoForward(res.settings?.courier_group_auto_forward === "true");
-        setTemplate(res.settings?.courier_group_template?.trim() || DEFAULT_COURIER_TEMPLATE);
+        const rawTpl = res.settings?.courier_group_template?.trim() || "";
+        const cleanedTpl = rawTpl.replace(/\r?\nShareloc\s*:\s*\{shareloc\}\s*$/i, "").trim();
+        setTemplate(cleanedTpl || DEFAULT_COURIER_TEMPLATE);
+      })
+      .catch(() => {});
+
+    void api
+      .getWaGroups()
+      .then((res) => {
+        setGroups(res.groups);
       })
       .catch(() => {});
   }, []);
@@ -61,11 +71,15 @@ export function SettingsCourierGroupCard() {
   const handleSave = async () => {
     setSaving(true);
     try {
+      const selectedGroup = groups.find((g) => g.id === groupJid);
+      const nextGroupName = selectedGroup?.subject || (groupJid ? savedGroupName : "");
       await api.updateSettings({
         courier_group_jid: groupJid,
+        courier_group_name: nextGroupName,
         courier_group_auto_forward: String(autoForward),
         courier_group_template: template.trim() || DEFAULT_COURIER_TEMPLATE,
       });
+      setSavedGroupName(nextGroupName);
       toast({ type: "success", title: "Pengaturan Grup Kurir disimpan" });
     } catch (err) {
       toast({
@@ -82,7 +96,14 @@ export function SettingsCourierGroupCard() {
     { value: "", label: "-- Belum dipilih --" },
     ...groups.map((g) => ({ value: g.id, label: `${g.subject} (${g.size} anggota)` })),
     ...(groupJid && !groups.some((g) => g.id === groupJid)
-      ? [{ value: groupJid, label: `Grup tersimpan (${groupJid})` }]
+      ? [
+          {
+            value: groupJid,
+            label: savedGroupName
+              ? `${savedGroupName} (${groupJid})`
+              : `Grup tersimpan (${groupJid})`,
+          },
+        ]
       : []),
   ];
 
@@ -140,8 +161,7 @@ export function SettingsCourierGroupCard() {
           />
           <p className="text-[11px] text-muted-foreground">
             Placeholder: <code>{"{cs}"}</code>, <code>{"{nama}"}</code>, <code>{"{pembayaran}"}</code>,{" "}
-            <code>{"{pesanan}"}</code>, <code>{"{nomor}"}</code>, <code>{"{alamat}"}</code>,{" "}
-            <code>{"{shareloc}"}</code>
+            <code>{"{pesanan}"}</code>, <code>{"{nomor}"}</code>, <code>{"{alamat}"}</code>. Pin Sharelok (peta WA) dikirim otomatis terpisah setelah form order jika tersedia.
           </p>
         </div>
 

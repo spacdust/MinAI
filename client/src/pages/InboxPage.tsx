@@ -177,6 +177,8 @@ export function InboxPage({
   const [savingEdit, setSavingEdit] = useState(false);
   const [confirmDeleteMsg, setConfirmDeleteMsg] = useState<Message | null>(null);
   const [deletingMsg, setDeletingMsg] = useState(false);
+  const [confirmForward, setConfirmForward] = useState<{ text?: string; preview: string } | null>(null);
+  const [forwardingCourier, setForwardingCourier] = useState(false);
   const [sending, setSending] = useState(false);
 
   const [editingName, setEditingName] = useState(false);
@@ -272,6 +274,7 @@ export function InboxPage({
     const counts: Partial<Record<InboxFilter, number>> = {};
     for (const l of leads) {
       if (!l.last_message_preview) continue;
+      if (l.status === "HISTORY_CHAT") continue;
       const needsReply = l.last_sender === "customer" || Boolean(l.is_unread);
       if (!needsReply) continue;
       if (l.jid.endsWith("@g.us")) {
@@ -1082,7 +1085,7 @@ export function InboxPage({
                   <span
                     className={cn(
                       "h-1.5 w-1.5 shrink-0 rounded-full",
-                      filter === f.id ? "bg-white" : "bg-rose-500"
+                      filter === f.id ? "bg-white" : "bg-sky-500"
                     )}
                   />
                 )}
@@ -1828,7 +1831,10 @@ export function InboxPage({
                           type="button"
                           onClick={() => {
                             setMenuOpen(false);
-                            void handleForwardCourierGroup();
+                            setConfirmForward({
+                              preview:
+                                "Ringkasan order terbaru pelanggan ini akan dikirim sesuai template Grup Kurir.",
+                            });
                           }}
                           className="flex w-full items-center gap-2 rounded-md px-2.5 py-1.5 text-left text-xs font-medium hover:bg-accent"
                         >
@@ -2071,7 +2077,12 @@ export function InboxPage({
                         <button
                           type="button"
                           title="Teruskan pesan ke Grup Kurir"
-                          onClick={() => void handleForwardCourierGroup(m.content)}
+                          onClick={() =>
+                            setConfirmForward({
+                              text: m.content,
+                              preview: m.content,
+                            })
+                          }
                           className="inline-flex h-6 w-6 items-center justify-center rounded-md text-muted-foreground hover:bg-accent hover:text-foreground"
                         >
                           <Forward className="h-3 w-3" />
@@ -2743,6 +2754,30 @@ export function InboxPage({
         open={labelsModalOpen}
         onClose={() => setLabelsModalOpen(false)}
         labels={waLabels}
+      />
+
+      <ConfirmDialog
+        open={Boolean(confirmForward)}
+        title="Teruskan ke Grup Kurir?"
+        description={
+          confirmForward
+            ? `Pesan akan dikirim ke Grup Kurir WA:\n\n"${confirmForward.preview.slice(0, 180)}${confirmForward.preview.length > 180 ? "..." : ""}"`
+            : ""
+        }
+        confirmLabel="Ya, Teruskan"
+        variant="default"
+        loading={forwardingCourier}
+        onCancel={() => setConfirmForward(null)}
+        onConfirm={async () => {
+          if (!confirmForward) return;
+          setForwardingCourier(true);
+          try {
+            await handleForwardCourierGroup(confirmForward.text);
+            setConfirmForward(null);
+          } finally {
+            setForwardingCourier(false);
+          }
+        }}
       />
 
       <ConfirmDialog

@@ -1077,6 +1077,37 @@ export async function sendWhatsAppDocument(
   return msgId;
 }
 
+export async function sendWhatsAppLocation(
+  jid: string,
+  latitude: number,
+  longitude: number,
+  name?: string,
+  address?: string,
+  accountId = 1,
+  quoted?: QuotedMessageRef
+): Promise<string | null> {
+  const rt = getRuntime(accountId);
+  if (!rt.sock || rt.state.status !== "connected") {
+    throw new Error("WhatsApp belum terhubung");
+  }
+
+  const sent = await rt.sock.sendMessage(
+    jid,
+    {
+      location: {
+        degreesLatitude: latitude,
+        degreesLongitude: longitude,
+        ...(name?.trim() ? { name: name.trim() } : {}),
+        ...(address?.trim() ? { address: address.trim() } : {}),
+      },
+    },
+    quoted ? { quoted: buildQuotedPayload(jid, quoted) } : undefined
+  );
+  const msgId = sent?.key?.id ?? null;
+  markSentByBot(msgId, accountId);
+  return msgId;
+}
+
 export async function sendWhatsAppReaction(
   jid: string,
   targetWaMessageId: string,

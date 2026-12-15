@@ -9,7 +9,38 @@ import {
 } from "../database/repositories.js";
 import { logActivity } from "../utils/activityLogger.js";
 import { logger } from "../utils/logger.js";
-import { resolveGroupSubject, sendWhatsAppText } from "./client.js";
+import { resolveGroupSubject, sendWhatsAppLocation, sendWhatsAppText } from "./client.js";
+
+/**
+ * Extracts latitude/longitude if `text` is a standalone WhatsApp share-location message
+ * (e.g. `📍 Lokasi: https://maps.google.com/?q=-7.8574467,110.3680297`).
+ */
+export function extractStandaloneLocationCoords(
+  text: string
+): { lat: number; lng: number; address?: string } | null {
+  const trimmed = text.trim();
+  if (!trimmed) return null;
+  // Strip optional group sender prefix (`Sender: ...`)
+  const withoutSender = trimmed.replace(/^[^:\n]{1,80}:\s+/, "").trim();
+  // Only treat as standalone location if it starts with 📍 or is a bare Google Maps URL
+  const isLocationLine =
+    withoutSender.startsWith("📍") ||
+    /^https?:\/\/(?:www\.)?(?:maps\.google\.com|google\.com\/maps)\/\?q=-?\d+(?:\.\d+)?,-?\d+(?:\.\d+)?/i.test(
+      withoutSender
+    );
+  if (!isLocationLine) return null;
+
+  const match = withoutSender.match(
+    /https?:\/\/(?:www\.)?(?:maps\.google\.com|google\.com\/maps)\/\?q=(-?\d+(?:\.\d+)?),(-?\d+(?:\.\d+)?)(?:\s*\(([^)]+)\))?/i
+  );
+  if (!match) return null;
+  const lat = Number(match[1]);
+  const lng = Number(match[2]);
+  if (!Number.isFinite(lat) || !Number.isFinite(lng)) return null;
+  if (lat < -90 || lat > 90 || lng < -180 || lng > 180) return null;
+  const address = match[3]?.trim() || undefined;
+  return { lat, lng, ...(address ? { address } : {}) };
+}
 
 export const DEFAULT_COURIER_GROUP_TEMPLATE = [
   "📦 *ORDER BARU ({cs})*",
@@ -19,7 +50,6 @@ export const DEFAULT_COURIER_GROUP_TEMPLATE = [
   "Pesanan : {pesanan}",
   "No. Wa : {nomor}",
   "Alamat Lengkap : {alamat}",
-  "Shareloc : {shareloc}",
 ].join("\n");
 
 export function renderCourierOrderMessage(
@@ -27,8 +57,9 @@ export function renderCourierOrderMessage(
   order: Order,
   lead?: Lead | null
 ): string {
+  const rawTpl = settingsRepo.get("courier_group_template", accountId)?.trim() || "";
   const tpl =
-    settingsRepo.get("courier_group_template", accountId)?.trim() ||
+    rawTpl.replace(/\r?\nShareloc\s*:\s*\{shareloc\}\s*$/i, "").trim() ||
     DEFAULT_COURIER_GROUP_TEMPLATE;
   const accountLabel = accountRepo.findById(accountId)?.name || `CS #${accountId}`;
   const nama =
@@ -68,7 +99,17 @@ export async function sendTextToCourierGroup(
     throw new Error("Grup WA Kurir belum dipilih di Pengaturan");
   }
 
-  const waMessageId = await sendWhatsAppText(groupJid, text, false, accountId);
+  const locationCoords = extractStandaloneLocationCoords(text);
+  const waMessageId = locationCoords
+    ? await sendWhatsAppLocation(
+        groupJid,
+        locationCoords.lat,
+        locationCoords.lng,
+        undefined,
+        locationCoords.address,
+        accountId
+      )
+    : await sendWhatsAppText(groupJid, text, false, accountId);
 
   const subject = (await resolveGroupSubject(groupJid, accountId)) || groupJid;
   const groupLead = leadRepo.upsertFromIncoming({
@@ -85,6 +126,7 @@ export async function sendTextToCourierGroup(
     leadId: groupLead.id,
     waMessageId,
     senderType: "admin",
+    messageType: locationCoords ? "location" : "text",
     content: text,
   });
 
@@ -119,6 +161,10 @@ export async function maybeAutoForwardOrderToCourierGroup(
   try {
     const text = renderCourierOrderMessage(accountId, order, lead);
     await sendTextToCourierGroup(accountId, text, io, groupJid);
+    const shareloc = lead.shareloc_url?.trim();
+    if (shareloc && extractStandaloneLocationCoords(shareloc)) {
+      await sendTextToCourierGroup(accountId, `📍 Lokasi: ${shareloc}`, io, groupJid);
+    }
     return true;
   } catch (err) {
     logger.warn(

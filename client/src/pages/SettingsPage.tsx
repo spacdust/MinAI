@@ -1152,7 +1152,7 @@ export function SettingsPage({ waState, onConnectWa, onLogoutWa }: SettingsPageP
         )}
 
         {activeSubTab === "automation" && (
-          <div className="max-w-2xl">
+          <div className="max-w-2xl space-y-6">
             <Card>
               <CardHeader>
                 <CardTitle>Perilaku Bot WhatsApp</CardTitle>
@@ -1387,7 +1387,7 @@ export function SettingsPage({ waState, onConnectWa, onLogoutWa }: SettingsPageP
         )}
 
         {activeSubTab === "contacts" && (
-          <div className="max-w-2xl">
+          <div className="max-w-2xl space-y-6">
             <Card>
               <CardHeader>
                 <CardTitle>Auto-Simpan Kontak ke WhatsApp Device Utama</CardTitle>

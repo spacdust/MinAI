@@ -1041,7 +1041,18 @@ describe("MinAI Boundary & Invariant Test Suite (BUG-001 to BUG-056)", () => {
     assert.ok(rendered.includes("Arif"));
     assert.ok(rendered.includes("COD"));
     assert.ok(rendered.includes("2 Cup (197)"));
-    assert.ok(rendered.includes("https://maps.google.com/?q=-6.4,106.8"));
+    assert.equal(
+      rendered.includes("Shareloc :"),
+      false,
+      "Default order form template should keep shareloc separate as native map pin"
+    );
+    settingsRepo.set("courier_group_template", "Nama: {nama}\nMap: {shareloc}", accountId);
+    assert.ok(
+      renderCourierOrderMessage(accountId, ord, freshCust).includes(
+        "https://maps.google.com/?q=-6.4,106.8"
+      )
+    );
+    settingsRepo.set("courier_group_template", "", accountId);
   });
 
   it("resolves @lid/@digits mentions in group messages to participant display names", async () => {
@@ -1144,5 +1155,25 @@ describe("MinAI Boundary & Invariant Test Suite (BUG-001 to BUG-056)", () => {
     } finally {
       settingsRepo.set("auto_crm_require_label", prevRequireLabel, accountId);
     }
+  });
+
+  it("extracts standalone WhatsApp shareloc coordinates for native map pin forwarding while keeping order recaps as text", async () => {
+    const { extractStandaloneLocationCoords } = await import("../dist/whatsapp/courierGroup.js");
+    const loc = extractStandaloneLocationCoords("📍 Lokasi: https://maps.google.com/?q=-7.8574467,110.3680297");
+    assert.deepEqual(loc, { lat: -7.8574467, lng: 110.3680297 });
+
+    const withAddr = extractStandaloneLocationCoords(
+      "📍 Lokasi: https://maps.google.com/?q=-6.200000,106.816666 (Jl. Sudirman No 1)"
+    );
+    assert.deepEqual(withAddr, { lat: -6.2, lng: 106.816666, address: "Jl. Sudirman No 1" });
+
+    // Full order recap containing Shareloc URL must stay text, not be replaced by a bare pin
+    const recap = extractStandaloneLocationCoords(
+      "📦 *ORDER BARU*\nNama : Budi\nShareloc : https://maps.google.com/?q=-7.85,110.36"
+    );
+    assert.equal(recap, null);
+
+    // Out-of-bounds coordinates rejected
+    assert.equal(extractStandaloneLocationCoords("📍 Lokasi: https://maps.google.com/?q=99.5,110.36"), null);
   });
 });
