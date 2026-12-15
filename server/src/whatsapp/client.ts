@@ -1101,6 +1101,62 @@ export async function sendWhatsAppReaction(
 }
 
 const groupSubjectCache = new Map<string, { subject: string; cachedAt: number }>();
+const groupParticipantCache = new Map<string, string>();
+
+function cacheGroupParticipants(
+  accountId: number,
+  participants?: Array<{ id?: string; lid?: string; phoneNumber?: string; notify?: string; name?: string }>
+): void {
+  if (!Array.isArray(participants)) return;
+  for (const p of participants) {
+    const display = p.notify?.trim() || p.name?.trim() || (p.phoneNumber ? extractPhoneFromJid(p.phoneNumber) : "");
+    if (!display) continue;
+    if (p.id) {
+      groupParticipantCache.set(`${accountId}:${p.id}`, display);
+      const idDigits = p.id.split("@")[0]?.split(":")[0];
+      if (idDigits) groupParticipantCache.set(`${accountId}:${idDigits}`, display);
+    }
+    if (p.lid) {
+      groupParticipantCache.set(`${accountId}:${p.lid}`, display);
+      const lidDigits = p.lid.split("@")[0]?.split(":")[0];
+      if (lidDigits) groupParticipantCache.set(`${accountId}:${lidDigits}`, display);
+    }
+  }
+}
+
+export function rememberParticipantName(accountId: number, jid: string | null | undefined, name: string | null | undefined): void {
+  const cleanName = name?.trim();
+  if (!jid || !cleanName) return;
+  groupParticipantCache.set(`${accountId}:${jid}`, cleanName);
+  const digits = jid.split("@")[0]?.split(":")[0];
+  if (digits) groupParticipantCache.set(`${accountId}:${digits}`, cleanName);
+}
+
+export async function resolveMentionDisplayName(
+  mentionJid: string,
+  accountId = 1
+): Promise<string | null> {
+  const digits = mentionJid.split("@")[0]?.split(":")[0] ?? mentionJid;
+  const cached =
+    groupParticipantCache.get(`${accountId}:${mentionJid}`) ??
+    groupParticipantCache.get(`${accountId}:${digits}`);
+  if (cached) return cached;
+
+  const byJid = leadRepo.findByJid(mentionJid, accountId);
+  if (byJid?.custom_name?.trim() || byJid?.push_name?.trim()) {
+    return (byJid.custom_name || byJid.push_name)!.trim();
+  }
+
+  const phone = await resolvePhoneNumber(mentionJid, null, accountId);
+  if (phone) {
+    const byPhone = leadRepo.findByPhone(phone, accountId);
+    if (byPhone?.custom_name?.trim() || byPhone?.push_name?.trim()) {
+      return (byPhone.custom_name || byPhone.push_name)!.trim();
+    }
+    if (phone !== digits) return phone;
+  }
+  return null;
+}
 
 export async function fetchWaGroups(
   accountId = 1
@@ -1114,6 +1170,7 @@ export async function fetchWaGroups(
   for (const [id, meta] of Object.entries(map ?? {})) {
     const subject = meta?.subject?.trim() || id;
     groupSubjectCache.set(`${accountId}:${id}`, { subject, cachedAt: Date.now() });
+    cacheGroupParticipants(accountId, meta?.participants);
     list.push({
       id,
       subject,
@@ -1134,6 +1191,7 @@ export async function resolveGroupSubject(jid: string, accountId = 1): Promise<s
   if (!rt.sock || rt.state.status !== "connected") return cached?.subject ?? null;
   try {
     const meta = await rt.sock.groupMetadata(jid);
+    cacheGroupParticipants(accountId, meta?.participants);
     const subject = meta?.subject?.trim() || null;
     if (subject) {
       groupSubjectCache.set(cacheKey, { subject, cachedAt: Date.now() });

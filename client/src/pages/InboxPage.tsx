@@ -220,6 +220,11 @@ export function InboxPage({
     const q = search.trim().toLowerCase();
     return leads.filter((l) => {
       if (!l.last_message_preview) return false;
+      if (filter === "groups") {
+        if (!l.jid.endsWith("@g.us")) return false;
+      } else if (l.jid.endsWith("@g.us")) {
+        return false;
+      }
       if (
         filter === "need_human" &&
         l.status !== "NEED_HUMAN" &&
@@ -227,7 +232,6 @@ export function InboxPage({
       ) {
         return false;
       }
-      if (filter === "groups" && !l.jid.endsWith("@g.us")) return false;
       if (filter === "whitelist" && l.status !== "WHITELIST") return false;
       if (filter === "ai" && (l.is_paused || l.status === "WHITELIST")) return false;
       if (filter === "paused" && !l.is_paused) return false;
@@ -511,6 +515,26 @@ export function InboxPage({
       highlightTimerRef.current = window.setTimeout(() => setHighlightedMsgId(null), 2000);
     });
   }, [messages, messagesLeadId, selectedLeadId, pendingJumpMsgId]);
+
+  const renderMessageContent = (text: string, isCustomerBubble: boolean) => {
+    const parts = text.split(/(@[^\s,.;:!?@]+)/g);
+    return parts.map((part, idx) =>
+      part.startsWith("@") && part.length > 1 ? (
+        <span
+          key={idx}
+          className={
+            isCustomerBubble
+              ? "font-medium text-emerald-600 dark:text-emerald-400"
+              : "font-medium text-emerald-200"
+          }
+        >
+          {part}
+        </span>
+      ) : (
+        <span key={idx}>{part}</span>
+      )
+    );
+  };
 
   const renderHighlightedSnippet = (text: string, query: string) => {
     const q = query.trim();
@@ -1859,6 +1883,13 @@ export function InboxPage({
                 }
 
                 const isCustomer = m.sender_type === "customer";
+                const isGroupChat = selectedLead.jid.endsWith("@g.us");
+                const groupMsgMatch =
+                  isGroupChat && isCustomer
+                    ? m.content.match(/^([^:\n]{1,50}):\s*([\s\S]*)$/)
+                    : null;
+                const groupSenderName = groupMsgMatch?.[1]?.trim() || null;
+                const displayBody = groupMsgMatch ? groupMsgMatch[2] : m.content;
                 const msgType = m.message_type ?? "text";
                 const isDeletedMsg = Boolean(m.is_deleted);
                 const canReplyMsg = !isDeletedMsg && Boolean(m.wa_message_id);
@@ -1949,10 +1980,16 @@ export function InboxPage({
                       )}
                     >
                       <div className="mb-1 flex items-center justify-between gap-3 text-[10px] opacity-80">
-                        <span className="flex items-center gap-1">
+                        <span
+                          className={cn(
+                            "flex items-center gap-1",
+                            groupSenderName &&
+                              "font-semibold text-emerald-600 opacity-100 dark:text-emerald-400"
+                          )}
+                        >
                           {m.sender_type === "bot" && <Bot className="h-3 w-3" />}
                           {m.sender_type === "admin" && <User className="h-3 w-3" />}
-                          {SENDER_LABELS[m.sender_type]}
+                          {groupSenderName || SENDER_LABELS[m.sender_type]}
                         </span>
                         <span className="inline-flex items-center gap-1">
                           {m.edited_at && !isDeletedMsg ? "diedit · " : ""}
@@ -2123,15 +2160,17 @@ export function InboxPage({
                         </a>
                       )}
 
-                      {(!(msgType === "image" && m.content === "📷 Foto" && m.media_url) &&
-                        !(msgType === "video" && m.content === "🎞️ GIF" && m.media_url) &&
+                      {(!(msgType === "image" && displayBody === "📷 Foto" && m.media_url) &&
+                        !(msgType === "video" && displayBody === "🎞️ GIF" && m.media_url) &&
                         !(
                           msgType === "sticker" &&
-                          m.content === "🎭 Stiker" &&
+                          displayBody === "🎭 Stiker" &&
                           m.media_url &&
                           !m.media_url.endsWith(".was")
                         )) && (
-                        <p className="whitespace-pre-wrap break-words leading-relaxed">{m.content}</p>
+                        <p className="whitespace-pre-wrap break-words leading-relaxed">
+                          {renderMessageContent(displayBody, isCustomer)}
+                        </p>
                       )}
                         </>
                       )}

@@ -1043,4 +1043,25 @@ describe("MinAI Boundary & Invariant Test Suite (BUG-001 to BUG-056)", () => {
     assert.ok(rendered.includes("2 Cup (197)"));
     assert.ok(rendered.includes("https://maps.google.com/?q=-6.4,106.8"));
   });
+
+  it("resolves @lid/@digits mentions in group messages to participant display names", async () => {
+    const { rememberParticipantName } = await import("../dist/whatsapp/client.js");
+    const mentionJid = "186767508537581@lid";
+    rememberParticipantName(accountId, mentionJid, "Dewi Admin");
+
+    const resolved = await msgHandlerMod.resolveMentionsInText(
+      "opick mau cari yg cantik @186767508537581",
+      {
+        key: { id: "mention-1", remoteJid: "120363000111222333@g.us", fromMe: false },
+        message: {
+          extendedTextMessage: {
+            text: "opick mau cari yg cantik @186767508537581",
+            contextInfo: { mentionedJid: [mentionJid] },
+          },
+        },
+      },
+      accountId
+    );
+    assert.equal(resolved, "opick mau cari yg cantik @Dewi Admin");
+  });
 });

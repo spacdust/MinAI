@@ -13,8 +13,10 @@ import {
   getWaSocket,
   getWaState,
   normalizeDeviceJid,
+  rememberParticipantName,
   resolveGroupSubject,
   resolveLeadChatKeys,
+  resolveMentionDisplayName,
   resolvePhoneNumber,
   sendWhatsAppText,
   wasSentByBot,
@@ -261,6 +263,51 @@ export function extractQuotedContext(
   };
 }
 
+export async function resolveMentionsInText(
+  text: string,
+  msg: WAMessage,
+  accountId: number
+): Promise<string> {
+  if (!text || !text.includes("@")) return text;
+  const m = unwrapMessageContent(msg.message);
+  if (!m) return text;
+
+  const ctx =
+    m.extendedTextMessage?.contextInfo ??
+    m.imageMessage?.contextInfo ??
+    m.videoMessage?.contextInfo;
+  const mentioned = ctx?.mentionedJid ?? [];
+
+  let out = text;
+  if (Array.isArray(mentioned)) {
+    for (const mJid of mentioned) {
+      if (!mJid) continue;
+      const digits = mJid.split("@")[0]?.split(":")[0];
+      if (!digits) continue;
+      const resolved = await resolveMentionDisplayName(mJid, accountId);
+      if (resolved && resolved !== digits) {
+        const escaped = digits.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
+        out = out.replace(new RegExp(`@${escaped}\\b`, "g"), `@${resolved}`);
+      }
+    }
+  }
+
+  // Fallback: resolve any remaining @<digits> (e.g., inside quoted text where mentionedJid isn't attached)
+  const rawDigitMentions = out.match(/@(\d{8,20})\b/g);
+  if (rawDigitMentions) {
+    for (const token of Array.from(new Set(rawDigitMentions))) {
+      const digits = token.slice(1);
+      const resolved =
+        (await resolveMentionDisplayName(`${digits}@lid`, accountId)) ??
+        (await resolveMentionDisplayName(`${digits}@s.whatsapp.net`, accountId));
+      if (resolved && resolved !== digits) {
+        out = out.replace(new RegExp(`@${digits}\\b`, "g"), `@${resolved}`);
+      }
+    }
+  }
+  return out;
+}
+
 function extractFacebookAdMetadata(
   msg: WAMessage,
   text: string,
@@ -495,6 +542,10 @@ export async function handleIncomingMessages(
       continue;
     }
 
+    if (isGroup && msg.key.participant && msg.pushName) {
+      rememberParticipantName(accountId, msg.key.participant, msg.pushName);
+    }
+
     const phone = isGroup ? jid.split("@")[0] ?? jid : await resolvePhoneNumber(jid, altPnJid, accountId);
     const groupSubject = isGroup ? await resolveGroupSubject(jid, accountId) : null;
     const { adSource, adTitle } = isGroup
@@ -514,10 +565,11 @@ export async function handleIncomingMessages(
       markUnread: true,
     });
 
+    const resolvedDisplayText = await resolveMentionsInText(parsed.displayText, msg, accountId);
     const storedText =
       isGroup && msg.pushName?.trim()
-        ? `${msg.pushName.trim()}: ${parsed.displayText}`
-        : parsed.displayText;
+        ? `${msg.pushName.trim()}: ${resolvedDisplayText}`
+        : resolvedDisplayText;
 
     if (isNewLead) {
       const chatKeys = await resolveLeadChatKeys(accountId, jid, phone);
@@ -560,6 +612,13 @@ export async function handleIncomingMessages(
       accountId,
       lead.custom_name || lead.push_name || lead.phone
     );
+    if (custQuoted.quotedContent) {
+      custQuoted.quotedContent = await resolveMentionsInText(
+        custQuoted.quotedContent,
+        msg,
+        accountId
+      );
+    }
     const savedMsg = messageRepo.create({
       accountId,
       leadId: lead.id,
