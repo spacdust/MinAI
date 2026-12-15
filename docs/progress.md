@@ -53,6 +53,8 @@ Dokumen ini mencatat status pengerjaan aktual dari proyek **MinAI (Admin AI)**.
 ---
 
 ## Catatan Update
+- **2026-12-15 (Hilangkan Titik Merah Avatar `Butuh Admin` Jika Sudah Dibalas)**: Memperbarui indikator titik di avatar daftar chat `InboxPage.tsx` agar titik merah/oranye `Butuh Admin` / `CRM Butuh Admin` hanya tampil bila chat masih menunggu balasan (`last_sender === "customer"`) atau belum terbaca (`is_unread`), sehingga langsung hilang setelah admin/bot membalas.
+- **2026-12-15 (Titik Notifikasi Chat Belum Dibalas di Tab `Dijeda`)**: Menambahkan penghitungan `counts.paused` pada `tabAlertCounts` di `InboxPage.tsx` agar tab **Dijeda** ikut menampilkan titik notifikasi merah saat ada pelanggan yang membalas/belum terbaca ketika AI sedang dijeda.
 - **2026-12-15 (Fix Tab `Grup` Hilang `[BUG-061]` & Titik Notifikasi Chat Belum Dibalas di Tab)**: Memperbaiki filter `WHITELIST` di `InboxPage.tsx` agar tidak menyaring keluar obrolan `@g.us` pada tab **Grup**, serta menambahkan titik notifikasi merah (`tabAlertCounts`) pada tab **Ke Admin**, **CRM**, **Grup**, dan **Whitelist** saat ada chat belum dibalas/belum terbaca.
 - **2026-12-15 (Ganti Label Tab `Admin` → `Ke Admin` di Kotak Masuk)**: Mengganti label tab kedua dari **Admin** menjadi **Ke Admin** di `InboxPage.tsx` agar artinya jelas (chat yang dialihkan ke Admin / `NEED_HUMAN`) dan tetap muat rapi di grid 4×2.
 - **2026-12-15 (Ganti Label Tab `Semua` → `Pelanggan` di Kotak Masuk)**: Mengganti label tab pertama dari **Semua** menjadi **Pelanggan** di `InboxPage.tsx` agar akurat mencerminkan chat pelanggan/prospek pribadi (terpisah dari tab **Grup** dan **Whitelist**).

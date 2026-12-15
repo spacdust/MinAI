@@ -285,6 +285,9 @@ export function InboxPage({
       if (l.status === "NEED_HUMAN") {
         counts.need_human = (counts.need_human ?? 0) + 1;
       }
+      if (l.is_paused) {
+        counts.paused = (counts.paused ?? 0) + 1;
+      }
       const digits = l.phone.replace(/\D/g, "");
       const isInCrm = crmLeadIdSet.has(l.id) || Boolean(digits && crmPhoneSet.has(digits));
       if (isInCrm || l.status === "CRM_NEED_HUMAN") {
@@ -1325,7 +1328,7 @@ export function InboxPage({
                 >
                   <div className="relative shrink-0">
                     <LeadAvatar name={displayName} avatarUrl={lead.avatar_url} />
-                    {anyNeedHuman ? (
+                    {anyNeedHuman && (waitingReply || Boolean(lead.is_unread)) ? (
                       <span
                         title={crmNeedHuman ? "CRM Butuh Admin" : "Butuh Admin"}
                         className={cn(
@@ -1333,7 +1336,7 @@ export function InboxPage({
                           crmNeedHuman ? "bg-orange-500" : "bg-rose-500"
                         )}
                       />
-                    ) : waitingReply ? (
+                    ) : waitingReply || Boolean(lead.is_unread) ? (
                       <span
                         title="Menunggu balasan"
                         className="absolute -right-0.5 -top-0.5 h-2.5 w-2.5 rounded-full border-2 border-card bg-amber-500"
