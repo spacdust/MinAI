@@ -1548,27 +1548,23 @@ export function InboxPage({
                     </>
                   )}
                 </div>
-                <Button
-                  variant={selectedLead.is_paused ? "default" : "outline"}
-                  size="sm"
-                  onClick={handleTogglePause}
-                >
-                  {selectedLead.status === "WHITELIST" ? (
-              <div className="flex items-center border-t border-indigo-500/30 bg-indigo-500/10 px-4 py-1.5 text-xs text-indigo-700 dark:text-indigo-300">
-                <span className="flex items-center gap-1.5 font-medium">
-                  Nomor Whitelist — AI, Follow-Up, dan CRM otomatis dinonaktifkan untuk kontak ini.
-                </span>
-              </div>
-            ) : selectedLead.is_paused ? (
-                    <>
-                      <Play className="h-3.5 w-3.5" /> Lanjutkan AI
-                    </>
-                  ) : (
-                    <>
-                      <Pause className="h-3.5 w-3.5" /> Jeda AI (Ambil Alih)
-                    </>
-                  )}
-                </Button>
+                {selectedLead.status !== "WHITELIST" && (
+                  <Button
+                    variant={selectedLead.is_paused ? "default" : "outline"}
+                    size="sm"
+                    onClick={handleTogglePause}
+                  >
+                    {selectedLead.is_paused ? (
+                      <>
+                        <Play className="h-3.5 w-3.5" /> Lanjutkan AI
+                      </>
+                    ) : (
+                      <>
+                        <Pause className="h-3.5 w-3.5" /> Jeda AI (Ambil Alih)
+                      </>
+                    )}
+                  </Button>
+                )}
 
                 <Button
                   type="button"
