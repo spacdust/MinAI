@@ -474,6 +474,17 @@ export const crmRepo = {
     if (!targetLabel) return;
     if (labelName.trim().toLowerCase() !== targetLabel.toLowerCase()) return;
 
+    const db = getDb();
+    const cleanPhone = normalizeIndoPhone(lead.phone);
+    const latestOrder = db
+      .prepare(
+        `SELECT created_at FROM orders
+         WHERE account_id = ? AND status != 'CANCELLED'
+           AND (lead_id = ? OR (? != '' AND phone = ?))
+         ORDER BY created_at DESC, id DESC LIMIT 1`
+      )
+      .get(accountId, lead.id, cleanPhone, cleanPhone) as { created_at: string } | undefined;
+
     const existing = this.findByPhone(lead.phone, accountId);
     if (!existing) {
       this.upsertFromOrder({
@@ -481,22 +492,19 @@ export const crmRepo = {
         phone: lead.phone,
         name: lead.custom_name || lead.push_name || lead.phone,
         leadId: lead.id,
+        ...(latestOrder?.created_at ? { orderedAt: latestOrder.created_at } : {}),
       });
     } else if (existing.crm_step === 0) {
-      getDb()
-        .prepare(`UPDATE crm_contacts SET last_order_at = datetime('now'), lead_id = COALESCE(lead_id, ?) WHERE id = ?`)
-        .run(lead.id, existing.id);
+      // Idempotent guard: never reset last_order_at to 'now' when Baileys re-emits
+      // labels.association on reconnect/app-state sync; only advance if a newer order exists.
+      if (latestOrder && (!existing.last_order_at || latestOrder.created_at > existing.last_order_at)) {
+        db.prepare(
+          `UPDATE crm_contacts SET last_order_at = ?, lead_id = COALESCE(lead_id, ?) WHERE id = ?`
+        ).run(latestOrder.created_at, lead.id, existing.id);
+      } else if (!existing.lead_id) {
+        db.prepare(`UPDATE crm_contacts SET lead_id = ? WHERE id = ?`).run(lead.id, existing.id);
+      }
     } else {
-      const db = getDb();
-      const cleanPhone = normalizeIndoPhone(lead.phone);
-      const latestOrder = db
-        .prepare(
-          `SELECT created_at FROM orders
-           WHERE account_id = ? AND status != 'CANCELLED'
-             AND (lead_id = ? OR (? != '' AND phone = ?))
-           ORDER BY created_at DESC, id DESC LIMIT 1`
-        )
-        .get(accountId, lead.id, cleanPhone, cleanPhone) as { created_at: string } | undefined;
       if (latestOrder && (!existing.last_order_at || latestOrder.created_at > existing.last_order_at)) {
         db.prepare(
           `UPDATE crm_contacts

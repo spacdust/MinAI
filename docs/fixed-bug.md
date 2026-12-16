@@ -25,6 +25,15 @@ Setiap bug yang sudah diperbaiki wajib dicatat menggunakan format berikut:
 
 ## Daftar Bug Teratasi
 
+### [BUG-062] Jadwal Countdown CRM Ter-reset ke 24 Jam Saat WA Reconnect / Resync Label
+- **Tanggal Ditemukan / Diperbaiki**: 2026-12-16
+- **Komponen**: `server/database/repos/crmRepo`
+- **Tingkat Keparahan**: High
+- **Gejala (Symptom)**: Kontak CRM yang sudah diberi label pemicu (`Order Selesai`) kemarin dan sudah menghitung mundur menuju jam kirim hari ini tiba-tiba ter-reset `last_order_at`-nya ke waktu sekarang (`23j 52m lagi`) setelah WA reconnect / sinkronisasi ulang label.
+- **Akar Masalah (Root Cause)**: Di `crmRepo.enrollOnTriggerLabel()`, ketika kontak sudah ada pada `crm_step === 0`, fungsi selalu menjalankan `UPDATE crm_contacts SET last_order_at = datetime('now')`, sehingga saat Baileys memicu ulang event `labels.association` untuk label yang sama, tanggal order tertimpa waktu sekarang.
+- **Perbaikan (Fix)**: Membuat `enrollOnTriggerLabel()` idempoten: memakai `latestOrder.created_at` saat enroll awal bila order sudah tercatat, dan tidak pernah menimpa `last_order_at` dengan `datetime('now')` saat `crm_step === 0` (hanya memperbarui bila ada order lebih baru di tabel `orders`), lengkap dengan test batas di `boundary-invariants.test.mjs`.
+- **Status**: Resolved / Verified
+
 ### [BUG-061] Chat Grup Menghilang dari Tab `Grup` Setelah Isolasi Status `WHITELIST`
 - **Tanggal Ditemukan / Diperbaiki**: 2026-12-15
 - **Komponen**: `client/pages/InboxPage`

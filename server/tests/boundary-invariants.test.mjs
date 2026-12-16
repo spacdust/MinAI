@@ -1176,4 +1176,47 @@ describe("MinAI Boundary & Invariant Test Suite (BUG-001 to BUG-056)", () => {
     // Out-of-bounds coordinates rejected
     assert.equal(extractStandaloneLocationCoords("📍 Lokasi: https://maps.google.com/?q=99.5,110.36"), null);
   });
+
+  it("keeps existing CRM last_order_at intact when enrollOnTriggerLabel re-fires on WA reconnect/resync ([BUG-062])", () => {
+    const prevRequireLabel = settingsRepo.get("auto_crm_require_label", accountId) ?? "";
+    try {
+      settingsRepo.set("auto_crm_require_label", "Order Selesai", accountId);
+      const lbl = labelRepo.upsert({
+        accountId,
+        id: "lbl-crm-idempotent-62",
+        name: "Order Selesai",
+        color: 2,
+      });
+      const phone = "628999000622";
+      const lead = leadRepo.upsertFromIncoming({
+        accountId,
+        jid: `${phone}@s.whatsapp.net`,
+        phone,
+        pushName: "Arif budi mas",
+      });
+      labelRepo.attachToLead(lead.id, lbl.id, accountId);
+
+      // Enrolled yesterday at crm_step = 0
+      const yesterday = "2026-12-15 05:00:00";
+      const enrolled = crmRepo.upsertFromOrder({
+        accountId,
+        phone,
+        name: "Arif budi mas",
+        leadId: lead.id,
+        orderedAt: yesterday,
+      });
+      assert.equal(enrolled?.last_order_at, yesterday);
+
+      // Simulate Baileys re-emitting labels.association on reconnect/resync
+      crmRepo.enrollOnTriggerLabel(lead, "Order Selesai");
+      const afterResync = crmRepo.findByPhone(phone, accountId);
+      assert.equal(
+        afterResync?.last_order_at,
+        yesterday,
+        "Re-emitting trigger label on reconnect must NOT reset last_order_at to now"
+      );
+    } finally {
+      settingsRepo.set("auto_crm_require_label", prevRequireLabel, accountId);
+    }
+  });
 });
