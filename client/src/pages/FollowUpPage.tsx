@@ -71,7 +71,7 @@ export function FollowUpPage({ onOpenInInbox }: { onOpenInInbox?: (leadId: numbe
 
   const [queueSearch, setQueueSearch] = useState("");
   const [queueFilter, setQueueFilter] = useState<
-    "pending" | "ready" | "active" | "labeled" | "paused" | "completed" | "all"
+    "pending" | "ready" | "active" | "labeled" | "paused" | "ai_paused" | "completed" | "all"
   >("all");
   const [queueSort, setQueueSort] = useState<
     "next_due" | "latest" | "oldest" | "step_desc" | "name_asc"
@@ -156,6 +156,7 @@ export function FollowUpPage({ onOpenInInbox }: { onOpenInInbox?: (leadId: numbe
     let active = 0;
     let labeled = 0;
     let paused = 0;
+    let ai_paused = 0;
     let completed = 0;
     for (const item of list) {
       const sched = getNextScheduleInfo(
@@ -167,8 +168,8 @@ export function FollowUpPage({ onOpenInInbox }: { onOpenInInbox?: (leadId: numbe
         allowWhenPaused,
         sendAfterAdminReply
       );
-      const isFuPaused = Boolean(item.followup_paused) || (Boolean(item.is_paused) && !allowWhenPaused);
-      if (!isFuPaused && item.followup_step < maxLayers) {
+      const isFuBlockedByPause = Boolean(item.followup_paused) || (Boolean(item.is_paused) && !allowWhenPaused);
+      if (!isFuBlockedByPause && item.followup_step < maxLayers) {
         if (sched.tone === "pending") {
           pending += 1;
         } else if (sched.tone === "ready") {
@@ -178,10 +179,11 @@ export function FollowUpPage({ onOpenInInbox }: { onOpenInInbox?: (leadId: numbe
         }
       }
       if ((item.labels?.length ?? 0) > 0) labeled += 1;
-      if (isFuPaused) paused += 1;
+      if (item.followup_paused) paused += 1;
+      if (item.is_paused) ai_paused += 1;
       if (item.followup_step >= maxLayers) completed += 1;
     }
-    return { pending, ready, active, labeled, paused, completed, all: list.length };
+    return { pending, ready, active, labeled, paused, ai_paused, completed, all: list.length };
   }, [
     metrics?.queue,
     followUpLayers,
@@ -210,18 +212,19 @@ export function FollowUpPage({ onOpenInInbox }: { onOpenInInbox?: (leadId: numbe
         allowWhenPaused,
         sendAfterAdminReply
       );
-      const isFuPaused = Boolean(item.followup_paused) || (Boolean(item.is_paused) && !allowWhenPaused);
+      const isFuBlockedByPause = Boolean(item.followup_paused) || (Boolean(item.is_paused) && !allowWhenPaused);
       if (queueFilter === "pending") {
-        if (isFuPaused || item.followup_step >= maxLayers || sched.tone !== "pending") return false;
+        if (isFuBlockedByPause || item.followup_step >= maxLayers || sched.tone !== "pending") return false;
       }
       if (queueFilter === "ready") {
-        if (isFuPaused || item.followup_step >= maxLayers || sched.tone !== "ready") return false;
+        if (isFuBlockedByPause || item.followup_step >= maxLayers || sched.tone !== "ready") return false;
       }
       if (queueFilter === "active") {
-        if (isFuPaused || item.followup_step >= maxLayers || sched.tone !== "waiting") return false;
+        if (isFuBlockedByPause || item.followup_step >= maxLayers || sched.tone !== "waiting") return false;
       }
       if (queueFilter === "labeled" && (item.labels?.length ?? 0) === 0) return false;
-      if (queueFilter === "paused" && !isFuPaused) return false;
+      if (queueFilter === "paused" && !item.followup_paused) return false;
+      if (queueFilter === "ai_paused" && !item.is_paused) return false;
       if (queueFilter === "completed" && item.followup_step < maxLayers) return false;
 
       if (queueLayerFilter !== "all") {
@@ -590,8 +593,13 @@ export function FollowUpPage({ onOpenInInbox }: { onOpenInInbox?: (leadId: numbe
                       },
                       {
                         id: "paused",
-                        label: "Dijeda",
-                        desc: "Chat yang dijeda sementara dari Follow-Up & AI.",
+                        label: "FU Dijeda",
+                        desc: "Chat yang dijeda khusus dari Follow-Up (AI tetap berjalan normal).",
+                      },
+                      {
+                        id: "ai_paused",
+                        label: "AI Dijeda",
+                        desc: "Chat yang AI-nya sedang dijeda (Mode Admin).",
                       },
                       {
                         id: "completed",
@@ -769,7 +777,7 @@ export function FollowUpPage({ onOpenInInbox }: { onOpenInInbox?: (leadId: numbe
                   className="h-8 text-xs"
                 >
                   <Pause className="h-3.5 w-3.5 text-amber-600" />
-                  Jeda
+                  Jeda FU
                 </Button>
                 <Button
                   type="button"
@@ -793,7 +801,7 @@ export function FollowUpPage({ onOpenInInbox }: { onOpenInInbox?: (leadId: numbe
                   className="h-8 text-xs"
                 >
                   <Play className="h-3.5 w-3.5 text-emerald-600" />
-                  Lanjutkan
+                  Lanjut FU
                 </Button>
                 <Button
                   type="button"
@@ -1035,12 +1043,12 @@ export function FollowUpPage({ onOpenInInbox }: { onOpenInInbox?: (leadId: numbe
                                   {item.followup_paused ? (
                                     <>
                                       <Play className="h-3.5 w-3.5 text-emerald-600" />
-                                      Lanjut
+                                      Lanjut FU
                                     </>
                                   ) : (
                                     <>
                                       <Pause className="h-3.5 w-3.5 text-amber-600" />
-                                      Jeda
+                                      Jeda FU
                                     </>
                                   )}
                                 </button>

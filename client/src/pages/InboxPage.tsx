@@ -1874,6 +1874,38 @@ export function InboxPage({
                           <MailOpen className="h-3.5 w-3.5 text-muted-foreground" />
                           {selectedLead.is_unread ? "Tandai Sudah Dibaca" : "Tandai Belum Dibaca"}
                         </button>
+                        {selectedLead.status !== "WHITELIST" && (
+                          <button
+                            type="button"
+                            onClick={async () => {
+                              setMenuOpen(false);
+                              try {
+                                const res = await api.toggleFollowUpPause(selectedLead.id);
+                                onLeadUpdated(res.lead);
+                                toast({
+                                  type: "info",
+                                  title: res.lead.followup_paused
+                                    ? "Follow-Up dijeda (AI tetap aktif)"
+                                    : "Follow-Up diaktifkan kembali",
+                                });
+                              } catch (err) {
+                                toast({
+                                  type: "error",
+                                  title: "Gagal mengubah status Follow-Up",
+                                  description: err instanceof Error ? err.message : undefined,
+                                });
+                              }
+                            }}
+                            className="flex w-full items-center gap-2 rounded-md px-2.5 py-1.5 text-left text-xs font-medium hover:bg-accent"
+                          >
+                            {selectedLead.followup_paused ? (
+                              <Play className="h-3.5 w-3.5 text-emerald-600" />
+                            ) : (
+                              <Pause className="h-3.5 w-3.5 text-amber-600" />
+                            )}
+                            {selectedLead.followup_paused ? "Aktifkan Follow-Up" : "Jeda Follow-Up"}
+                          </button>
+                        )}
                         <button
                           type="button"
                           onClick={() => {
