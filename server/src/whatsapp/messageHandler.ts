@@ -673,10 +673,13 @@ export async function handleIncomingMessages(
 
     if (!botEnabled || isPaused) {
       if (
+        !isStaleAppend &&
+        !isWhitelisted &&
         settingsRepo.get("auto_crm_escalate_on_reply", accountId) !== "false" &&
         lead.status !== "NEED_HUMAN" &&
         lead.status !== "CRM_NEED_HUMAN" &&
-        crmRepo.isCrmLead(lead.id, lead.phone, accountId)
+        crmRepo.isCrmLead(lead.id, lead.phone, accountId) &&
+        !messageRepo.hasRecentAdminReply(lead.id, 15)
       ) {
         leadRepo.updateStatus(lead.id, "CRM_NEED_HUMAN");
         await applyAutoLabelRules(lead.id, "on_status", { status: "CRM_NEED_HUMAN" });
@@ -718,6 +721,8 @@ export async function handleIncomingMessages(
     }
 
     if (
+      !isStaleAppend &&
+      !isWhitelisted &&
       NON_TEXT_ESCALATION_TYPES.has(parsed.messageType) &&
       settingsRepo.get("auto_escalate_non_text", accountId) !== "false"
     ) {

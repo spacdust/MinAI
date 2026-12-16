@@ -251,4 +251,20 @@ export const messageRepo = {
       avatar_url: string | null;
     }>;
   },
+
+  hasRecentAdminReply(leadId: number, withinMinutes = 15): boolean {
+    const mins = Math.max(1, Math.floor(withinMinutes));
+    const row = getDb()
+      .prepare(
+        `SELECT 1 as ok
+         FROM messages
+         WHERE lead_id = ?
+           AND sender_type = 'admin'
+           AND COALESCE(is_deleted, 0) = 0
+           AND created_at >= datetime('now', '-' || ? || ' minutes')
+         LIMIT 1`
+      )
+      .get(leadId, mins) as { ok: number } | undefined;
+    return Boolean(row?.ok);
+  },
 };

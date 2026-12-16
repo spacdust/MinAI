@@ -25,6 +25,15 @@ Setiap bug yang sudah diperbaiki wajib dicatat menggunakan format berikut:
 
 ## Daftar Bug Teratasi
 
+### [BUG-066] Notifikasi Admin WA Terus Terkirim Saat Customer Chat Biasa Setelah Eskalasi / Order / Non-Teks
+- **Tanggal Ditemukan / Diperbaiki**: 2026-12-16
+- **Komponen**: `server/whatsapp/adminNotify`, `server/whatsapp/messageHandler`, `server/database/repos/messageRepo`
+- **Tingkat Keparahan**: High
+- **Gejala (Symptom)**: Setelah customer memicu notifikasi penting (order, eskalasi, atau pesan non-teks) lalu admin membalas, chat teks biasa dari customer berikutnya tetap memicu pengiriman notifikasi ke nomor admin secara berulang.
+- **Akar Masalah (Root Cause)**: (1) Saat admin membalas `CRM_NEED_HUMAN`, `resolveCrmNeedHumanAfterReply()` mengembalikan status ke `ORDERED` (masih `is_paused = 1`), sehingga balasan teks biasa customer 10 detik kemudian langsung memicu ulang `crm_reply_escalate` dan `notifyAccountAdmins()` di `messageHandler.ts:675`. (2) `adminNotify.ts` belum memiliki cooldown per-nomor untuk `escalation`/`nontext` maupun guard anti-notif ke nomor admin sendiri, dan `messageHandler.ts:675/720` belum mengecek `!isStaleAppend && !isWhitelisted`.
+- **Perbaikan (Fix)**: Menambahkan `messageRepo.hasRecentAdminReply(leadId, 15)` agar percakapan aktif admin (<15 menit) tidak memicu ulang `crm_reply_escalate`, menambahkan guard `!isStaleAppend && !isWhitelisted` pada `crm_reply_escalate` & `NON_TEXT_ESCALATION_TYPES` di `messageHandler.ts`, serta menambahkan cooldown 15 menit per `(accountId, phone)` untuk alert (`escalation`/`nontext`), dedup 60 detik untuk `order`, dan blokir self-notify di `adminNotify.ts`, lengkap dengan test batas di `boundary-invariants.test.mjs`.
+- **Status**: Resolved / Verified
+
 ### [BUG-065] Label WA yang Sudah Dilepas di HP Utama / Aplikasi Muncul Lagi via Sisa `@lid` di `wa_chat_labels`
 - **Tanggal Ditemukan / Diperbaiki**: 2026-12-16
 - **Komponen**: `server/whatsapp/client`, `server/whatsapp/waLabels`, `server/whatsapp/waHistorySync`

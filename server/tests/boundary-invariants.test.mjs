@@ -1371,4 +1371,61 @@ describe("MinAI Boundary & Invariant Test Suite (BUG-001 to BUG-056)", () => {
     assert.equal(statsAfter.totalLeads, statsBefore.totalLeads, "Group must not inflate totalLeads");
     assert.equal(statsAfter.pausedCount, statsBefore.pausedCount, "Group must not inflate pausedCount");
   });
+
+  it("enforces admin notification cooldown, self-notify block, and active admin reply guard ([BUG-066])", async () => {
+    const { shouldSendAdminNotify, resetAdminNotifyCooldownForTests } = await import(
+      "../dist/whatsapp/adminNotify.js"
+    );
+    resetAdminNotifyCooldownForTests();
+
+    const adminPhones = ["628111111111"];
+    const t0 = 1_700_000_000_000;
+
+    // Self-notify blocked
+    assert.equal(
+      shouldSendAdminNotify(1, "admin_notify_template_escalation", "628111111111", adminPhones, t0),
+      false
+    );
+
+    // First escalation allowed; immediate follow-up / non-text within 15m blocked; after 15m allowed
+    assert.equal(
+      shouldSendAdminNotify(1, "admin_notify_template_escalation", "628222222222", adminPhones, t0),
+      true
+    );
+    assert.equal(
+      shouldSendAdminNotify(1, "admin_notify_template_nontext", "628222222222", adminPhones, t0 + 60_000),
+      false
+    );
+    assert.equal(
+      shouldSendAdminNotify(1, "admin_notify_template_escalation", "628222222222", adminPhones, t0 + 16 * 60_000),
+      true
+    );
+
+    // Account isolation & separate order bucket
+    assert.equal(
+      shouldSendAdminNotify(2, "admin_notify_template_escalation", "628222222222", adminPhones, t0 + 1000),
+      true
+    );
+    assert.equal(
+      shouldSendAdminNotify(1, "admin_notify_template_order", "628222222222", adminPhones, t0 + 1000),
+      true
+    );
+
+    // hasRecentAdminReply detects active admin conversation
+    const lead = leadRepo.upsertFromIncoming({
+      accountId: 66,
+      jid: "628222222222@s.whatsapp.net",
+      phone: "628222222222",
+      pushName: "Test Admin Reply",
+    });
+    assert.equal(messageRepo.hasRecentAdminReply(lead.id, 15), false);
+    messageRepo.create({
+      accountId: 66,
+      leadId: lead.id,
+      senderType: "admin",
+      messageType: "text",
+      content: "Siap kak, segera diproses",
+    });
+    assert.equal(messageRepo.hasRecentAdminReply(lead.id, 15), true);
+  });
 });
