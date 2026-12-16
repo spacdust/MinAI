@@ -844,6 +844,26 @@ export function InboxPage({
     }
   };
 
+  const handleToggleFollowUpPause = async () => {
+    if (!selectedLead) return;
+    try {
+      const res = await api.toggleFollowUpPause(selectedLead.id);
+      onLeadUpdated(res.lead);
+      toast({
+        type: "info",
+        title: res.lead.followup_paused
+          ? "Follow-Up dijeda (AI tetap aktif)"
+          : "Follow-Up diaktifkan kembali",
+      });
+    } catch (err) {
+      toast({
+        type: "error",
+        title: "Gagal mengubah status Follow-Up",
+        description: err instanceof Error ? err.message : undefined,
+      });
+    }
+  };
+
   const handleStatusChange = async (status: LeadStatus) => {
     if (!selectedLead) return;
     try {
@@ -1387,6 +1407,16 @@ export function InboxPage({
                             FU #{lead.followup_step}
                           </span>
                         )}
+                        {Boolean(lead.followup_paused) &&
+                          !lead.jid.endsWith("@g.us") &&
+                          lead.status !== "WHITELIST" && (
+                            <span
+                              title="Follow-Up otomatis dijeda untuk kontak ini"
+                              className="shrink-0 rounded bg-amber-500/15 px-1.5 py-0.5 text-[9px] font-medium leading-none text-amber-700 dark:text-amber-300"
+                            >
+                              FU Dijeda
+                            </span>
+                          )}
                         <span
                           className={cn(
                             "shrink-0 rounded px-1.5 py-0.5 text-[9px] font-medium leading-none",
@@ -1597,6 +1627,15 @@ export function InboxPage({
                           Follow-Up #{selectedLead.followup_step}
                         </span>
                       )}
+                      {Boolean(selectedLead.followup_paused) &&
+                        selectedLead.status !== "WHITELIST" && (
+                          <span
+                            title="Follow-Up otomatis dijeda untuk kontak ini"
+                            className="rounded-md bg-amber-500/15 px-1.5 py-0.5 text-[10px] font-semibold text-amber-700 dark:text-amber-300"
+                          >
+                            FU Dijeda
+                          </span>
+                        )}
                       {selectedLead.contact_saved_at ? (
                         <span
                           title="Kontak sudah tersimpan ke WhatsApp"
@@ -1877,24 +1916,9 @@ export function InboxPage({
                         {selectedLead.status !== "WHITELIST" && (
                           <button
                             type="button"
-                            onClick={async () => {
+                            onClick={() => {
                               setMenuOpen(false);
-                              try {
-                                const res = await api.toggleFollowUpPause(selectedLead.id);
-                                onLeadUpdated(res.lead);
-                                toast({
-                                  type: "info",
-                                  title: res.lead.followup_paused
-                                    ? "Follow-Up dijeda (AI tetap aktif)"
-                                    : "Follow-Up diaktifkan kembali",
-                                });
-                              } catch (err) {
-                                toast({
-                                  type: "error",
-                                  title: "Gagal mengubah status Follow-Up",
-                                  description: err instanceof Error ? err.message : undefined,
-                                });
-                              }
+                              void handleToggleFollowUpPause();
                             }}
                             className="flex w-full items-center gap-2 rounded-md px-2.5 py-1.5 text-left text-xs font-medium hover:bg-accent"
                           >
@@ -2500,11 +2524,36 @@ export function InboxPage({
                 </span>
               </div>
             ) : selectedLead.is_paused ? (
-              <div className="flex items-center border-t border-amber-500/30 bg-amber-500/10 px-4 py-1.5 text-xs text-amber-700 dark:text-amber-300">
+              <div className="flex items-center justify-between gap-2 border-t border-amber-500/30 bg-amber-500/10 px-4 py-1.5 text-xs text-amber-700 dark:text-amber-300">
                 <span className="flex items-center gap-1.5 font-medium">
                   <AlertTriangle className="h-3.5 w-3.5 shrink-0" />
-                  Mode Ambil Alih Admin aktif — AI sedang dijeda untuk nomor ini.
+                  {selectedLead.followup_paused
+                    ? "Mode Ambil Alih Admin aktif — AI & Follow-Up sedang dijeda untuk nomor ini."
+                    : "Mode Ambil Alih Admin aktif — AI sedang dijeda untuk nomor ini."}
                 </span>
+                {Boolean(selectedLead.followup_paused) && (
+                  <button
+                    type="button"
+                    onClick={() => void handleToggleFollowUpPause()}
+                    className="shrink-0 rounded border border-amber-500/40 bg-background/70 px-2 py-0.5 text-[11px] font-semibold text-amber-800 hover:bg-background dark:text-amber-200"
+                  >
+                    Aktifkan Follow-Up
+                  </button>
+                )}
+              </div>
+            ) : selectedLead.followup_paused ? (
+              <div className="flex items-center justify-between gap-2 border-t border-amber-500/30 bg-amber-500/10 px-4 py-1.5 text-xs text-amber-700 dark:text-amber-300">
+                <span className="flex items-center gap-1.5 font-medium">
+                  <Pause className="h-3.5 w-3.5 shrink-0" />
+                  Follow-Up otomatis sedang dijeda untuk nomor ini (AI tetap aktif).
+                </span>
+                <button
+                  type="button"
+                  onClick={() => void handleToggleFollowUpPause()}
+                  className="shrink-0 rounded border border-amber-500/40 bg-background/70 px-2 py-0.5 text-[11px] font-semibold text-amber-800 hover:bg-background dark:text-amber-200"
+                >
+                  Aktifkan Follow-Up
+                </button>
               </div>
             ) : null}
 

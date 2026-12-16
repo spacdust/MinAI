@@ -21,9 +21,32 @@ import { DEEPSEEK_TOOLS, executeToolCall, type PendingProductImage } from "./too
 
 export const DEFAULT_DEEPSEEK_BASE_URL = "https://api.deepseek.com";
 
+const CORRUPTED_SPECIAL_TOKEN_PATTERN =
+  "<[\\s|｜]*(?:begin[_▁\\-\\s]*of[_▁\\-\\s]*sentence|end[_▁\\-\\s]*of[_▁\\-\\s]*sentence|begin[_▁\\-\\s]*of[_▁\\-\\s]*text|end[_▁\\-\\s]*of[_▁\\-\\s]*text|endoftext|im_start|im_end|eot_id|start_header_id|end_header_id|tool[_▁\\-\\s]*calls?[_▁\\-\\s]*(?:begin|end)|tool[_▁\\-\\s]*sep|finetune_right_pad_id|reserved_special_token_\\d+)[\\s|｜]*>|<[|｜]\\s*(?:User|Assistant)\\s*[|｜]>";
+
+const CORRUPTED_SPECIAL_TOKEN_TEST_RE = new RegExp(CORRUPTED_SPECIAL_TOKEN_PATTERN, "i");
+const CORRUPTED_SPECIAL_TOKEN_REPLACE_RE = new RegExp(CORRUPTED_SPECIAL_TOKEN_PATTERN, "gi");
+
+const CORRUPTED_CODE_BLOCK_RE = /```/;
+
+export function hasCorruptedLlmOutput(raw: string): boolean {
+  if (!raw) return false;
+  if (CORRUPTED_SPECIAL_TOKEN_TEST_RE.test(raw)) return true;
+  if (CORRUPTED_CODE_BLOCK_RE.test(raw)) return true;
+  if (/<\s*\/?\s*tool_call\b/i.test(raw)) return true;
+  if (/<think\b/i.test(raw) && !/<\/think>/i.test(raw)) return true;
+  return false;
+}
+
 export function formatForWhatsApp(text: string): string {
   return text
+    .replace(/<think\b[\s\S]*?<\/think>/gi, "")
+    .replace(/<think\b[\s\S]*$/gi, "")
+    .replace(/<\/think>/gi, "")
+    .replace(CORRUPTED_SPECIAL_TOKEN_REPLACE_RE, "")
     .replace(/<tool_call\b[\s\S]*?<\/tool_call>/gi, "")
+    .replace(/<tool_call\b[\s\S]*$/gi, "")
+    .replace(/<\/tool_call>/gi, "")
     .replace(/^\s*\[(?:Admin Manusia|Admin|Bot|AI|CS|Pelanggan)\]\s*:\s*/i, "")
     .replace(/^#{1,6}\s+(.+)$/gm, (_m, heading: string) => `*${heading.replace(/^\*+|\*+$/g, "").trim()}*`)
     .replace(/\*\*([^*\n]+)\*\*/g, "*$1*")
@@ -369,6 +392,26 @@ async function completeTextWithGuard(
   let content = choice?.message?.content ?? "";
   let truncated = choice?.finish_reason === "length";
 
+  if (hasCorruptedLlmOutput(content)) {
+    logger.warn(
+      { model: params.model },
+      "LLM returned corrupted special token or code block, retrying once"
+    );
+    const retryClean = await createCompletionWithGuard(client, params, priority);
+    totalTokens += retryClean.usage?.total_tokens ?? 0;
+    const retryChoice = retryClean.choices[0];
+    const retryContent = retryChoice?.message?.content ?? "";
+    if (hasCorruptedLlmOutput(retryContent)) {
+      logger.error(
+        { model: params.model },
+        "LLM retry still returned corrupted output — aborting reply to protect customer chat"
+      );
+      return { text: "", tokensUsed: totalTokens, truncated: false };
+    }
+    content = retryContent;
+    truncated = retryChoice?.finish_reason === "length";
+  }
+
   if (truncated) {
     const baseMax = params.max_tokens ?? 1000;
     if (!content.trim()) {
@@ -418,6 +461,14 @@ async function completeTextWithGuard(
         content = `${content.trimEnd()} ${contText}`;
       }
       truncated = contChoice?.finish_reason === "length";
+    }
+
+    if (hasCorruptedLlmOutput(content)) {
+      logger.error(
+        { model: params.model },
+        "LLM continuation returned corrupted output — aborting reply to protect customer chat"
+      );
+      return { text: "", tokensUsed: totalTokens, truncated: false };
     }
   }
 
@@ -484,8 +535,9 @@ export async function testKnowledgeChat(
         } catch {}
 
         if (tc.function.name === "send_product_image") {
-          const cap = typeof parsedArgs.caption === "string" ? parsedArgs.caption.trim() : "";
-          simulatedCaptions.push(cap ? `📷 [Gambar Produk]\n${formatForWhatsApp(cap)}` : "📷 [Gambar Produk]");
+          const rawCap = typeof parsedArgs.caption === "string" ? parsedArgs.caption.trim() : "";
+          const cap = rawCap && !hasCorruptedLlmOutput(rawCap) ? formatForWhatsApp(rawCap) : "";
+          simulatedCaptions.push(cap ? `📷 [Gambar Produk]\n${cap}` : "📷 [Gambar Produk]");
         } else {
           simulatedActions.push(tc.function.name);
         }
@@ -504,7 +556,21 @@ export async function testKnowledgeChat(
       continue;
     }
 
-    if (choice?.finish_reason === "length") {
+    if (hasCorruptedLlmOutput(msg.content ?? "")) {
+      const recovered = await completeTextWithGuard(
+        client,
+        {
+          model,
+          messages,
+          temperature: llmParams.temperature,
+          max_tokens: llmParams.maxTokens,
+        },
+        "high"
+      );
+      totalTokens += recovered.tokensUsed;
+      finalReply = recovered.text;
+      truncated = recovered.truncated;
+    } else if (choice?.finish_reason === "length") {
       const recovered = await completeTextWithGuard(
         client,
         {
@@ -642,7 +708,20 @@ export async function processCustomerMessage(
         continue;
       }
 
-      if (choice?.finish_reason === "length") {
+      if (hasCorruptedLlmOutput(msg.content ?? "")) {
+        const recovered = await completeTextWithGuard(
+          client,
+          {
+            model,
+            messages,
+            temperature: llmParams.temperature,
+            max_tokens: llmParams.maxTokens,
+          },
+          "high"
+        );
+        totalTokens += recovered.tokensUsed;
+        finalReply = recovered.text;
+      } else if (choice?.finish_reason === "length") {
         const recovered = await completeTextWithGuard(
           client,
           {
@@ -714,7 +793,10 @@ export async function processCustomerMessage(
       if (hasPerImageCaptions) {
         for (let idx = 0; idx < pendingImages.length; idx++) {
           const img = pendingImages[idx];
-          const captionText = img.caption ? formatForWhatsApp(img.caption) : undefined;
+          const captionText =
+            img.caption && !hasCorruptedLlmOutput(img.caption)
+              ? formatForWhatsApp(img.caption) || undefined
+              : undefined;
           const waMessageId = await sendWhatsAppImage(payload.jid, img.buffer, captionText, accountId);
           const savedImgMsg = messageRepo.create({
             accountId,

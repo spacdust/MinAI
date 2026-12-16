@@ -1321,4 +1321,23 @@ describe("MinAI Boundary & Invariant Test Suite (BUG-001 to BUG-056)", () => {
     });
     assert.equal(afterPauseList.some((l) => l.id === adminLead.id), false);
   });
+
+  it("detects and strips leaked LLM special tokens and hallucinated code blocks ([BUG-064])", async () => {
+    const { hasCorruptedLlmOutput, formatForWhatsApp } = await import("../dist/llm/deepseek.js");
+    const leaked =
+      "< | begin_of_sentence | ># Membuat Permintaan API\n```python\nimport os\nimport requests\n```";
+    assert.equal(hasCorruptedLlmOutput(leaked), true);
+    assert.equal(hasCorruptedLlmOutput("<｜begin▁of▁sentence｜>Halo kak!"), true);
+    assert.equal(hasCorruptedLlmOutput("<｜begin▁of▁sentence｜>Halo kak!"), true);
+    assert.equal(hasCorruptedLlmOutput("<｜tool▁calls▁begin｜>save_order"), true);
+    assert.equal(hasCorruptedLlmOutput("<｜User｜>Halo"), true);
+    assert.equal(hasCorruptedLlmOutput("<think>mikir panjang terpotong"), true);
+    assert.equal(hasCorruptedLlmOutput("<tool_call>{\"name\":\"save_order\"}"), true);
+    assert.equal(hasCorruptedLlmOutput("```\nconst x = 1;\n```"), true);
+    assert.equal(hasCorruptedLlmOutput("Halo Kak 😊 Stok Montong ready hari ini!"), false);
+
+    const cleaned = formatForWhatsApp("<｜begin▁of▁sentence｜><think>reasoning</think>Halo **Kak**!");
+    assert.equal(cleaned, "Halo *Kak*!");
+    assert.equal(formatForWhatsApp("Halo Kak!<think>terpotong tanpa tutup"), "Halo Kak!");
+  });
 });

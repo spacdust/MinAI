@@ -25,6 +25,15 @@ Setiap bug yang sudah diperbaiki wajib dicatat menggunakan format berikut:
 
 ## Daftar Bug Teratasi
 
+### [BUG-064] Bot Mengirim Token Kontrol LLM (`begin_of_sentence`) & Halusinasi Kode Python ke Pelanggan
+- **Tanggal Ditemukan / Diperbaiki**: 2026-12-16
+- **Komponen**: `server/llm/deepseek`
+- **Tingkat Keparahan**: High
+- **Gejala (Symptom)**: Bot AI mengirim pesan rusak berisi `< | begin_of_sentence | ># Membuat Permintaan API ... import os ... import requests` ke chat WhatsApp pelanggan.
+- **Akar Masalah (Root Cause)**: Saat provider LLM mengalami glitch sampling token kontrol khusus (`<｜begin▁of▁sentence｜>`, `<|im_start|>`, dll.) dan halusinasi blok kode, `formatForWhatsApp()` dan `completeTextWithGuard()` belum mendeteksi/menyaring token kontrol tersebut maupun melakukan retry aman.
+- **Perbaikan (Fix)**: Menambahkan `hasCorruptedLlmOutput()` dan pembersihan token kontrol + `<think>` (termasuk `<think>` tanpa penutup, `<tool_call>`, `<｜tool▁calls▁begin｜>`, `<｜User｜>`, dan semua blok ```` ``` ````) di `formatForWhatsApp()` (`deepseek.ts`), mengecek `hasCorruptedLlmOutput()` sebelum continuation `finish_reason === "length"` di `completeTextWithGuard()`, `processCustomerMessage()`, dan `testKnowledgeChat()`, menyaring caption gambar produk di `tools.ts` dan `deepseek.ts`, otomatis retry 1× bila respons LLM rusak dan membatalkan kirim bila retry tetap rusak, lengkap dengan test batas di `boundary-invariants.test.mjs`.
+- **Status**: Resolved / Verified
+
 ### [BUG-063] Template Format Order Kosong Tercatat sebagai Order Manual & Memicu Auto-Label
 - **Tanggal Ditemukan / Diperbaiki**: 2026-12-16
 - **Komponen**: `server/whatsapp/manualOrderParser`

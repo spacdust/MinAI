@@ -25,6 +25,7 @@ import {
 import { applyAutoLabelRules } from "../whatsapp/autoLabeler.js";
 import { maybeAutoSaveLeadContact } from "../whatsapp/contactSync.js";
 import { getMediaDir } from "../whatsapp/media.js";
+import { formatForWhatsApp, hasCorruptedLlmOutput } from "./deepseek.js";
 
 export const DEEPSEEK_TOOLS: ChatCompletionTool[] = [
   {
@@ -359,7 +360,9 @@ export async function executeToolCall(
     };
     const mediaMime = mimeMap[ext] ?? "image/jpeg";
     const mediaUrl = `/api/media/${fileName}`;
-    const caption = typeof args.caption === "string" ? args.caption.trim() : "";
+    const rawCaption = typeof args.caption === "string" ? args.caption.trim() : "";
+    const caption =
+      rawCaption && !hasCorruptedLlmOutput(rawCaption) ? formatForWhatsApp(rawCaption) : "";
 
     if (ctx.pendingImages) {
       if (!ctx.pendingImages.some((img) => img.mediaUrl === mediaUrl)) {
