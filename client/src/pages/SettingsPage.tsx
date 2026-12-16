@@ -1508,7 +1508,6 @@ export function SettingsPage({ waState, onConnectWa, onLogoutWa }: SettingsPageP
                 </div>
               </CardContent>
             </Card>
-            <SettingsCourierGroupCard />
           </div>
         )}
 
