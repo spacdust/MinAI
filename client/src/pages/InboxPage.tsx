@@ -1836,6 +1836,34 @@ export function InboxPage({
                   </Button>
                 )}
 
+                {selectedLead.status !== "WHITELIST" && !selectedLead.jid.endsWith("@g.us") && (
+                  <Button
+                    variant={selectedLead.followup_paused ? "default" : "outline"}
+                    size="sm"
+                    title={
+                      selectedLead.followup_paused
+                        ? "Aktifkan kembali Follow-Up otomatis untuk nomor ini"
+                        : "Jeda Follow-Up otomatis untuk nomor ini (AI tetap aktif)"
+                    }
+                    className={
+                      selectedLead.followup_paused
+                        ? "bg-amber-600 text-white hover:bg-amber-700"
+                        : undefined
+                    }
+                    onClick={() => void handleToggleFollowUpPause()}
+                  >
+                    {selectedLead.followup_paused ? (
+                      <>
+                        <Play className="h-3.5 w-3.5" /> Lanjut FU
+                      </>
+                    ) : (
+                      <>
+                        <Pause className="h-3.5 w-3.5" /> Jeda FU
+                      </>
+                    )}
+                  </Button>
+                )}
+
                 <Button
                   type="button"
                   variant={inChatSearchOpen ? "secondary" : "ghost"}
