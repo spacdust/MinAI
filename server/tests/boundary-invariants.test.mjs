@@ -1235,4 +1235,79 @@ describe("MinAI Boundary & Invariant Test Suite (BUG-001 to BUG-056)", () => {
     assert.equal(extractCustomerNameFromText(blankTemplate), null);
     assert.equal(extractManualOrderFromText(blankTemplate), null);
   });
+
+  it("supports Follow-Up options allowWhenPaused and sendAfterAdminReply while still blocking WHITELIST", () => {
+    const pPaused = "628999000701";
+    const pAdmin = "628999000702";
+    const pWhitelist = "628999000703";
+
+    const pausedLead = leadRepo.upsertFromIncoming({
+      accountId,
+      jid: `${pPaused}@s.whatsapp.net`,
+      phone: pPaused,
+      pushName: "Paused Bot Lead",
+    });
+    messageRepo.create({
+      accountId,
+      leadId: pausedLead.id,
+      waMessageId: "fu-opt-1",
+      senderType: "bot",
+      content: "Halo kak, ada yang bisa dibantu?",
+    });
+    leadRepo.setPaused(pausedLead.id, true, 0);
+
+    const adminLead = leadRepo.upsertFromIncoming({
+      accountId,
+      jid: `${pAdmin}@s.whatsapp.net`,
+      phone: pAdmin,
+      pushName: "Admin Replied Lead",
+    });
+    messageRepo.create({
+      accountId,
+      leadId: adminLead.id,
+      waMessageId: "fu-opt-2",
+      senderType: "admin",
+      content: "Baik kak ditunggu ya",
+    });
+
+    const wlLead = leadRepo.upsertFromIncoming({
+      accountId,
+      jid: `${pWhitelist}@s.whatsapp.net`,
+      phone: pWhitelist,
+      pushName: "Whitelist Lead",
+      status: "WHITELIST",
+    });
+    messageRepo.create({
+      accountId,
+      leadId: wlLead.id,
+      waMessageId: "fu-opt-3",
+      senderType: "admin",
+      content: "Otw bang",
+    });
+
+    // Default (both false): neither pausedLead nor adminLead is eligible
+    const defList = leadRepo.listFollowUpCandidates(accountId, 7, 3, {
+      allowWhenPaused: false,
+      sendAfterAdminReply: false,
+    });
+    assert.equal(defList.some((l) => l.id === pausedLead.id), false);
+    assert.equal(defList.some((l) => l.id === adminLead.id), false);
+
+    // With allowWhenPaused=true: pausedLead (last_sender=bot) is eligible, adminLead is not
+    const pausedAllowed = leadRepo.listFollowUpCandidates(accountId, 7, 3, {
+      allowWhenPaused: true,
+      sendAfterAdminReply: false,
+    });
+    assert.equal(pausedAllowed.some((l) => l.id === pausedLead.id), true);
+    assert.equal(pausedAllowed.some((l) => l.id === adminLead.id), false);
+
+    // With both true: pausedLead & adminLead are eligible, WHITELIST is still blocked
+    const bothAllowed = leadRepo.listFollowUpCandidates(accountId, 7, 3, {
+      allowWhenPaused: true,
+      sendAfterAdminReply: true,
+    });
+    assert.equal(bothAllowed.some((l) => l.id === pausedLead.id), true);
+    assert.equal(bothAllowed.some((l) => l.id === adminLead.id), true);
+    assert.equal(bothAllowed.some((l) => l.id === wlLead.id), false);
+  });
 });

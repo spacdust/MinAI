@@ -767,12 +767,18 @@ export const leadRepo = {
     return true;
   },
 
-  listFollowUpCandidates(accountId?: number, maxLookbackDays = 37, maxSteps?: number): Lead[] {
+  listFollowUpCandidates(
+    accountId?: number,
+    maxLookbackDays = 37,
+    maxSteps?: number,
+    opts?: { allowWhenPaused?: boolean; sendAfterAdminReply?: boolean }
+  ): Lead[] {
     const safeDays = Math.max(2, Math.floor(Number(maxLookbackDays) || 37));
     const lookbackModifier = `-${safeDays} days`;
+    const senderCheck = opts?.sendAfterAdminReply ? `IN ('bot', 'admin')` : `= 'bot'`;
     const conditions = [
-      `l.is_paused = 0`,
-      `l.status NOT IN ('ORDERED', 'NEED_HUMAN', 'CRM_NEED_HUMAN', 'HISTORY_CHAT')`,
+      ...(opts?.allowWhenPaused ? [] : [`l.is_paused = 0`]),
+      `l.status NOT IN ('ORDERED', 'NEED_HUMAN', 'CRM_NEED_HUMAN', 'HISTORY_CHAT', 'WHITELIST')`,
       `l.last_message_at >= datetime('now', ?)`,
       `(
          SELECT m.sender_type
@@ -780,7 +786,7 @@ export const leadRepo = {
          WHERE m.lead_id = l.id
          ORDER BY m.created_at DESC, m.id DESC
          LIMIT 1
-       ) = 'bot'`,
+       ) ${senderCheck}`,
     ];
     const params: Array<string | number> = [];
     if (accountId !== undefined) {

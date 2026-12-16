@@ -143,11 +143,13 @@ export async function sendFollowUpToLead(
 
   // Re-check lead state right before sending to prevent race condition if customer replied during AI call
   const latestLead = leadRepo.findById(freshLead.id);
+  const allowWhenPaused = settingsRepo.get("followup_allow_when_paused", accountId) === "true";
   if (
     !latestLead ||
-    leadRepo.isCurrentlyPaused(latestLead) ||
+    (!allowWhenPaused && leadRepo.isCurrentlyPaused(latestLead)) ||
     (latestLead.followup_step ?? 0) !== step ||
     latestLead.last_message_at !== initialLastMsgAt ||
+    latestLead.status === "WHITELIST" ||
     latestLead.status === "ORDERED" ||
     latestLead.status === "NEED_HUMAN" ||
     latestLead.status === "CRM_NEED_HUMAN"
@@ -273,16 +275,21 @@ async function runFollowUpTick(io: SocketIOServer): Promise<void> {
       const rules = parseFollowUpRules(settingsRepo.get("auto_followup_rules", accountId));
       if (rules.length === 0) continue;
 
+      const allowWhenPaused = settingsRepo.get("followup_allow_when_paused", accountId) === "true";
+      const sendAfterAdminReply = settingsRepo.get("followup_send_after_admin_reply", accountId) === "true";
       const pendingHoldMs = getPendingHoldMs(accountId);
       const maxRuleDelayMinutes = rules.reduce((mx, r) => Math.max(mx, r.delayMinutes), 0);
       const lookbackDays = Math.max(7, Math.ceil(maxRuleDelayMinutes / 1440) + 7);
-      const candidates = leadRepo.listFollowUpCandidates(accountId, lookbackDays, rules.length);
+      const candidates = leadRepo.listFollowUpCandidates(accountId, lookbackDays, rules.length, {
+        allowWhenPaused,
+        sendAfterAdminReply,
+      });
       let enqueuedCount = 0;
 
       for (const lead of candidates) {
         if (enqueuedCount >= 50) break;
         if (inFlightLeadIds.has(lead.id)) continue;
-        if (leadRepo.isCurrentlyPaused(lead)) continue;
+        if (!allowWhenPaused && leadRepo.isCurrentlyPaused(lead)) continue;
         if (skipLabeled) {
           const chatKeys = [lead.jid, lead.phone].filter(Boolean);
           if (
@@ -323,8 +330,15 @@ async function runFollowUpTick(io: SocketIOServer): Promise<void> {
 
           if (skipLabeled && !isWaLabelSyncReady(accountId)) return;
           const freshLead = leadRepo.findById(lead.id);
-          if (!freshLead || leadRepo.isCurrentlyPaused(freshLead)) return;
-          if (freshLead.status === "ORDERED" || freshLead.status === "NEED_HUMAN" || freshLead.status === "CRM_NEED_HUMAN") return;
+          if (!freshLead || (!allowWhenPaused && leadRepo.isCurrentlyPaused(freshLead))) return;
+          if (
+            freshLead.status === "WHITELIST" ||
+            freshLead.status === "ORDERED" ||
+            freshLead.status === "NEED_HUMAN" ||
+            freshLead.status === "CRM_NEED_HUMAN"
+          ) {
+            return;
+          }
           if ((freshLead.followup_step ?? 0) !== step) return;
 
           if (skipLabeled) {

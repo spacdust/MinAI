@@ -102,6 +102,8 @@ export function FollowUpPage({ onOpenInInbox }: { onOpenInInbox?: (leadId: numbe
   const [followUpEndTime, setFollowUpEndTime] = useState("21:00");
   const [skipLabeledLeads, setSkipLabeledLeads] = useState(false);
   const [resetOnCustomerReply, setResetOnCustomerReply] = useState(true);
+  const [allowWhenPaused, setAllowWhenPaused] = useState(false);
+  const [sendAfterAdminReply, setSendAfterAdminReply] = useState(false);
   const [pendingHoldSeconds, setPendingHoldSeconds] = useState("10");
   const [aiFallbackMessage, setAiFallbackMessage] = useState(
     "Halo Kak {nama} 😊 Ada yang masih ingin ditanyakan atau mau lanjut pesan?"
@@ -161,9 +163,11 @@ export function FollowUpPage({ onOpenInInbox }: { onOpenInInbox?: (leadId: numbe
         followUpLayers,
         nowTickMs,
         skipLabeledLeads,
-        waLabelSyncReady
+        waLabelSyncReady,
+        allowWhenPaused,
+        sendAfterAdminReply
       );
-      if (!item.is_paused && item.followup_step < maxLayers) {
+      if ((!item.is_paused || allowWhenPaused) && item.followup_step < maxLayers) {
         if (sched.tone === "pending") {
           pending += 1;
         } else if (sched.tone === "ready") {
@@ -177,7 +181,15 @@ export function FollowUpPage({ onOpenInInbox }: { onOpenInInbox?: (leadId: numbe
       if (item.followup_step >= maxLayers) completed += 1;
     }
     return { pending, ready, active, labeled, paused, completed, all: list.length };
-  }, [metrics?.queue, followUpLayers, nowTickMs, skipLabeledLeads, waLabelSyncReady]);
+  }, [
+    metrics?.queue,
+    followUpLayers,
+    nowTickMs,
+    skipLabeledLeads,
+    waLabelSyncReady,
+    allowWhenPaused,
+    sendAfterAdminReply,
+  ]);
 
   const filteredQueue = useMemo(() => {
     const list = metrics?.queue ?? [];
@@ -193,16 +205,18 @@ export function FollowUpPage({ onOpenInInbox }: { onOpenInInbox?: (leadId: numbe
         followUpLayers,
         nowMs,
         skipLabeledLeads,
-        waLabelSyncReady
+        waLabelSyncReady,
+        allowWhenPaused,
+        sendAfterAdminReply
       );
       if (queueFilter === "pending") {
-        if (item.is_paused || item.followup_step >= maxLayers || sched.tone !== "pending") return false;
+        if ((item.is_paused && !allowWhenPaused) || item.followup_step >= maxLayers || sched.tone !== "pending") return false;
       }
       if (queueFilter === "ready") {
-        if (item.is_paused || item.followup_step >= maxLayers || sched.tone !== "ready") return false;
+        if ((item.is_paused && !allowWhenPaused) || item.followup_step >= maxLayers || sched.tone !== "ready") return false;
       }
       if (queueFilter === "active") {
-        if (item.is_paused || item.followup_step >= maxLayers || sched.tone !== "waiting") return false;
+        if ((item.is_paused && !allowWhenPaused) || item.followup_step >= maxLayers || sched.tone !== "waiting") return false;
       }
       if (queueFilter === "labeled" && (item.labels?.length ?? 0) === 0) return false;
       if (queueFilter === "paused" && !item.is_paused) return false;
@@ -246,7 +260,7 @@ export function FollowUpPage({ onOpenInInbox }: { onOpenInInbox?: (leadId: numbe
 
     return [...filtered].sort((a, b) => {
       if (queueSort === "next_due") {
-        return getNextDueMs(a, followUpLayers) - getNextDueMs(b, followUpLayers);
+        return getNextDueMs(a, followUpLayers, allowWhenPaused) - getNextDueMs(b, followUpLayers, allowWhenPaused);
       }
       if (queueSort === "oldest") {
         return (a.last_message_at || "").localeCompare(b.last_message_at || "");
@@ -273,6 +287,8 @@ export function FollowUpPage({ onOpenInInbox }: { onOpenInInbox?: (leadId: numbe
     nowTickMs,
     skipLabeledLeads,
     waLabelSyncReady,
+    allowWhenPaused,
+    sendAfterAdminReply,
     timezoneOffsetHours,
   ]);
 
@@ -311,6 +327,8 @@ export function FollowUpPage({ onOpenInInbox }: { onOpenInInbox?: (leadId: numbe
       }
       setSkipLabeledLeads(settings.followup_skip_labeled_leads === "true");
       setResetOnCustomerReply(settings.followup_reset_on_customer_reply !== "false");
+      setAllowWhenPaused(settings.followup_allow_when_paused === "true");
+      setSendAfterAdminReply(settings.followup_send_after_admin_reply === "true");
       if (settings.followup_pending_hold_seconds !== undefined) {
         setPendingHoldSeconds(settings.followup_pending_hold_seconds);
       }
@@ -458,6 +476,8 @@ export function FollowUpPage({ onOpenInInbox }: { onOpenInInbox?: (leadId: numbe
         auto_followup_end_time: followUpEndTime || "21:00",
         followup_skip_labeled_leads: String(skipLabeledLeads),
         followup_reset_on_customer_reply: String(resetOnCustomerReply),
+        followup_allow_when_paused: String(allowWhenPaused),
+        followup_send_after_admin_reply: String(sendAfterAdminReply),
         followup_pending_hold_seconds: String(
           Math.min(300, Math.max(0, Math.round(Number(pendingHoldSeconds) || 0)))
         ),
@@ -867,7 +887,9 @@ export function FollowUpPage({ onOpenInInbox }: { onOpenInInbox?: (leadId: numbe
                           followUpLayers,
                           nowTickMs,
                           skipLabeledLeads,
-                          waLabelSyncReady
+                          waLabelSyncReady,
+                          allowWhenPaused,
+                          sendAfterAdminReply
                         );
                         const lastSenderLabel =
                           item.last_sender === "customer"
@@ -1051,7 +1073,15 @@ export function FollowUpPage({ onOpenInInbox }: { onOpenInInbox?: (leadId: numbe
                 {/* Mobile Card List */}
                 <div className="divide-y divide-border/60 md:hidden">
                   {paginatedQueue.map((item) => {
-                    const sched = getNextScheduleInfo(item, followUpLayers, nowTickMs, skipLabeledLeads);
+                    const sched = getNextScheduleInfo(
+                      item,
+                      followUpLayers,
+                      nowTickMs,
+                      skipLabeledLeads,
+                      waLabelSyncReady,
+                      allowWhenPaused,
+                      sendAfterAdminReply
+                    );
                     const lastSentLabel =
                       item.followup_step > 0 ? formatLayerSentAt(item.last_followup_at) : null;
                     return (
@@ -1247,6 +1277,31 @@ export function FollowUpPage({ onOpenInInbox }: { onOpenInInbox?: (leadId: numbe
                   <Switch
                     checked={resetOnCustomerReply}
                     onCheckedChange={setResetOnCustomerReply}
+                  />
+                </div>
+              </div>
+
+              <div className="grid gap-3 sm:grid-cols-2">
+                <div className="flex items-center justify-between gap-2 rounded-lg border bg-muted/20 p-3">
+                  <div>
+                    <p className="text-xs font-medium">Follow-Up Tanpa Mode AI</p>
+                    <p className="text-[11px] text-muted-foreground">
+                      Tetap jalankan Follow-Up otomatis meskipun AI sedang dijeda pada chat.
+                    </p>
+                  </div>
+                  <Switch checked={allowWhenPaused} onCheckedChange={setAllowWhenPaused} />
+                </div>
+
+                <div className="flex items-center justify-between gap-2 rounded-lg border bg-muted/20 p-3">
+                  <div>
+                    <p className="text-xs font-medium">Follow-Up Meski Dibalas Admin</p>
+                    <p className="text-[11px] text-muted-foreground">
+                      Tetap kirim Follow-Up (termasuk mode AI) walau pesan terakhir dibalas admin.
+                    </p>
+                  </div>
+                  <Switch
+                    checked={sendAfterAdminReply}
+                    onCheckedChange={setSendAfterAdminReply}
                   />
                 </div>
               </div>

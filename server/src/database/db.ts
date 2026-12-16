@@ -60,6 +60,8 @@ export const DEFAULT_ACCOUNT_SETTINGS: Record<string, string> = {
   admin_notify_template_nontext:
     "*[Eskalasi Pesan Non-Teks]*\nCustomer: {nama} ({phone})\nPesan: {pesan}\nBot otomatis dijeda untuk nomor ini.",
   followup_pending_hold_seconds: "10",
+  followup_allow_when_paused: "false",
+  followup_send_after_admin_reply: "false",
   followup_ai_fallback_message:
     "Halo Kak {nama} 😊 Ada yang masih ingin ditanyakan atau mau lanjut pesan?",
   crm_ai_error_action: "crm_need_human",

@@ -46,8 +46,12 @@ export function formatDurationMinutes(minutes: number): string {
 
 export type QueueItem = FollowUpMetrics["queue"][number];
 
-export function getNextDueMs(item: QueueItem, layers: FollowUpLayer[]): number {
-  if (item.is_paused) return Number.MAX_SAFE_INTEGER;
+export function getNextDueMs(
+  item: QueueItem,
+  layers: FollowUpLayer[],
+  allowWhenPaused = false
+): number {
+  if (item.is_paused && !allowWhenPaused) return Number.MAX_SAFE_INTEGER;
   if (item.followup_step >= layers.length) return Number.MAX_SAFE_INTEGER;
   const rule = layers[item.followup_step];
   const lastMsgMs = parseSqliteUtcMs(item.last_message_at);
@@ -67,9 +71,11 @@ export function getNextScheduleInfo(
   layers: FollowUpLayer[],
   nowMs: number,
   skipLabeled = false,
-  waLabelSyncReady = true
+  waLabelSyncReady = true,
+  allowWhenPaused = false,
+  sendAfterAdminReply = false
 ): { label: string; tone: "pending" | "ready" | "waiting" | "paused" | "done" } {
-  if (item.is_paused) return { label: "Dijeda", tone: "paused" };
+  if (item.is_paused && !allowWhenPaused) return { label: "Dijeda", tone: "paused" };
   if (skipLabeled && (item.labels?.length ?? 0) > 0) {
     return { label: "Dilewati (Berlabel)", tone: "paused" };
   }
@@ -81,10 +87,10 @@ export function getNextScheduleInfo(
   if (item.last_sender === "customer") {
     return { label: "Menunggu balasan", tone: "waiting" };
   }
-  if (item.last_sender === "admin") {
+  if (item.last_sender === "admin" && !sendAfterAdminReply) {
     return { label: "Dibalas Admin", tone: "waiting" };
   }
-  const dueMs = getNextDueMs(item, layers);
+  const dueMs = getNextDueMs(item, layers, allowWhenPaused);
   if (dueMs === Number.MAX_SAFE_INTEGER) return { label: "—", tone: "waiting" };
   const diffMin = Math.ceil((dueMs - nowMs) / 60_000);
   if (diffMin <= 0) return { label: "Siap kirim", tone: "ready" };
