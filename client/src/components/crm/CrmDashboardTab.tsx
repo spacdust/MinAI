@@ -18,7 +18,7 @@ interface CrmDashboardTabProps {
   crmTabCounts: { ready: number; active: number; completed: number; paused: number; all: number };
   setFilter: (v: "ready" | "active" | "completed" | "paused" | "all") => void;
   setStepFilter: (v: string) => void;
-  setSubTab: (v: "dashboard" | "contacts" | "schedule" | "catalog") => void;
+  setSubTab: (v: "dashboard" | "contacts" | "layers" | "config" | "catalog") => void;
 }
 
 export function CrmDashboardTab({

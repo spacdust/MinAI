@@ -18,7 +18,7 @@ interface FollowUpDashboardTabProps {
   setLayerView: (v: "chart" | "table") => void;
   setQueueFilter: (v: "pending" | "ready" | "active" | "labeled" | "paused" | "completed" | "all") => void;
   setQueueLayerFilter: (v: string) => void;
-  setSubTab: (v: "dashboard" | "queue" | "schedule") => void;
+  setSubTab: (v: "dashboard" | "queue" | "layers" | "config") => void;
 }
 
 export function FollowUpDashboardTab({

@@ -61,7 +61,7 @@ import { formatLayerSentAt, LEAD_STATUS_LABELS } from "@/utils/labels";
 
 export function FollowUpPage({ onOpenInInbox }: { onOpenInInbox?: (leadId: number) => void }) {
   const { toast } = useToast();
-  const [subTab, setSubTab] = useState<"dashboard" | "queue" | "schedule">("dashboard");
+  const [subTab, setSubTab] = useState<"dashboard" | "queue" | "layers" | "config">("dashboard");
   const [drawerLeadId, setDrawerLeadId] = useState<number | null>(null);
   const [metricsRange, setMetricsRange] = useState<MetricsDateRange>("30d");
   const [metricsStartDate, setMetricsStartDate] = useState(() => defaultCustomDateRange().startDate);
@@ -517,7 +517,8 @@ export function FollowUpPage({ onOpenInInbox }: { onOpenInInbox?: (leadId: numbe
           options={[
             { value: "dashboard", label: "Dashboard Follow-Up" },
             { value: "queue", label: "Antrean" },
-            { value: "schedule", label: "Jadwal & Pesan" },
+            { value: "layers", label: "Layer & Pesan" },
+            { value: "config", label: "Konfigurasi" },
           ]}
         />
 
@@ -1209,15 +1210,15 @@ export function FollowUpPage({ onOpenInInbox }: { onOpenInInbox?: (leadId: numbe
             </div>
           )}
         </div>
-      ) : (
-        <form onSubmit={handleSaveSchedule} className="max-w-3xl space-y-4">
+      ) : subTab === "config" ? (
+        <form onSubmit={handleSaveSchedule} className="max-w-4xl space-y-4">
           <Card>
             <CardHeader className="flex flex-row items-center gap-2">
               <Clock className="h-4 w-4 text-primary" />
               <div>
-                <CardTitle>Auto Follow-Up Terjadwal</CardTitle>
+                <CardTitle>Konfigurasi Auto Follow-Up</CardTitle>
                 <p className="text-xs text-muted-foreground">
-                  Follow-up bertahap otomatis jika chat belum membalas (maks 24 jam/layer, aktif 48 jam terakhir).
+                  Atur jeda aman, jam kirim aktif, dan aturan kapan follow-up berjalan atau berhenti.
                 </p>
               </div>
             </CardHeader>
@@ -1348,29 +1349,53 @@ export function FollowUpPage({ onOpenInInbox }: { onOpenInInbox?: (leadId: numbe
                 </div>
               </div>
 
-              <div className="flex items-center justify-between border-t pt-3">
+              <div className="flex justify-end border-t pt-3">
+                <Button type="submit" disabled={savingRules}>
+                  <Save className="h-4 w-4" />
+                  {savingRules ? "Menyimpan..." : "Simpan Konfigurasi Follow-Up"}
+                </Button>
+              </div>
+            </CardContent>
+          </Card>
+        </form>
+      ) : (
+        <form onSubmit={handleSaveSchedule} className="max-w-3xl space-y-4">
+          <Card>
+            <CardHeader className="flex flex-row items-center justify-between gap-3">
+              <div className="flex items-center gap-2">
+                <Clock className="h-4 w-4 text-primary" />
+                <div>
+                  <CardTitle>Layer &amp; Pesan Follow-Up</CardTitle>
+                  <p className="text-xs text-muted-foreground">
+                    Atur urutan delay, mode AI/Manual, isi pesan, serta gambar opsional tiap layer follow-up.
+                  </p>
+                </div>
+              </div>
+              <Button
+                type="button"
+                size="sm"
+                variant="outline"
+                onClick={() =>
+                  setFollowUpLayers((prev) => [
+                    ...prev,
+                    {
+                      id: `layer-${Date.now().toString(36)}`,
+                      delayMinutes: 60,
+                      mode: "ai",
+                      message:
+                        "Ingatkan dengan ramah sesuai konteks percakapan terakhir customer.",
+                    },
+                  ])
+                }
+              >
+                <Plus className="h-3.5 w-3.5" /> Tambah Layer
+              </Button>
+            </CardHeader>
+            <CardContent className="space-y-4">
+              <div className="flex items-center justify-between">
                 <span className="text-xs font-medium text-muted-foreground">
                   Total {followUpLayers.length} layer follow-up
                 </span>
-                <Button
-                  type="button"
-                  size="sm"
-                  variant="outline"
-                  onClick={() =>
-                    setFollowUpLayers((prev) => [
-                      ...prev,
-                      {
-                        id: `layer-${Date.now().toString(36)}`,
-                        delayMinutes: 60,
-                        mode: "ai",
-                        message:
-                          "Ingatkan dengan ramah sesuai konteks percakapan terakhir customer.",
-                      },
-                    ])
-                  }
-                >
-                  <Plus className="h-3.5 w-3.5" /> Tambah Layer
-                </Button>
               </div>
 
               <div className="space-y-3">

@@ -79,7 +79,6 @@ export function SettingsPage({ waState, onConnectWa, onLogoutWa }: SettingsPageP
   const [debounceMs, setDebounceMs] = useState("2800");
   const [autoPauseEnabled, setAutoPauseEnabled] = useState(true);
   const [autoPauseMinutes, setAutoPauseMinutes] = useState("60");
-  const [autoEscalateLocation, setAutoEscalateLocation] = useState(false);
   const [sendCooldownEnabled, setSendCooldownEnabled] = useState(true);
   const [sendCooldownSeconds, setSendCooldownSeconds] = useState("3");
   const [followUpCooldownSeconds, setFollowUpCooldownSeconds] = useState("8");
@@ -223,7 +222,6 @@ export function SettingsPage({ waState, onConnectWa, onLogoutWa }: SettingsPageP
       if (settings.debounce_ms) setDebounceMs(settings.debounce_ms);
       setAutoPauseEnabled(settings.auto_pause_enabled !== "false");
       if (settings.auto_pause_minutes) setAutoPauseMinutes(settings.auto_pause_minutes);
-      setAutoEscalateLocation(settings.auto_escalate_location === "true");
       setSendCooldownEnabled(settings.send_cooldown_enabled !== "false");
       if (settings.send_cooldown_seconds) setSendCooldownSeconds(settings.send_cooldown_seconds);
       if (settings.followup_cooldown_seconds) {
@@ -401,7 +399,6 @@ export function SettingsPage({ waState, onConnectWa, onLogoutWa }: SettingsPageP
         auto_pause_enabled: String(autoPauseEnabled),
         auto_pause_permanent: String(!autoPauseEnabled),
         auto_pause_minutes: autoPauseMinutes,
-        auto_escalate_location: String(autoEscalateLocation),
         send_cooldown_enabled: String(sendCooldownEnabled),
         send_cooldown_seconds: sendCooldownSeconds,
         followup_cooldown_seconds: followUpCooldownSeconds,
@@ -1155,8 +1152,9 @@ export function SettingsPage({ waState, onConnectWa, onLogoutWa }: SettingsPageP
         )}
 
         {activeSubTab === "automation" && (
-          <div className="max-w-2xl space-y-6">
-            <Card>
+          <div className="grid items-start gap-6 lg:grid-cols-12">
+            <div className="space-y-6 lg:col-span-6">
+              <Card>
               <CardHeader>
                 <CardTitle>Perilaku Bot WhatsApp</CardTitle>
               </CardHeader>
@@ -1218,19 +1216,6 @@ export function SettingsPage({ waState, onConnectWa, onLogoutWa }: SettingsPageP
                         : "Nonaktif — AI tetap dijeda permanen sampai admin menekan Lanjutkan AI."}
                     </p>
                   </div>
-                </div>
-
-                <div className="flex items-center justify-between gap-3 rounded-lg border border-border bg-secondary/20 p-3">
-                  <div>
-                    <p className="text-sm font-medium">Eskalasi Otomatis Saat Pelanggan Kirim Sharelok</p>
-                    <p className="text-xs text-muted-foreground">
-                      Jika aktif, AI otomatis dijeda &amp; dialihkan ke admin saat pelanggan mengirim Share Lokasi. Jika nonaktif, Sharelok tetap dicatat ke profil &amp; AI tetap lanjut membalas.
-                    </p>
-                  </div>
-                  <Switch
-                    checked={autoEscalateLocation}
-                    onCheckedChange={setAutoEscalateLocation}
-                  />
                 </div>
 
                 <div className="space-y-3 border-t border-border pt-4">
@@ -1303,15 +1288,63 @@ export function SettingsPage({ waState, onConnectWa, onLogoutWa }: SettingsPageP
                     />
                   </div>
                 </div>
+              </CardContent>
+            </Card>
+
+            <Card>
+              <CardHeader>
+                <CardTitle>Label WA &amp; Penyelesaian Order</CardTitle>
+              </CardHeader>
+              <CardContent className="space-y-4">
+                <div className="space-y-1.5">
+                  <label className="text-sm font-medium">Label Penyelesaian Order (pisahkan dengan koma)</label>
+                  <Input
+                    value={orderCompletionLabels}
+                    onChange={(e) => setOrderCompletionLabels(e.target.value)}
+                    placeholder="Order Selesai, RO 1, RO 2, RO 3"
+                  />
+                  <p className="text-xs text-muted-foreground">
+                    Daftar nama label WA yang otomatis dianggap menandai transaksi selesai (selain label pemicu CRM).
+                  </p>
+                </div>
 
                 <div className="space-y-3 border-t border-border pt-4">
-                  <div>
-                    <p className="text-sm font-medium">Nomor Admin &amp; Template Notifikasi WhatsApp</p>
-                    <p className="text-xs text-muted-foreground">
-                      Jika diisi, notifikasi order, eskalasi AI, dan pesan non-teks akan dikirim ke semua nomor di bawah (pisahkan dengan koma). Jika kosong, memakai daftar default dari server.
-                    </p>
+                  <div className="flex items-center justify-between gap-3">
+                    <div>
+                      <p className="text-sm font-medium">Auto-Buat Label Baku Saat Connect WA</p>
+                      <p className="text-xs text-muted-foreground">
+                        Otomatis memastikan daftar label baku di bawah tersedia saat WhatsApp terhubung.
+                      </p>
+                    </div>
+                    <Switch
+                      checked={autoProvisionStandardLabels}
+                      onCheckedChange={setAutoProvisionStandardLabels}
+                    />
                   </div>
+                  {autoProvisionStandardLabels && (
+                    <div className="space-y-1.5">
+                      <label className="text-xs font-medium">Daftar Label Baku WA (pisahkan dengan koma)</label>
+                      <Input
+                        value={standardWaLabels}
+                        onChange={(e) => setStandardWaLabels(e.target.value)}
+                        placeholder="Order baru, Order Selesai, CRM, RO 1, RO 2, RO 3"
+                      />
+                    </div>
+                  )}
+                </div>
+              </CardContent>
+            </Card>
+            </div>
 
+            <div className="space-y-6 lg:col-span-6">
+              <Card>
+                <CardHeader>
+                  <CardTitle>Nomor Admin &amp; Template Notifikasi WhatsApp</CardTitle>
+                  <p className="text-xs text-muted-foreground">
+                    Jika diisi, notifikasi order, eskalasi AI, dan pesan non-teks akan dikirim ke semua nomor di bawah (pisahkan dengan koma). Jika kosong, memakai daftar default dari server.
+                  </p>
+                </CardHeader>
+                <CardContent className="space-y-4">
                   <div className="space-y-1.5">
                     <label className="text-xs font-medium">Nomor WA Admin (pisahkan dengan koma)</label>
                     <Input
@@ -1358,128 +1391,104 @@ export function SettingsPage({ waState, onConnectWa, onLogoutWa }: SettingsPageP
                       </p>
                     </div>
                   </div>
-                </div>
+                </CardContent>
+              </Card>
 
-                <div className="space-y-1.5 border-t border-border pt-4">
-                  <label className="text-sm font-medium">Label Penyelesaian Order (pisahkan dengan koma)</label>
-                  <Input
-                    value={orderCompletionLabels}
-                    onChange={(e) => setOrderCompletionLabels(e.target.value)}
-                    placeholder="Order Selesai, RO 1, RO 2, RO 3"
-                  />
-                  <p className="text-xs text-muted-foreground">
-                    Daftar nama label WA yang otomatis dianggap menandai transaksi selesai (selain label pemicu CRM).
-                  </p>
-                </div>
-
-                <div className="space-y-3 border-t border-border pt-4">
-                  <div className="flex items-center justify-between gap-3">
-                    <div>
-                      <p className="text-sm font-medium">Auto-Buat Label Baku Saat Connect WA</p>
-                      <p className="text-xs text-muted-foreground">
-                        Otomatis memastikan daftar label baku di bawah tersedia saat WhatsApp terhubung.
-                      </p>
-                    </div>
-                    <Switch
-                      checked={autoProvisionStandardLabels}
-                      onCheckedChange={setAutoProvisionStandardLabels}
-                    />
-                  </div>
-                  {autoProvisionStandardLabels && (
-                    <div className="space-y-1.5">
-                      <label className="text-xs font-medium">Daftar Label Baku WA (pisahkan dengan koma)</label>
-                      <Input
-                        value={standardWaLabels}
-                        onChange={(e) => setStandardWaLabels(e.target.value)}
-                        placeholder="Order baru, Order Selesai, CRM, RO 1, RO 2, RO 3"
-                      />
-                    </div>
-                  )}
-                </div>
-              </CardContent>
-            </Card>
-            <SettingsCourierGroupCard />
+              <SettingsCourierGroupCard />
+            </div>
           </div>
         )}
 
         {activeSubTab === "contacts" && (
-          <div className="max-w-2xl space-y-6">
-            <Card>
-              <CardHeader>
-                <CardTitle>Auto-Simpan Kontak ke WhatsApp Device Utama</CardTitle>
-              </CardHeader>
-              <CardContent className="space-y-4">
-                <div className="flex items-center justify-between gap-3 rounded-md border border-border p-3">
-                  <div>
-                    <p className="text-sm font-medium">Aktifkan Auto-Simpan Kontak</p>
-                    <p className="text-xs text-muted-foreground">
-                      Otomatis menyinkronkan nomor &amp; nama pelanggan ke kontak WhatsApp HP utama.
-                    </p>
+          <div className="grid items-start gap-6 lg:grid-cols-12">
+            <div className="lg:col-span-6">
+              <Card>
+                <CardHeader>
+                  <CardTitle>Auto-Simpan Kontak ke WhatsApp Device Utama</CardTitle>
+                </CardHeader>
+                <CardContent className="space-y-4">
+                  <div className="flex items-center justify-between gap-3 rounded-md border border-border p-3">
+                    <div>
+                      <p className="text-sm font-medium">Aktifkan Auto-Simpan Kontak</p>
+                      <p className="text-xs text-muted-foreground">
+                        Otomatis menyinkronkan nomor &amp; nama pelanggan ke kontak WhatsApp HP utama.
+                      </p>
+                    </div>
+                    <Switch
+                      checked={autoSaveContactEnabled}
+                      onCheckedChange={setAutoSaveContactEnabled}
+                    />
                   </div>
-                  <Switch
-                    checked={autoSaveContactEnabled}
-                    onCheckedChange={setAutoSaveContactEnabled}
-                  />
-                </div>
 
-                <div className="space-y-2">
-                  <p className="text-xs font-medium text-foreground">
-                    Pilihan Trigger Penyimpanan (pilih salah satu)
-                  </p>
-                  <div className="grid gap-2">
-                    {(
-                      [
-                        {
-                          id: "on_order",
-                          title: "Saat Order Masuk",
-                          desc: "Disarankan — simpan otomatis saat data pesanan pelanggan lengkap & tercatat.",
-                        },
-                        {
-                          id: "on_name_known",
-                          title: "Saat Nama Customer Diketahui",
-                          desc: "Simpan otomatis saat customer menyerahkan nama lewat chat/pesanan atau diubah oleh admin.",
-                        },
-                        {
-                          id: "on_new_chat",
-                          title: "Setiap Chat Baru Masuk",
-                          desc: "Langsung simpan otomatis begitu ada chat pertama kali masuk dari nomor baru.",
-                        },
-                      ] as const
-                    ).map((opt) => {
-                      const selected = autoSaveContactTrigger === opt.id;
-                      return (
-                        <button
-                          key={opt.id}
-                          type="button"
-                          onClick={() => setAutoSaveContactTrigger(opt.id)}
-                          className={`flex items-start gap-2.5 rounded-md border p-2.5 text-left transition-colors ${
-                            selected
-                              ? "border-primary bg-primary/5"
-                              : "border-border hover:bg-accent/50"
-                          }`}
-                        >
-                          <span
-                            className={`mt-0.5 flex h-4 w-4 shrink-0 items-center justify-center rounded-full border ${
-                              selected ? "border-primary" : "border-muted-foreground/50"
+                  <div className="space-y-2">
+                    <p className="text-xs font-medium text-foreground">
+                      Pilihan Trigger Penyimpanan (pilih salah satu)
+                    </p>
+                    <div className="grid gap-2">
+                      {(
+                        [
+                          {
+                            id: "on_order",
+                            title: "Saat Order Masuk",
+                            desc: "Disarankan — simpan otomatis saat data pesanan pelanggan lengkap & tercatat.",
+                          },
+                          {
+                            id: "on_name_known",
+                            title: "Saat Nama Customer Diketahui",
+                            desc: "Simpan otomatis saat customer menyerahkan nama lewat chat/pesanan atau diubah oleh admin.",
+                          },
+                          {
+                            id: "on_new_chat",
+                            title: "Setiap Chat Baru Masuk",
+                            desc: "Langsung simpan otomatis begitu ada chat pertama kali masuk dari nomor baru.",
+                          },
+                        ] as const
+                      ).map((opt) => {
+                        const selected = autoSaveContactTrigger === opt.id;
+                        return (
+                          <button
+                            key={opt.id}
+                            type="button"
+                            onClick={() => setAutoSaveContactTrigger(opt.id)}
+                            className={`flex items-start gap-2.5 rounded-md border p-2.5 text-left transition-colors ${
+                              selected
+                                ? "border-primary bg-primary/5"
+                                : "border-border hover:bg-accent/50"
                             }`}
                           >
-                            {selected && <span className="h-2 w-2 rounded-full bg-primary" />}
-                          </span>
-                          <span className="min-w-0">
-                            <span className="block text-xs font-semibold text-foreground">
-                              {opt.title}
+                            <span
+                              className={`mt-0.5 flex h-4 w-4 shrink-0 items-center justify-center rounded-full border ${
+                                selected ? "border-primary" : "border-muted-foreground/50"
+                              }`}
+                            >
+                              {selected && <span className="h-2 w-2 rounded-full bg-primary" />}
                             </span>
-                            <span className="block text-[11px] text-muted-foreground">
-                              {opt.desc}
+                            <span className="min-w-0">
+                              <span className="block text-xs font-semibold text-foreground">
+                                {opt.title}
+                              </span>
+                              <span className="block text-[11px] text-muted-foreground">
+                                {opt.desc}
+                              </span>
                             </span>
-                          </span>
-                        </button>
-                      );
-                    })}
+                          </button>
+                        );
+                      })}
+                    </div>
                   </div>
-                </div>
+                </CardContent>
+              </Card>
+            </div>
 
-                <div className="space-y-3 border-t border-border pt-3">
+            <div className="lg:col-span-6">
+              <Card>
+                <CardHeader>
+                  <CardTitle>Format &amp; Sinkronisasi Buku Telepon</CardTitle>
+                  <p className="text-xs text-muted-foreground">
+                    Atur pola penamaan kontak otomatis dan sinkronisasi ke buku telepon HP utama.
+                  </p>
+                </CardHeader>
+                <CardContent className="space-y-4">
                   <div className="space-y-1.5">
                     <label className="text-xs font-medium">Format Nama Kontak</label>
                     <Input
@@ -1493,7 +1502,7 @@ export function SettingsPage({ waState, onConnectWa, onLogoutWa }: SettingsPageP
                     </p>
                   </div>
 
-                  <div className="flex items-center justify-between rounded-md border border-border/70 bg-secondary/20 px-3 py-2">
+                  <div className="flex items-center justify-between rounded-md border border-border/70 bg-secondary/20 px-3 py-2.5">
                     <div className="pr-2">
                       <p className="text-xs font-medium">Sinkronkan ke Buku Telepon HP</p>
                       <p className="text-[11px] text-muted-foreground">
@@ -1505,9 +1514,9 @@ export function SettingsPage({ waState, onConnectWa, onLogoutWa }: SettingsPageP
                       onCheckedChange={setAutoSaveContactAddressbook}
                     />
                   </div>
-                </div>
-              </CardContent>
-            </Card>
+                </CardContent>
+              </Card>
+            </div>
           </div>
         )}
 

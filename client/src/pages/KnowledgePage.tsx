@@ -1,6 +1,8 @@
 import { useEffect, useRef, useState } from "react";
 import { createPortal } from "react-dom";
 import {
+  ArrowDown,
+  ArrowUp,
   Bot,
   Code2,
   Download,
@@ -44,13 +46,94 @@ import {
 } from "@/utils/knowledgeParser";
 import { downloadProductBackupJson, parseProductBackupFile } from "@/utils/productBackup";
 
-type KnowledgeTab = "products.md" | "system-rules.md" | "faq.md" | "ads-mapping.json";
+type KnowledgeFileTab = "products.md" | "system-rules.md" | "faq.md" | "ads-mapping.json";
+type KnowledgeTab = KnowledgeFileTab | "instructions";
 
 const TAB_LABELS: Array<{ id: KnowledgeTab; label: string }> = [
   { id: "products.md", label: "Produk & Harga" },
   { id: "system-rules.md", label: "Aturan CS" },
+  { id: "instructions", label: "Instruksi AI" },
   { id: "faq.md", label: "Tanya Jawab (FAQ)" },
   { id: "ads-mapping.json", label: "Pemetaan Iklan FB" },
+];
+
+function getFileNameForTab(tab: KnowledgeTab): KnowledgeFileTab {
+  return tab === "instructions" ? "system-rules.md" : tab;
+}
+
+function splitGuidelinesToList(raw: string): string[] {
+  const normalized = raw.replace(/\r\n/g, "\n").trim();
+  if (!normalized) return [];
+  const blocks = normalized
+    .split(/\n\s*\n+/)
+    .map((b) => b.trim())
+    .filter(Boolean);
+  if (blocks.length > 1) return blocks;
+  return normalized
+    .split("\n")
+    .map((b) => b.trim())
+    .filter(Boolean);
+}
+
+function joinGuidelinesFromList(items: string[]): string {
+  return items.map((s) => s.trim()).filter(Boolean).join("\n\n");
+}
+
+function detectGuidelineCategory(text: string): { label: string; className: string } {
+  const lower = text.toLowerCase();
+  if (/format(?:\s+data)?\s+order|nama pemesan|jumlah cup|no\.?\s*wa|closing/.test(lower)) {
+    return {
+      label: "Form Order",
+      className: "bg-emerald-500/15 text-emerald-700 dark:text-emerald-300",
+    };
+  }
+  if (/gambar\s*produk|katalog|send_product_image|bubble/.test(lower)) {
+    return {
+      label: "Katalog",
+      className: "bg-purple-500/15 text-purple-700 dark:text-purple-300",
+    };
+  }
+  if (/sapaan|bahasa|ramah|singkat|to the point|lembut|nama sendiri|\bsaya\b/.test(lower)) {
+    return {
+      label: "Gaya Bahasa",
+      className: "bg-amber-500/15 text-amber-700 dark:text-amber-300",
+    };
+  }
+  if (/share\s*lok|lokasi|maps|ongkir|pengiriman|kurir|jabodetabek|same[- ]?day|jangkauan/.test(lower)) {
+    return {
+      label: "Lokasi & Kirim",
+      className: "bg-sky-500/15 text-sky-700 dark:text-sky-300",
+    };
+  }
+  if (/jangan|dilarang|tidak boleh|hindari/.test(lower)) {
+    return {
+      label: "Larangan",
+      className: "bg-rose-500/15 text-rose-700 dark:text-rose-300",
+    };
+  }
+  return {
+    label: "Umum",
+    className: "bg-muted text-muted-foreground",
+  };
+}
+
+const QUICK_GUIDELINE_TEMPLATES: Array<{ label: string; text: string }> = [
+  {
+    label: "+ Balas Singkat & To The Point",
+    text: "Buat balasan singkat dan to the point — tidak perlu menambahkan informasi yang tidak ditanyakan customer.",
+  },
+  {
+    label: '+ Gunakan Nama CS (Bukan "Saya")',
+    text: 'Jangan gunakan kata "saya", gunakan nama CS sendiri (contoh: "sudah Anin kirim ya Kak") agar lebih ramah.',
+  },
+  {
+    label: "+ Wajib Minta Sharelok",
+    text: "Share Lokasi wajib diminta ke customer jika belum dikirim, kecuali customer bilang tidak bisa atau tidak tahu caranya.",
+  },
+  {
+    label: "+ Jaga Format Data Order",
+    text: "Kirim Format Data Order sesuai template apa adanya, jangan diubah menjadi paragraf biasa.",
+  },
 ];
 
 export function KnowledgePage() {
@@ -85,6 +168,10 @@ export function KnowledgePage() {
   const [autoHandoverOnOrder, setAutoHandoverOnOrder] = useState(true);
   const [autoEscalateUnknown, setAutoEscalateUnknown] = useState(true);
   const [autoEscalateNonText, setAutoEscalateNonText] = useState(true);
+  const [autoEscalateLocation, setAutoEscalateLocation] = useState(false);
+  const [instructionsFreeTextMode, setInstructionsFreeTextMode] = useState(false);
+  const [guidelineCards, setGuidelineCards] = useState<string[]>([]);
+  const [pendingDeleteRuleIdx, setPendingDeleteRuleIdx] = useState<number | null>(null);
 
   const [saving, setSaving] = useState(false);
   const [restoringProducts, setRestoringProducts] = useState(false);
@@ -99,17 +186,23 @@ export function KnowledgePage() {
 
 
   const syncVisualFromRaw = (tab: KnowledgeTab, content: string) => {
-    if (tab === "products.md") setProductsData(parseProductsMarkdown(content));
-    if (tab === "system-rules.md") setRulesData(parseRulesMarkdown(content));
-    if (tab === "faq.md") setFaqItems(parseFaqMarkdown(content));
-    if (tab === "ads-mapping.json") setAdsItems(parseAdsMappingJson(content));
+    const file = getFileNameForTab(tab);
+    if (file === "products.md") setProductsData(parseProductsMarkdown(content));
+    if (file === "system-rules.md") {
+      const parsed = parseRulesMarkdown(content);
+      setRulesData(parsed);
+      setGuidelineCards(splitGuidelinesToList(parsed.extraGuidelines));
+    }
+    if (file === "faq.md") setFaqItems(parseFaqMarkdown(content));
+    if (file === "ads-mapping.json") setAdsItems(parseAdsMappingJson(content));
   };
 
   const getCurrentSerializedContent = (): string => {
     if (rawMode) return rawDraft;
-    if (activeTab === "products.md") return serializeProductsMarkdown(productsData);
-    if (activeTab === "system-rules.md") return serializeRulesMarkdown(rulesData);
-    if (activeTab === "faq.md") return serializeFaqMarkdown(faqItems);
+    const file = getFileNameForTab(activeTab);
+    if (file === "products.md") return serializeProductsMarkdown(productsData);
+    if (file === "system-rules.md") return serializeRulesMarkdown(rulesData);
+    if (file === "faq.md") return serializeFaqMarkdown(faqItems);
     return serializeAdsMappingJson(adsItems);
   };
 
@@ -119,13 +212,15 @@ export function KnowledgePage() {
       setAutoHandoverOnOrder(settings.auto_handover_on_order !== "false");
       setAutoEscalateUnknown(settings.auto_escalate_unknown !== "false");
       setAutoEscalateNonText(settings.auto_escalate_non_text !== "false");
+      setAutoEscalateLocation(settings.auto_escalate_location === "true");
     };
 
     const loadAll = () => {
       void api.getKnowledge().then((res) => {
         setRawFiles(res.rawFiles);
         const currentTab = activeTabRef.current;
-        const currentContent = res.rawFiles[currentTab] ?? "";
+        const currentFile = getFileNameForTab(currentTab);
+        const currentContent = res.rawFiles[currentFile] ?? "";
         setRawDraft(currentContent);
         syncVisualFromRaw(currentTab, currentContent);
       });
@@ -140,14 +235,15 @@ export function KnowledgePage() {
     const socket = getSocket();
     const onKnowledgeUpdated = (payload: {
       accountId?: number;
-      filename?: KnowledgeTab;
+      filename?: KnowledgeFileTab;
       rawFiles: Record<string, string>;
     }) => {
       if (payload.accountId !== undefined && payload.accountId !== getActiveAccountId()) return;
       setRawFiles(payload.rawFiles);
       const currentTab = activeTabRef.current;
-      if (!payload.filename || payload.filename === currentTab) {
-        const updatedContent = payload.rawFiles[currentTab] ?? "";
+      const currentFile = getFileNameForTab(currentTab);
+      if (!payload.filename || payload.filename === currentFile) {
+        const updatedContent = payload.rawFiles[currentFile] ?? "";
         setRawDraft(updatedContent);
         syncVisualFromRaw(currentTab, updatedContent);
       }
@@ -202,7 +298,8 @@ export function KnowledgePage() {
 
   const handleSelectTab = (tab: KnowledgeTab) => {
     setActiveTab(tab);
-    const content = rawFiles[tab] ?? "";
+    const file = getFileNameForTab(tab);
+    const content = rawFiles[file] ?? "";
     setRawDraft(content);
     syncVisualFromRaw(tab, content);
   };
@@ -220,14 +317,15 @@ export function KnowledgePage() {
   const handleSave = async () => {
     setSaving(true);
     const contentToSave = getCurrentSerializedContent();
+    const file = getFileNameForTab(activeTab);
     try {
-      const res = await api.updateKnowledge(activeTab, contentToSave);
+      const res = await api.updateKnowledge(file, contentToSave);
       setRawFiles(res.rawFiles);
       setRawDraft(contentToSave);
       toast({
         type: "success",
         title: "Knowledge tersimpan & aktif",
-        description: `File ${activeTab} berhasil diperbarui (hot-reload).`,
+        description: `File ${file} berhasil diperbarui (hot-reload).`,
       });
     } catch (err) {
       toast({
@@ -260,7 +358,7 @@ export function KnowledgePage() {
                 {TAB_LABELS.find((t) => t.id === activeTab)?.label}
               </CardTitle>
               <Badge variant="outline" className="font-mono text-[11px]">
-                {activeTab}
+                {getFileNameForTab(activeTab)}
               </Badge>
             </div>
 
@@ -766,183 +864,203 @@ export function KnowledgePage() {
                 </div>
               </div>
             ) : activeTab === "system-rules.md" ? (
-              <div className="space-y-4">
-                <div className="grid gap-4 sm:grid-cols-2">
-                  <div className="space-y-1">
-                    <label className="text-xs font-medium">Nama Toko / Brand</label>
-                    <Input
-                      value={rulesData.storeName}
-                      onChange={(e) => setRulesData((r) => ({ ...r, storeName: e.target.value }))}
-                      placeholder="Contoh: Nama Toko Anda"
-                    />
-                  </div>
-                  <div className="space-y-1">
-                    <label className="text-xs font-medium">Nama CS Bot</label>
-                    <Input
-                      value={rulesData.csName}
-                      onChange={(e) => setRulesData((r) => ({ ...r, csName: e.target.value }))}
-                    />
-                  </div>
-                  <div className="space-y-1">
-                    <label className="text-xs font-medium">Sapaan Customer</label>
-                    <Input
-                      value={rulesData.greeting}
-                      onChange={(e) => setRulesData((r) => ({ ...r, greeting: e.target.value }))}
-                      placeholder="Kak / Bunda / Gan"
-                    />
-                  </div>
-                  <div className="space-y-1">
-                    <label className="text-xs font-medium">Gaya Bahasa</label>
-                    <CustomSelect
-                      value={rulesData.tone}
-                      onChange={(val) =>
-                        setRulesData((r) => ({
-                          ...r,
-                          tone: val as RulesData["tone"],
-                        }))
-                      }
-                      className="h-9 w-full px-3 text-sm"
-                      options={[
-                        { value: "ramah-santai", label: "Ramah & Santai" },
-                        { value: "semi-formal", label: "Semi-Formal" },
-                        { value: "formal", label: "Formal / Profesional" },
-                      ]}
-                    />
+              <div className="space-y-5">
+                <div className="space-y-3">
+                  <p className="text-xs font-semibold uppercase tracking-wide text-muted-foreground">
+                    Identitas &amp; Gaya CS
+                  </p>
+                  <div className="grid gap-4 sm:grid-cols-2">
+                    <div className="space-y-1">
+                      <label className="text-xs font-medium">Nama Toko / Brand</label>
+                      <Input
+                        value={rulesData.storeName}
+                        onChange={(e) => setRulesData((r) => ({ ...r, storeName: e.target.value }))}
+                        placeholder="Contoh: Nama Toko Anda"
+                      />
+                    </div>
+                    <div className="space-y-1">
+                      <label className="text-xs font-medium">Nama CS Bot</label>
+                      <Input
+                        value={rulesData.csName}
+                        onChange={(e) => setRulesData((r) => ({ ...r, csName: e.target.value }))}
+                      />
+                    </div>
+                    <div className="space-y-1">
+                      <label className="text-xs font-medium">Sapaan Customer</label>
+                      <Input
+                        value={rulesData.greeting}
+                        onChange={(e) => setRulesData((r) => ({ ...r, greeting: e.target.value }))}
+                        placeholder="Kak / Bunda / Gan"
+                      />
+                    </div>
+                    <div className="space-y-1">
+                      <label className="text-xs font-medium">Gaya Bahasa</label>
+                      <CustomSelect
+                        value={rulesData.tone}
+                        onChange={(val) =>
+                          setRulesData((r) => ({
+                            ...r,
+                            tone: val as RulesData["tone"],
+                          }))
+                        }
+                        className="h-9 w-full px-3 text-sm"
+                        options={[
+                          { value: "ramah-santai", label: "Ramah & Santai" },
+                          { value: "semi-formal", label: "Semi-Formal" },
+                          { value: "formal", label: "Formal / Profesional" },
+                        ]}
+                      />
+                    </div>
                   </div>
                 </div>
 
-                <div className="space-y-2">
-                  <div className="flex items-center justify-between rounded-md border border-border p-3">
-                    <div>
-                      <p className="text-sm font-medium">Dilarang Mengarang Harga / Ongkir</p>
-                      <p className="text-xs text-muted-foreground">
-                        Bot hanya boleh menjawab sesuai data Product Knowledge &amp; FAQ.
-                      </p>
+                <div className="space-y-2.5 border-t border-border pt-4">
+                  <p className="text-xs font-semibold uppercase tracking-wide text-muted-foreground">
+                    Aturan Eskalasi &amp; Pengambilan Data
+                  </p>
+                  <div className="grid gap-2.5 sm:grid-cols-2">
+                    <div className="flex items-center justify-between gap-3 rounded-md border border-border p-3">
+                      <div>
+                        <p className="text-sm font-medium">Dilarang Mengarang Harga / Ongkir</p>
+                        <p className="text-xs text-muted-foreground">
+                          Bot hanya boleh menjawab sesuai data Product Knowledge &amp; FAQ.
+                        </p>
+                      </div>
+                      <Switch
+                        checked={rulesData.strictNoHallucination}
+                        onCheckedChange={(v) =>
+                          setRulesData((r) => ({ ...r, strictNoHallucination: v }))
+                        }
+                      />
                     </div>
-                    <Switch
-                      checked={rulesData.strictNoHallucination}
-                      onCheckedChange={(v) =>
-                        setRulesData((r) => ({ ...r, strictNoHallucination: v }))
-                      }
-                    />
-                  </div>
-                  <div className="flex items-center justify-between rounded-md border border-border p-3">
-                    <div>
-                      <p className="text-sm font-medium">Auto-Eskalasi Komplain ke Admin</p>
-                      <p className="text-xs text-muted-foreground">
-                        Otomatis pause AI dan panggil admin jika customer komplain atau minta nego khusus.
-                      </p>
+                    <div className="flex items-center justify-between gap-3 rounded-md border border-border p-3">
+                      <div>
+                        <p className="text-sm font-medium">Auto-Eskalasi Komplain ke Admin</p>
+                        <p className="text-xs text-muted-foreground">
+                          Otomatis pause AI dan panggil admin jika customer komplain atau minta nego khusus.
+                        </p>
+                      </div>
+                      <Switch
+                        checked={rulesData.strictEscalateComplaint}
+                        onCheckedChange={(v) =>
+                          setRulesData((r) => ({ ...r, strictEscalateComplaint: v }))
+                        }
+                      />
                     </div>
-                    <Switch
-                      checked={rulesData.strictEscalateComplaint}
-                      onCheckedChange={(v) =>
-                        setRulesData((r) => ({ ...r, strictEscalateComplaint: v }))
-                      }
-                    />
-                  </div>
-                  <div className="flex items-center justify-between rounded-md border border-border p-3">
-                    <div>
-                      <p className="text-sm font-medium">Alihkan ke Admin Saat Order Lengkap</p>
-                      <p className="text-xs text-muted-foreground">
-                        Otomatis jeda AI dan teruskan ke admin setelah data pesanan lengkap tercatat.
-                      </p>
-                    </div>
-                    <Switch
-                      checked={autoHandoverOnOrder}
-                      onCheckedChange={(val) => {
-                        setAutoHandoverOnOrder(val);
-                        void api.updateSettings({ auto_handover_on_order: String(val) }).then(() => {
-                          toast({
-                            type: "info",
-                            title: val
-                              ? "Order lengkap otomatis dialihkan ke admin"
-                              : "Bot tetap aktif setelah order lengkap",
+                    <div className="flex items-center justify-between gap-3 rounded-md border border-border p-3">
+                      <div>
+                        <p className="text-sm font-medium">Alihkan ke Admin Saat Order Lengkap</p>
+                        <p className="text-xs text-muted-foreground">
+                          Otomatis jeda AI dan teruskan ke admin setelah data pesanan lengkap tercatat.
+                        </p>
+                      </div>
+                      <Switch
+                        checked={autoHandoverOnOrder}
+                        onCheckedChange={(val) => {
+                          setAutoHandoverOnOrder(val);
+                          void api.updateSettings({ auto_handover_on_order: String(val) }).then(() => {
+                            toast({
+                              type: "info",
+                              title: val
+                                ? "Order lengkap otomatis dialihkan ke admin"
+                                : "Bot tetap aktif setelah order lengkap",
+                            });
                           });
-                        });
-                      }}
-                    />
-                  </div>
-                  <div className="flex items-center justify-between rounded-md border border-border p-3">
-                    <div>
-                      <p className="text-sm font-medium">Eskalasi Pertanyaan di Luar Knowledge &amp; FAQ</p>
-                      <p className="text-xs text-muted-foreground">
-                        Jika pelanggan bertanya hal di luar katalog &amp; FAQ, otomatis jeda AI dan alihkan ke admin.
-                      </p>
+                        }}
+                      />
                     </div>
-                    <Switch
-                      checked={autoEscalateUnknown}
-                      onCheckedChange={(val) => {
-                        setAutoEscalateUnknown(val);
-                        void api.updateSettings({ auto_escalate_unknown: String(val) }).then(() => {
-                          toast({
-                            type: "info",
-                            title: val
-                              ? "Eskalasi pertanyaan di luar knowledge diaktifkan"
-                              : "Eskalasi pertanyaan di luar knowledge dimatikan",
+                    <div className="flex items-center justify-between gap-3 rounded-md border border-border p-3">
+                      <div>
+                        <p className="text-sm font-medium">Eskalasi Pertanyaan di Luar Knowledge &amp; FAQ</p>
+                        <p className="text-xs text-muted-foreground">
+                          Jika pelanggan bertanya hal di luar katalog &amp; FAQ, otomatis jeda AI dan alihkan ke admin.
+                        </p>
+                      </div>
+                      <Switch
+                        checked={autoEscalateUnknown}
+                        onCheckedChange={(val) => {
+                          setAutoEscalateUnknown(val);
+                          void api.updateSettings({ auto_escalate_unknown: String(val) }).then(() => {
+                            toast({
+                              type: "info",
+                              title: val
+                                ? "Eskalasi pertanyaan di luar knowledge diaktifkan"
+                                : "Eskalasi pertanyaan di luar knowledge dimatikan",
+                            });
                           });
-                        });
-                      }}
-                    />
-                  </div>
-                  <div className="flex items-center justify-between rounded-md border border-border p-3">
-                    <div>
-                      <p className="text-sm font-medium">Eskalasi Pesan Non-Teks ke Admin</p>
-                      <p className="text-xs text-muted-foreground">
-                        Jika pelanggan mengirim foto, video, audio/VN, stiker, dokumen, atau kontak, otomatis jeda AI dan alihkan ke admin. (Opsi Share Lokasi diatur terpisah di Pengaturan.)
-                      </p>
+                        }}
+                      />
                     </div>
-                    <Switch
-                      checked={autoEscalateNonText}
-                      onCheckedChange={(val) => {
-                        setAutoEscalateNonText(val);
-                        void api.updateSettings({ auto_escalate_non_text: String(val) }).then(() => {
-                          toast({
-                            type: "info",
-                            title: val
-                              ? "Eskalasi pesan non-teks diaktifkan"
-                              : "Eskalasi pesan non-teks dimatikan",
+                    <div className="flex items-center justify-between gap-3 rounded-md border border-border p-3">
+                      <div>
+                        <p className="text-sm font-medium">Eskalasi Pesan Non-Teks ke Admin</p>
+                        <p className="text-xs text-muted-foreground">
+                          Jika pelanggan mengirim foto, video, audio/VN, stiker, dokumen, atau kontak, otomatis jeda AI dan alihkan ke admin.
+                        </p>
+                      </div>
+                      <Switch
+                        checked={autoEscalateNonText}
+                        onCheckedChange={(val) => {
+                          setAutoEscalateNonText(val);
+                          void api.updateSettings({ auto_escalate_non_text: String(val) }).then(() => {
+                            toast({
+                              type: "info",
+                              title: val
+                                ? "Eskalasi pesan non-teks diaktifkan"
+                                : "Eskalasi pesan non-teks dimatikan",
+                            });
                           });
-                        });
-                      }}
-                    />
+                        }}
+                      />
+                    </div>
+                    <div className="flex items-center justify-between gap-3 rounded-md border border-border p-3">
+                      <div>
+                        <p className="text-sm font-medium">Eskalasi Otomatis Saat Pelanggan Kirim Sharelok</p>
+                        <p className="text-xs text-muted-foreground">
+                          Jika aktif, AI otomatis dijeda &amp; dialihkan ke admin saat pelanggan mengirim Share Lokasi. Jika nonaktif, Sharelok tetap dicatat ke profil &amp; AI tetap lanjut membalas.
+                        </p>
+                      </div>
+                      <Switch
+                        checked={autoEscalateLocation}
+                        onCheckedChange={(val) => {
+                          setAutoEscalateLocation(val);
+                          void api.updateSettings({ auto_escalate_location: String(val) }).then(() => {
+                            toast({
+                              type: "info",
+                              title: val
+                                ? "Eskalasi otomatis Sharelok diaktifkan"
+                                : "Eskalasi otomatis Sharelok dimatikan",
+                            });
+                          });
+                        }}
+                      />
+                    </div>
+                    <div className="flex items-center justify-between gap-3 rounded-md border border-border p-3">
+                      <div>
+                        <p className="text-sm font-medium">Ambil No. WA dari Nomor Customer</p>
+                        <p className="text-xs text-muted-foreground">
+                          Jika aktif, bot otomatis memakai nomor WA pengirim dan tidak perlu menanyakan ulang No. WA.
+                        </p>
+                      </div>
+                      <Switch
+                        checked={autoUseCustomerPhone}
+                        onCheckedChange={(val) => {
+                          setAutoUseCustomerPhone(val);
+                          void api.updateSettings({ auto_use_customer_phone: String(val) }).then(() => {
+                            toast({
+                              type: "info",
+                              title: val
+                                ? "No. WA otomatis diambil dari nomor customer"
+                                : "Bot akan menanyakan No. WA di format order",
+                            });
+                          });
+                        }}
+                      />
+                    </div>
                   </div>
                 </div>
 
-                <div className="space-y-1">
-                  <label className="text-xs font-medium">Instruksi Tambahan</label>
-                  <Textarea
-                    value={rulesData.extraGuidelines}
-                    onChange={(e) =>
-                      setRulesData((r) => ({ ...r, extraGuidelines: e.target.value }))
-                    }
-                    className="min-h-[80px]"
-                  />
-                </div>
-
-                <div className="flex items-center justify-between rounded-md border border-border p-3">
-                  <div>
-                    <p className="text-sm font-medium">Ambil No. WA dari Nomor Customer</p>
-                    <p className="text-xs text-muted-foreground">
-                      Jika aktif, bot otomatis memakai nomor WA pengirim dan tidak perlu menanyakan ulang No. WA.
-                    </p>
-                  </div>
-                  <Switch
-                    checked={autoUseCustomerPhone}
-                    onCheckedChange={(val) => {
-                      setAutoUseCustomerPhone(val);
-                      void api.updateSettings({ auto_use_customer_phone: String(val) }).then(() => {
-                        toast({
-                          type: "info",
-                          title: val
-                            ? "No. WA otomatis diambil dari nomor customer"
-                            : "Bot akan menanyakan No. WA di format order",
-                        });
-                      });
-                    }}
-                  />
-                </div>
-
-                <div className="space-y-1">
+                <div className="space-y-1.5 border-t border-border pt-4">
                   <label className="text-xs font-medium">Format Data Order (Sebelum Closing)</label>
                   <Textarea
                     value={rulesData.orderFormat}
@@ -951,7 +1069,175 @@ export function KnowledgePage() {
                   />
                 </div>
               </div>
-            ) : activeTab === "faq.md" ? (
+            ) : activeTab === "instructions" ? (() => {
+              const items = guidelineCards;
+              const updateItems = (next: string[]) => {
+                setGuidelineCards(next);
+                setRulesData((r) => ({ ...r, extraGuidelines: joinGuidelinesFromList(next) }));
+              };
+              return (
+                <div className="space-y-4">
+                  <div className="flex flex-wrap items-center justify-between gap-2 rounded-lg border border-primary/20 bg-primary/5 p-3 text-xs text-muted-foreground">
+                    <div className="min-w-0 flex-1">
+                      <p className="font-semibold text-foreground">
+                        Instruksi AI Khusus ({items.length} poin aturan)
+                      </p>
+                      <p className="mt-0.5">
+                        Atur tiap aturan per kartu agar mudah dibaca, diurutkan prioritasnya, atau ditambah dari template cepat. Tersimpan ke <code>system-rules.md</code> (hot-reload).
+                      </p>
+                    </div>
+                    <div className="flex items-center gap-2">
+                      <Button
+                        type="button"
+                        size="sm"
+                        variant="outline"
+                        onClick={() => {
+                          if (instructionsFreeTextMode) {
+                            setGuidelineCards(splitGuidelinesToList(rulesData.extraGuidelines));
+                          }
+                          setInstructionsFreeTextMode((v) => !v);
+                        }}
+                        className="h-8 text-xs"
+                      >
+                        {instructionsFreeTextMode ? "Mode Kartu Aturan" : "Mode Teks Bebas"}
+                      </Button>
+                      {!instructionsFreeTextMode && (
+                        <Button
+                          type="button"
+                          size="sm"
+                          variant="outline"
+                          onClick={() => updateItems([...items, ""])}
+                          className="h-8 text-xs"
+                        >
+                          <Plus className="h-3.5 w-3.5" /> Tambah Aturan
+                        </Button>
+                      )}
+                    </div>
+                  </div>
+
+                  {instructionsFreeTextMode ? (
+                    <div className="space-y-1.5">
+                      <div className="flex items-center justify-between">
+                        <label className="text-xs font-medium">Isi Instruksi Tambahan (Teks Gabungan)</label>
+                        <span className="text-[11px] text-muted-foreground">
+                          {rulesData.extraGuidelines.length} karakter
+                        </span>
+                      </div>
+                      <Textarea
+                        value={rulesData.extraGuidelines}
+                        onChange={(e) =>
+                          setRulesData((r) => ({ ...r, extraGuidelines: e.target.value }))
+                        }
+                        placeholder="Contoh: Selalu tawarkan paket 2 cup lebih hemat. Pengiriman Jabodetabek same-day cut-off jam 15.00 WIB..."
+                        className="min-h-[280px] text-sm leading-relaxed"
+                      />
+                    </div>
+                  ) : (
+                    <>
+                      <div className="flex flex-wrap items-center gap-1.5">
+                        <span className="text-[11px] font-medium text-muted-foreground">
+                          Template Cepat:
+                        </span>
+                        {QUICK_GUIDELINE_TEMPLATES.map((tpl) => (
+                          <button
+                            key={tpl.label}
+                            type="button"
+                            onClick={() => {
+                              if (items.some((it) => it.toLowerCase() === tpl.text.toLowerCase())) {
+                                return;
+                              }
+                              updateItems([...items, tpl.text]);
+                            }}
+                            className="rounded-full border border-border bg-secondary/40 px-2.5 py-0.5 text-[11px] text-muted-foreground transition-colors hover:bg-accent hover:text-foreground"
+                          >
+                            {tpl.label}
+                          </button>
+                        ))}
+                      </div>
+
+                      {items.length === 0 ? (
+                        <div className="rounded-lg border border-dashed border-border p-6 text-center text-xs text-muted-foreground">
+                          Belum ada instruksi tambahan. Klik <strong>Tambah Aturan</strong> atau pilih salah satu <strong>Template Cepat</strong> di atas.
+                        </div>
+                      ) : (
+                        <div className="space-y-2.5">
+                          {items.map((ruleText, idx) => {
+                            const cat = detectGuidelineCategory(ruleText);
+                            return (
+                              <div
+                                key={idx}
+                                className="space-y-2 rounded-lg border border-border bg-secondary/20 p-3"
+                              >
+                                <div className="flex items-center justify-between gap-2">
+                                  <div className="flex items-center gap-2">
+                                    <span className="rounded bg-background px-1.5 py-0.5 text-[10px] font-bold text-muted-foreground">
+                                      #{idx + 1}
+                                    </span>
+                                    <span
+                                      className={`rounded px-1.5 py-0.5 text-[10px] font-semibold ${cat.className}`}
+                                    >
+                                      {cat.label}
+                                    </span>
+                                  </div>
+                                  <div className="flex items-center gap-1">
+                                    <button
+                                      type="button"
+                                      title="Naikkan prioritas"
+                                      disabled={idx === 0}
+                                      onClick={() => {
+                                        const next = [...items];
+                                        [next[idx - 1], next[idx]] = [next[idx], next[idx - 1]];
+                                        updateItems(next);
+                                      }}
+                                      className="rounded p-1 text-muted-foreground hover:bg-accent hover:text-foreground disabled:opacity-30"
+                                    >
+                                      <ArrowUp className="h-3.5 w-3.5" />
+                                    </button>
+                                    <button
+                                      type="button"
+                                      title="Turunkan prioritas"
+                                      disabled={idx === items.length - 1}
+                                      onClick={() => {
+                                        const next = [...items];
+                                        [next[idx], next[idx + 1]] = [next[idx + 1], next[idx]];
+                                        updateItems(next);
+                                      }}
+                                      className="rounded p-1 text-muted-foreground hover:bg-accent hover:text-foreground disabled:opacity-30"
+                                    >
+                                      <ArrowDown className="h-3.5 w-3.5" />
+                                    </button>
+                                    <button
+                                      type="button"
+                                      title="Hapus aturan ini"
+                                      onClick={() => setPendingDeleteRuleIdx(idx)}
+                                      className="rounded p-1 text-destructive hover:bg-destructive/10"
+                                    >
+                                      <Trash2 className="h-3.5 w-3.5" />
+                                    </button>
+                                  </div>
+                                </div>
+                                <Textarea
+                                  rows={2}
+                                  value={ruleText}
+                                  onChange={(e) => {
+                                    const next = [...items];
+                                    next[idx] = e.target.value;
+                                    updateItems(next);
+                                  }}
+                                  placeholder="Tulis aturan spesifik untuk AI..."
+                                  className="min-h-[56px] text-xs leading-relaxed"
+                                />
+                              </div>
+                            );
+                          })}
+                        </div>
+                      )}
+                    </>
+                  )}
+                </div>
+              );
+            })()
+            : activeTab === "faq.md" ? (
               <div className="space-y-4">
                 <div className="flex items-center justify-between">
                   <h4 className="text-sm font-semibold">Daftar Pertanyaan Umum (Q&amp;A)</h4>
@@ -1186,6 +1472,58 @@ export function KnowledgePage() {
           }
         }}
       />
+
+      {pendingDeleteRuleIdx !== null &&
+        createPortal(
+          <div
+            onClick={() => setPendingDeleteRuleIdx(null)}
+            className="fixed inset-0 z-50 flex items-center justify-center bg-black/60 p-4"
+          >
+            <div
+              onClick={(e) => e.stopPropagation()}
+              className="w-full max-w-md space-y-4 rounded-xl border border-border bg-card p-5 text-card-foreground shadow-xl"
+            >
+              <div className="space-y-1">
+                <h3 className="text-sm font-semibold">Hapus Aturan #{pendingDeleteRuleIdx + 1}?</h3>
+                <p className="text-xs text-muted-foreground">
+                  Aturan ini akan dihapus dari daftar Instruksi AI.
+                </p>
+              </div>
+              {guidelineCards[pendingDeleteRuleIdx] && (
+                <div className="max-h-32 overflow-y-auto rounded-md border border-border bg-secondary/30 p-2.5 text-xs text-foreground">
+                  {guidelineCards[pendingDeleteRuleIdx]}
+                </div>
+              )}
+              <div className="flex justify-end gap-2">
+                <Button
+                  type="button"
+                  size="sm"
+                  variant="outline"
+                  onClick={() => setPendingDeleteRuleIdx(null)}
+                >
+                  Batal
+                </Button>
+                <Button
+                  type="button"
+                  size="sm"
+                  variant="destructive"
+                  onClick={() => {
+                    const next = guidelineCards.filter((_, i) => i !== pendingDeleteRuleIdx);
+                    setGuidelineCards(next);
+                    setRulesData((r) => ({
+                      ...r,
+                      extraGuidelines: joinGuidelinesFromList(next),
+                    }));
+                    setPendingDeleteRuleIdx(null);
+                  }}
+                >
+                  <Trash2 className="h-3.5 w-3.5" /> Hapus Aturan
+                </Button>
+              </div>
+            </div>
+          </div>,
+          document.body
+        )}
     </div>
   );
 }

@@ -200,7 +200,7 @@ function CrmStepDropdown({
 
 export function CrmPage({ onOpenInInbox }: { onOpenInInbox?: (leadId: number) => void }) {
   const { toast } = useToast();
-  const [subTab, setSubTab] = useState<"dashboard" | "contacts" | "schedule" | "catalog">(
+  const [subTab, setSubTab] = useState<"dashboard" | "contacts" | "layers" | "config" | "catalog">(
     "dashboard"
   );
   const [drawerLeadId, setDrawerLeadId] = useState<number | null>(null);
@@ -713,7 +713,8 @@ export function CrmPage({ onOpenInInbox }: { onOpenInInbox?: (leadId: number) =>
           options={[
             { value: "dashboard", label: "Dashboard CRM" },
             { value: "contacts", label: "Daftar Pelanggan CRM" },
-            { value: "schedule", label: "Jadwal & Pesan (1–30 Hari)" },
+            { value: "layers", label: "Layer & Pesan" },
+            { value: "config", label: "Konfigurasi" },
             {
               value: "catalog",
               label: crmCustomCatalogEnabled ? "Katalog Khusus CRM (Aktif)" : "Katalog Khusus CRM",
@@ -1423,16 +1424,16 @@ export function CrmPage({ onOpenInInbox }: { onOpenInInbox?: (leadId: number) =>
             </div>
           )}
         </div>
-      ) : subTab === "schedule" ? (
-        <form onSubmit={handleSaveRules} className="max-w-3xl space-y-4">
+      ) : subTab === "config" ? (
+        <form onSubmit={handleSaveRules} className="max-w-4xl space-y-4">
           <Card>
             <CardHeader className="flex flex-row items-center justify-between gap-3">
               <div className="flex items-center gap-2">
                 <CalendarClock className="h-4 w-4 text-primary" />
                 <div>
-                  <CardTitle>CRM Repeat Order Terjadwal (1–30 Hari)</CardTitle>
+                  <CardTitle>Konfigurasi CRM Repeat Order</CardTitle>
                   <p className="text-xs text-muted-foreground">
-                    Kirim pesan berkala otomatis ke pelanggan yang sudah pernah order atau diimpor ke CRM.
+                    Atur jeda aman, jam kirim CRM, batas umur order, perilaku AI CRM, dan auto-labeling.
                   </p>
                 </div>
               </div>
@@ -1667,30 +1668,52 @@ export function CrmPage({ onOpenInInbox }: { onOpenInInbox?: (leadId: number) =>
                   </div>
                 </div>
               </div>
+            </CardContent>
+          </Card>
 
-              <div className="flex items-center justify-between border-t border-border pt-3">
+          <Button type="submit" disabled={savingRules}>
+            <Save className="h-4 w-4" />
+            {savingRules ? "Menyimpan..." : "Simpan Konfigurasi CRM"}
+          </Button>
+        </form>
+      ) : subTab === "layers" ? (
+        <form onSubmit={handleSaveRules} className="max-w-3xl space-y-4">
+          <Card>
+            <CardHeader className="flex flex-row items-center justify-between gap-3">
+              <div className="flex items-center gap-2">
+                <CalendarClock className="h-4 w-4 text-primary" />
+                <div>
+                  <CardTitle>Layer &amp; Pesan CRM (1–30 Hari)</CardTitle>
+                  <p className="text-xs text-muted-foreground">
+                    Atur jadwal hari, mode AI/Manual, isi pesan, dan gambar opsional tiap layer CRM.
+                  </p>
+                </div>
+              </div>
+              <Button
+                type="button"
+                size="sm"
+                variant="outline"
+                onClick={() =>
+                  setCrmLayers((prev) => [
+                    ...prev,
+                    {
+                      id: `crm-${Date.now().toString(36)}`,
+                      delayDays: Math.min(365, (prev[prev.length - 1]?.delayDays ?? 0) + 5),
+                      mode: "manual",
+                      message:
+                        "Halo Kak {nama} 😊 Stok produk kami lagi ready hari ini, mau repeat order lagi Kak?",
+                    },
+                  ])
+                }
+              >
+                <Plus className="h-3.5 w-3.5" /> Tambah Layer CRM
+              </Button>
+            </CardHeader>
+            <CardContent className="space-y-4">
+              <div className="flex items-center justify-between">
                 <span className="text-xs font-medium text-muted-foreground">
                   Total {crmLayers.length} layer CRM (urut otomatis berdasarkan hari)
                 </span>
-                <Button
-                  type="button"
-                  size="sm"
-                  variant="outline"
-                  onClick={() =>
-                    setCrmLayers((prev) => [
-                      ...prev,
-                      {
-                        id: `crm-${Date.now().toString(36)}`,
-                        delayDays: Math.min(365, (prev[prev.length - 1]?.delayDays ?? 0) + 5),
-                        mode: "manual",
-                        message:
-                          "Halo Kak {nama} 😊 Stok produk kami lagi ready hari ini, mau repeat order lagi Kak?",
-                      },
-                    ])
-                  }
-                >
-                  <Plus className="h-3.5 w-3.5" /> Tambah Layer CRM
-                </Button>
               </div>
 
               <div className="space-y-3">

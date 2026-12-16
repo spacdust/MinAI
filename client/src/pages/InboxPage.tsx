@@ -1106,7 +1106,7 @@ export function InboxPage({
                   <span
                     className={cn(
                       "h-1.5 w-1.5 shrink-0 rounded-full",
-                      filter === f.id ? "bg-white" : "bg-sky-500"
+                      filter === f.id ? "bg-white" : "bg-emerald-500"
                     )}
                   />
                 )}
@@ -1352,20 +1352,6 @@ export function InboxPage({
                 >
                   <div className="relative shrink-0">
                     <LeadAvatar name={displayName} avatarUrl={lead.avatar_url} />
-                    {anyNeedHuman && (waitingReply || Boolean(lead.is_unread)) ? (
-                      <span
-                        title={crmNeedHuman ? "CRM Butuh Admin" : "Butuh Admin"}
-                        className={cn(
-                          "absolute -right-0.5 -top-0.5 h-3 w-3 rounded-full border-2 border-card",
-                          crmNeedHuman ? "bg-orange-500" : "bg-rose-500"
-                        )}
-                      />
-                    ) : waitingReply || Boolean(lead.is_unread) ? (
-                      <span
-                        title="Menunggu balasan"
-                        className="absolute -right-0.5 -top-0.5 h-2.5 w-2.5 rounded-full border-2 border-card bg-amber-500"
-                      />
-                    ) : null}
                   </div>
                   <div className="min-w-0 flex-1">
                     <div className="flex items-center justify-between gap-2">
@@ -1393,10 +1379,10 @@ export function InboxPage({
                         ) : null}
                       </div>
                       <div className="flex shrink-0 items-center gap-1">
-                        {Boolean(lead.is_unread) && (
+                        {(Boolean(lead.is_unread) || waitingReply) && (
                           <span
-                            title="Belum dibaca"
-                            className="h-2.5 w-2.5 shrink-0 rounded-full bg-emerald-500"
+                            title={lead.is_unread ? "Belum dibaca" : "Menunggu balasan"}
+                            className="h-2 w-2 shrink-0 rounded-full bg-emerald-500"
                           />
                         )}
                         {(lead.followup_step ?? 0) > 0 && (
