@@ -1213,13 +1213,13 @@ export async function generateCrmMessage(
     {
       role: "system",
       content: [
-        `=== TUGAS CRM REPEAT ORDER (HARI KE-${dayNumber}) ===`,
+        `=== TUGAS FOLLOW-UP CRM PASCA-ORDER (HARI KE-${dayNumber}) ===`,
         `Nama Customer: ${contactName || "Kak"} (${phone})`,
         `Ini adalah pesan CRM berkala hari ke-${dayNumber} setelah pembelian/interaksi terakhir.`,
-        "Buat 1 pesan WhatsApp yang hangat, personal, singkat (1-3 kalimat), tidak terasa seperti spam robot, dan sesuai gaya bahasa CS toko.",
+        "Buat 1 pesan WhatsApp yang hangat, personal, singkat (1-3 kalimat), tidak terasa seperti spam robot/memaksa beli, dan ikuti arahan tahap ini.",
         guideline?.trim()
           ? `Arahan khusus CRM tahap ini: ${guideline.trim()}`
-          : "Sapa dengan ramah dan tanyakan kabar atau tawarkan repeat order.",
+          : "Sapa dengan ramah dan tanyakan kesan/kabar setelah pesanan sampai secara santai.",
       ].join("\n"),
     },
   ];

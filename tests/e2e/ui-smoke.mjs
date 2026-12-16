@@ -137,6 +137,11 @@ describe("MinAI Browser UI E2E Smoke Suite (Playwright)", () => {
     await page.getByRole("button", { name: /Unsave WA/i }).waitFor({ state: "visible" });
     await page.getByRole("button", { name: /Hapus/i }).waitFor({ state: "visible" });
 
+    // 5. Verify CRM Konfigurasi renders Instruksi AI Khusus CRM section cleanly
+    await page.getByRole("button", { name: /^CRM$/i }).click();
+    await page.getByRole("button", { name: /^Konfigurasi$/i }).click();
+    await page.getByText("Instruksi AI Khusus CRM (After-Sales)").waitFor({ state: "visible" });
+
     assert.deepEqual(pageErrors, [], `Unexpected page errors: ${pageErrors.join("; ")}`);
     assert.deepEqual(server500s, [], `Unexpected 5xx responses: ${server500s.join("; ")}`);
     await context.close();

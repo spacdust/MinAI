@@ -251,6 +251,7 @@ export function CrmPage({ onOpenInInbox }: { onOpenInInbox?: (leadId: number) =>
   const [autoCrmRepeatOrderMode, setAutoCrmRepeatOrderMode] = useState<
     "confirm_existing" | "ask_full"
   >("confirm_existing");
+  const [autoCrmAiRulesMode, setAutoCrmAiRulesMode] = useState<"append" | "custom">("append");
   const [autoCrmAiGuideline, setAutoCrmAiGuideline] = useState("");
   const [crmAiErrorAction, setCrmAiErrorAction] = useState<"crm_need_human" | "template">(
     "crm_need_human"
@@ -482,6 +483,9 @@ export function CrmPage({ onOpenInInbox }: { onOpenInInbox?: (leadId: number) =>
       setAutoCrmRepeatOrderMode(
         settings.auto_crm_repeat_order_mode === "ask_full" ? "ask_full" : "confirm_existing"
       );
+      setAutoCrmAiRulesMode(
+        settings.auto_crm_ai_rules_mode === "custom" ? "custom" : "append"
+      );
       setAutoCrmAiGuideline(settings.auto_crm_ai_guideline ?? "");
       setCrmAiErrorAction(
         settings.crm_ai_error_action === "template" ? "template" : "crm_need_human"
@@ -651,6 +655,7 @@ export function CrmPage({ onOpenInInbox }: { onOpenInInbox?: (leadId: number) =>
         auto_crm_escalate_on_reply: String(autoCrmEscalateOnReply),
         auto_crm_resume_ai: String(autoCrmResumeAi),
         auto_crm_repeat_order_mode: autoCrmRepeatOrderMode,
+        auto_crm_ai_rules_mode: autoCrmAiRulesMode,
         auto_crm_ai_guideline: autoCrmAiGuideline,
         crm_ai_error_action: crmAiErrorAction,
         crm_ai_fallback_message:
@@ -1585,7 +1590,7 @@ export function CrmPage({ onOpenInInbox }: { onOpenInInbox?: (leadId: number) =>
 
                 {autoCrmResumeAi && (
                   <div className="grid gap-3 border-t border-primary/15 pt-3 sm:grid-cols-2">
-                    <div className="space-y-1">
+                    <div className="space-y-1 sm:col-span-2">
                       <label className="text-[11px] font-medium text-muted-foreground">
                         Mode Repeat Order AI CRM
                       </label>
@@ -1607,20 +1612,85 @@ export function CrmPage({ onOpenInInbox }: { onOpenInInbox?: (leadId: number) =>
                         ]}
                       />
                     </div>
-                    <div className="space-y-1 sm:col-span-2">
-                      <label className="text-[11px] font-medium text-muted-foreground">
-                        Panduan Tambahan AI CRM (Opsional)
-                      </label>
-                      <Textarea
-                        rows={2}
-                        value={autoCrmAiGuideline}
-                        onChange={(e) => setAutoCrmAiGuideline(e.target.value)}
-                        placeholder="Contoh: Tawarkan bonus/promo khusus pelanggan repeat order, pastikan konfirmasi alamat lama sebelum simpan order..."
-                        className="text-xs"
-                      />
-                    </div>
                   </div>
                 )}
+              </div>
+
+              <div className="space-y-3 rounded-lg border border-border bg-secondary/15 p-3.5">
+                <div>
+                  <p className="text-xs font-semibold">Instruksi AI Khusus CRM (After-Sales)</p>
+                  <p className="text-[11px] text-muted-foreground">
+                    Secara bawaan, AI untuk pelanggan CRM otomatis memakai mode santai pasca-order (tidak memaksa repeat order saat pelanggan memberi testimoni positif/ucapan terima kasih). Atur apakah panduan di bawah ditambahkan ke Aturan CS Utama atau menggantikannya.
+                  </p>
+                </div>
+                <div className="space-y-1">
+                  <label className="text-[11px] font-medium text-muted-foreground">
+                    Mode Instruksi AI CRM
+                  </label>
+                  <CustomSelect
+                    value={autoCrmAiRulesMode}
+                    onChange={(val) => setAutoCrmAiRulesMode(val as "append" | "custom")}
+                    className="w-full"
+                    options={[
+                      {
+                        value: "append",
+                        label: "Gabung Aturan CS Utama + Tambahan CRM (Disarankan)",
+                      },
+                      {
+                        value: "custom",
+                        label: "Instruksi AI Khusus CRM Terpisah (Ganti Aturan Lead FB)",
+                      },
+                    ]}
+                  />
+                </div>
+                <div className="space-y-1.5">
+                  <div className="flex flex-wrap items-center justify-between gap-2">
+                    <label className="text-[11px] font-medium text-muted-foreground">
+                      {autoCrmAiRulesMode === "custom"
+                        ? "Isi Instruksi AI Khusus CRM (Menggantikan Aturan CS Utama)"
+                        : "Panduan Tambahan AI Khusus CRM (Opsional)"}
+                    </label>
+                    <div className="flex flex-wrap gap-1.5">
+                      <button
+                        type="button"
+                        onClick={() =>
+                          setAutoCrmAiGuideline((prev) =>
+                            prev.trim()
+                              ? `${prev.trim()}\nSaat pelanggan memberi testimoni positif atau ucapan terima kasih, syukuri dan jaga kedekatan saja tanpa menawarkan order atau meminta jumlah cup kecuali pelanggan sendiri yang meminta repeat order.`
+                              : "Saat pelanggan memberi testimoni positif atau ucapan terima kasih, syukuri dan jaga kedekatan saja tanpa menawarkan order atau meminta jumlah cup kecuali pelanggan sendiri yang meminta repeat order."
+                          )
+                        }
+                        className="rounded-md border border-border bg-background px-2 py-0.5 text-[11px] text-muted-foreground hover:border-primary/40 hover:text-foreground"
+                      >
+                        + Soft After-Sales
+                      </button>
+                      <button
+                        type="button"
+                        onClick={() =>
+                          setAutoCrmAiGuideline((prev) =>
+                            prev.trim()
+                              ? `${prev.trim()}\nJika pelanggan menanyakan stok atau berniat pesan ulang, bantu dengan cepat, tekankan gratis ongkir Jabodetabek & paket hemat 2-3 Cup.`
+                              : "Jika pelanggan menanyakan stok atau berniat pesan ulang, bantu dengan cepat, tekankan gratis ongkir Jabodetabek & paket hemat 2-3 Cup."
+                          )
+                        }
+                        className="rounded-md border border-border bg-background px-2 py-0.5 text-[11px] text-muted-foreground hover:border-primary/40 hover:text-foreground"
+                      >
+                        + Info Repeat Order
+                      </button>
+                    </div>
+                  </div>
+                  <Textarea
+                    rows={4}
+                    value={autoCrmAiGuideline}
+                    onChange={(e) => setAutoCrmAiGuideline(e.target.value)}
+                    placeholder={
+                      autoCrmAiRulesMode === "custom"
+                        ? "Tulis identitas CS, gaya sapaan ramah pasca-order, dan alur melayani testimoni maupun repeat order khusus pelanggan CRM..."
+                        : "Contoh: Fokus jaga silaturahmi, apresiasi testimoni pelanggan dengan hangat, dan hanya bahas repeat order bila pelanggan duluan menanyakan..."
+                    }
+                    className="text-xs"
+                  />
+                </div>
               </div>
 
               <div className="space-y-3 rounded-lg border border-border bg-secondary/15 p-3.5">

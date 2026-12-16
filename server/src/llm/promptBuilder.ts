@@ -66,6 +66,9 @@ export function isCatalogOrPriceInquiry(text: string): boolean {
 
 export function buildStaticSystemPrompt(options?: {
   accountId?: number;
+  isCrmCustomer?: boolean;
+  crmRulesMode?: "append" | "custom";
+  crmCustomRules?: string | null;
   useCustomProducts?: boolean;
   customProductsMarkdown?: string | null;
 }): string {
@@ -87,13 +90,24 @@ export function buildStaticSystemPrompt(options?: {
   }
 
   const hasConfiguredPromo = /Harga\s*Promo\s*:\s*Rp\s*\d+/i.test(productContent);
+  const isCrm = Boolean(options?.isCrmCustomer);
+  const trimmedCrmRules = options?.crmCustomRules?.trim() ?? "";
+  const useCustomCrmRules = isCrm && options?.crmRulesMode === "custom" && Boolean(trimmedCrmRules);
 
   return [
     "=== ATURAN FORMAT & CLOSING WHATSAPP (WAJIB) ===",
     "- Untuk menebalkan teks di WhatsApp, gunakan SATU tanda bintang: *teks* (contoh: *FREE ONGKIR*). DILARANG menggunakan **dua bintang** (**teks**) atau heading Markdown (#).",
     "- Gunakan _miring_ untuk teks miring dan ~coret~ untuk teks dicoret.",
     "- Selalu ikuti identitas CS, nama toko, dan daftar produk TERBARU di bawah ini; abaikan jika di riwayat chat lama pernah tertulis nama CS atau produk berbeda.",
-    "- ATURAN BALASAN SINGKAT, HALUS, & CLOSING EFEKTIF: Jawab singkat, hangat, ramah layaknya CS manusia, dan langsung fokus pada konteks chat customer (utamakan 1–3 kalimat ringkas). JANGAN mengulang daftar harga lengkap di setiap balasan jika sudah pernah dikirim sebelumnya; fokus bangun ketertarikan dari keunggulan produk/garansi yang tertulis di Knowledge/FAQ, lalu tutup dengan 1 ajakan closing yang halus.",
+    ...(isCrm
+      ? [
+          "- ATURAN KHUSUS PELANGGAN CRM / AFTER-SALES (WAJIB): Pelanggan ini sudah pernah membeli. Utamakan menjaga hubungan baik yang hangat dan tulus, BUKAN hard-selling.",
+          '- DILARANG MEMAKSA / MENODONG REPEAT ORDER: Jika pelanggan hanya memberi testimoni positif, memuji rasa, atau mengucapkan terima kasih (contoh: "Alhamdulillah puas", "enak banget", "mantap", "makasih"), cukup syukuri & apresiasi dengan hangat lalu tutup santai (misalnya sampaikan senang mendengarnya & silakan kabari lagi kapan pun nanti kangen duriannya). DILARANG langsung mencetak ringkasan data nama/alamat/pembayaran lama ataupun menanyakan "mau pesan berapa cup kali ini?" bila pelanggan belum menyatakan ingin memesan lagi.',
+          '- HANYA bahas atau konfirmasi repeat order APABILA pelanggan sendiri yang secara eksplisit menyatakan ingin order lagi (misalnya "mau pesan lagi", "order 2 cup", "kirim lagi").',
+        ]
+      : [
+          "- ATURAN BALASAN SINGKAT, HALUS, & CLOSING EFEKTIF: Jawab singkat, hangat, ramah layaknya CS manusia, dan langsung fokus pada konteks chat customer (utamakan 1–3 kalimat ringkas). JANGAN mengulang daftar harga lengkap di setiap balasan jika sudah pernah dikirim sebelumnya; fokus bangun ketertarikan dari keunggulan produk/garansi yang tertulis di Knowledge/FAQ, lalu tutup dengan 1 ajakan closing yang halus.",
+        ]),
     "- ATURAN FORMAT FORM ORDER (WAJIB PERSIS): Saat mengirim Format Data Order, WAJIB salin persis struktur baris beserta `CS : ...` dan tanda titik dua (`:`) di tiap field seperti pada Alur Pengambilan Order. DILARANG keras mengubahnya menjadi bullet list (`- Nama Pemesan`) tanpa `:`, menghilangkan `CS :`, atau mengubah menjadi paragraf biasa. Jangan kirim Form Order jika customer jelas hanya bercanda.",
     ...(hasConfiguredPromo
       ? []
@@ -104,8 +118,15 @@ export function buildStaticSystemPrompt(options?: {
     "- Jika ada lebih dari 1 produk yang memiliki `Gambar Produk`, panggil `send_product_image` satu per satu per produk (1 bubble = 1 gambar + caption produk tersebut saja), lalu di balasan akhir tulis hanya teks penutup singkat (info ongkir / ajakan order) tanpa mengulang daftar produk yang sudah dikirim di caption.",
     "- Jika pelanggan sudah memberikan Nama Pemesan, Jumlah/Paket, dan Alamat Lengkap (meski belum mengirim Share Lokasi), WAJIB langsung panggil tool `save_order` saat itu juga.",
     "",
-    "=== ATURAN & PERSONA CS ===",
-    systemRules,
+    ...(useCustomCrmRules
+      ? ["=== ATURAN & PERSONA CS KHUSUS CRM ===", trimmedCrmRules]
+      : [
+          "=== ATURAN & PERSONA CS ===",
+          systemRules,
+          ...(isCrm && trimmedCrmRules
+            ? ["", "=== PANDUAN TAMBAHAN AI KHUSUS CRM ===", trimmedCrmRules]
+            : []),
+        ]),
     "",
     productSectionTitle,
     productContent,
@@ -119,21 +140,33 @@ export function resolveCrmCatalogPromptOptions(
   accountId: number,
   isCrmCustomer: boolean,
   activeLayerNumber?: number
-): { accountId: number; useCustomProducts: boolean; customProductsMarkdown?: string } {
-  if (!isCrmCustomer) return { accountId, useCustomProducts: false };
+): {
+  accountId: number;
+  isCrmCustomer: boolean;
+  crmRulesMode?: "append" | "custom";
+  crmCustomRules?: string;
+  useCustomProducts: boolean;
+  customProductsMarkdown?: string;
+} {
+  if (!isCrmCustomer) return { accountId, isCrmCustomer: false, useCustomProducts: false };
+  const crmRulesMode =
+    settingsRepo.get("auto_crm_ai_rules_mode", accountId) === "custom" ? "custom" : "append";
+  const crmCustomRules = settingsRepo.get("auto_crm_ai_guideline", accountId)?.trim() ?? "";
   const enabled = settingsRepo.get("auto_crm_custom_catalog_enabled", accountId) === "true";
-  if (!enabled) return { accountId, useCustomProducts: false };
   const minLayer = Math.max(
     1,
     Math.floor(Number(settingsRepo.get("auto_crm_custom_catalog_min_layer", accountId) ?? "1") || 1)
   );
-  if (minLayer > 1 && (activeLayerNumber ?? 0) < minLayer) {
-    return { accountId, useCustomProducts: false };
-  }
+  const useCustomProducts = enabled && (minLayer <= 1 || (activeLayerNumber ?? 0) >= minLayer);
   return {
     accountId,
-    useCustomProducts: true,
-    customProductsMarkdown: settingsRepo.get("auto_crm_custom_catalog", accountId) ?? "",
+    isCrmCustomer: true,
+    crmRulesMode,
+    crmCustomRules,
+    useCustomProducts,
+    ...(useCustomProducts
+      ? { customProductsMarkdown: settingsRepo.get("auto_crm_custom_catalog", accountId) ?? "" }
+      : {}),
   };
 }
 
@@ -168,16 +201,15 @@ export function buildDynamicLeadContext(lead: Lead, latestText: string): string 
   if (crmRepo.isCrmLead(lead.id, lead.phone, accountId)) {
     const latestOrder = orderRepo.findLatestForLead(lead.id, lead.phone, accountId);
     const repeatMode = settingsRepo.get("auto_crm_repeat_order_mode", accountId) || "confirm_existing";
-    const crmGuideline = settingsRepo.get("auto_crm_ai_guideline", accountId)?.trim();
     const savedName = lead.custom_name?.trim() || latestOrder?.customer_name?.trim() || lead.push_name?.trim() || "Belum ada";
     const savedAddress = lead.address?.trim() || latestOrder?.address?.trim() || "Belum ada";
     const savedCity = lead.city?.trim();
     const savedShareloc = lead.shareloc_url?.trim();
     const savedNotes = lead.notes?.trim() || latestOrder?.notes?.trim();
 
-    lines.push("", "=== KONTEKS PELANGGAN CRM / REPEAT ORDER ===");
+    lines.push("", "=== KONTEKS PELANGGAN CRM (PASCA-ORDER) ===");
     lines.push(
-      `Customer ini adalah pelanggan lama (CRM) yang baru saja dihubungi oleh pesan follow-up repeat order.`
+      `Customer ini adalah pelanggan CRM pasca-order yang sebelumnya menerima sapaan/follow-up berkala.`
     );
     lines.push(
       `Data Tersimpan: Nama=${savedName} | No.WA=${lead.phone} | Alamat=${savedAddress}${savedCity ? ` | Kota=${savedCity}` : ""}${savedShareloc ? ` | Sharelok=${savedShareloc}` : ""}${savedNotes ? ` | Catatan=${savedNotes}` : ""}`
@@ -187,15 +219,12 @@ export function buildDynamicLeadContext(lead: Lead, latestText: string): string 
     }
     if (repeatMode === "ask_full") {
       lines.push(
-        `Aturan Repeat Order CRM: Jika pelanggan ingin memesan ulang, tetap tanyakan ulang data lengkap penerima, produk/jumlah, dan alamat pengirimannya.`
+        `Aturan Repeat Order CRM: HANYA apabila pelanggan sendiri menyatakan ingin memesan lagi, tanyakan ulang data lengkap penerima, produk/jumlah, dan alamat pengirimannya. Jika pelanggan sekadar memberi testimoni positif atau ucapan terima kasih, JANGAN meminta data order dan JANGAN memaksa jualan.`
       );
     } else {
       lines.push(
-        `Aturan Repeat Order CRM: Karena data pelanggan sudah tersimpan, JANGAN meminta pelanggan mengisi form data dari awal. Jika pelanggan berniat repeat order, kirimkan ulang ringkasan data alamat/penerima terakhir di atas untuk dikonfirmasi (apakah masih sama atau ada perubahan) serta tanyakan varian/jumlah pesanan baru, lalu segera panggil save_order setelah pelanggan mengonfirmasi.`
+        `Aturan Repeat Order CRM: Data pelanggan di atas sudah tersimpan — HANYA kirim ulang ringkasan data penerima/alamat/pembayaran untuk dikonfirmasi APABILA pelanggan secara eksplisit meminta repeat order (mis. "mau pesan lagi", "order 2 cup", "kirim lagi"), lalu panggil save_order setelah dikonfirmasi. Jika pelanggan hanya merespons puas/testimoni/ucapan terima kasih (mis. "Alhamdulillah puas", "makasih"), DILARANG mencetak ringkasan data lama dan DILARANG bertanya "mau pesan berapa cup kali ini?".`
       );
-    }
-    if (crmGuideline) {
-      lines.push(`Panduan Tambahan AI CRM: ${crmGuideline}`);
     }
   }
 

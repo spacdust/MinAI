@@ -1688,4 +1688,73 @@ describe("MinAI Boundary & Invariant Test Suite (BUG-001 to BUG-056)", () => {
     assert.equal(sysTail.includes("bilang harga 1 cup 127rb skrg kak"), true);
     assert.equal(sysTail.includes("Kok kemarin 125rb?"), true);
   });
+
+  it("applies anti-pushy after-sales rules and append/custom CRM AI rules modes separately from FB lead closing", async () => {
+    const { buildDeepSeekMessages, buildStaticSystemPrompt } = await import("../dist/llm/promptBuilder.js");
+    const { crmRepo } = await import("../dist/database/repositories.js");
+
+    const accountId = 1;
+    const prevMode = settingsRepo.get("auto_crm_ai_rules_mode", accountId);
+    const prevGuideline = settingsRepo.get("auto_crm_ai_guideline", accountId);
+    const prevRepeat = settingsRepo.get("auto_crm_repeat_order_mode", accountId);
+
+    const crmLead = leadRepo.upsertFromIncoming({
+      accountId,
+      jid: "628777000999@s.whatsapp.net",
+      phone: "628777000999",
+      pushName: "Pelanggan Puas CRM",
+    });
+    crmRepo.upsertFromOrder({
+      accountId,
+      leadId: crmLead.id,
+      phone: crmLead.phone,
+      name: "Pelanggan Puas CRM",
+    });
+
+    try {
+      // 1. Default append mode: uses CRM after-sales anti-pushy rules instead of FB lead closing + appends guideline
+      settingsRepo.set("auto_crm_ai_rules_mode", "append", accountId);
+      settingsRepo.set(
+        "auto_crm_ai_guideline",
+        "Apresiasi testimoni pelanggan dengan hangat tanpa nodong order ulang.",
+        accountId
+      );
+      settingsRepo.set("auto_crm_repeat_order_mode", "confirm_existing", accountId);
+
+      const msgsAppend = buildDeepSeekMessages(crmLead, [], "Alhamdulillah puas ni. Makasi y");
+      const sysAppend = String(msgsAppend[0].content);
+      const dynAppend = String(msgsAppend[1].content);
+
+      assert.equal(sysAppend.includes("ATURAN KHUSUS PELANGGAN CRM / AFTER-SALES (WAJIB)"), true);
+      assert.equal(sysAppend.includes("DILARANG MEMAKSA / MENODONG REPEAT ORDER"), true);
+      assert.equal(sysAppend.includes("CLOSING EFEKTIF"), false);
+      assert.equal(sysAppend.includes("=== ATURAN & PERSONA CS ==="), true);
+      assert.equal(sysAppend.includes("=== PANDUAN TAMBAHAN AI KHUSUS CRM ==="), true);
+      assert.equal(sysAppend.includes("Apresiasi testimoni pelanggan"), true);
+      assert.equal(dynAppend.includes("DILARANG mencetak ringkasan data lama"), true);
+
+      // 2. Custom mode replaces systemRules with custom CRM rules while preserving Product Knowledge & FAQ
+      settingsRepo.set("auto_crm_ai_rules_mode", "custom", accountId);
+      settingsRepo.set(
+        "auto_crm_ai_guideline",
+        "Kamu adalah CS After-Sales Super Durian. Fokus tanyakan kepuasan rasa saja.",
+        accountId
+      );
+      const msgsCustom = buildDeepSeekMessages(crmLead, [], "Enak banget duriannya");
+      const sysCustom = String(msgsCustom[0].content);
+      assert.equal(sysCustom.includes("=== ATURAN & PERSONA CS KHUSUS CRM ==="), true);
+      assert.equal(sysCustom.includes("Fokus tanyakan kepuasan rasa saja."), true);
+      assert.equal(sysCustom.includes("=== ATURAN & PERSONA CS ==="), false);
+      assert.equal(sysCustom.includes("=== PRODUCT KNOWLEDGE ==="), true);
+
+      // 3. Non-CRM lead still gets regular FB lead closing instructions
+      const fbPrompt = buildStaticSystemPrompt({ accountId });
+      assert.equal(fbPrompt.includes("CLOSING EFEKTIF"), true);
+      assert.equal(fbPrompt.includes("ATURAN KHUSUS PELANGGAN CRM"), false);
+    } finally {
+      if (prevMode !== undefined) settingsRepo.set("auto_crm_ai_rules_mode", prevMode, accountId);
+      if (prevGuideline !== undefined) settingsRepo.set("auto_crm_ai_guideline", prevGuideline, accountId);
+      if (prevRepeat !== undefined) settingsRepo.set("auto_crm_repeat_order_mode", prevRepeat, accountId);
+    }
+  });
 });
