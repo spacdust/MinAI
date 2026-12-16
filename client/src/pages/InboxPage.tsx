@@ -1084,7 +1084,7 @@ export function InboxPage({
                 { id: "whitelist", label: "Whitelist" },
               ] as const
             ).map((f) => {
-              const alertCount = tabAlertCounts[f.id] ?? 0;
+              const alertCount = f.id === "groups" ? 0 : tabAlertCounts[f.id] ?? 0;
               return (
               <button
                 key={f.id}
@@ -1378,31 +1378,27 @@ export function InboxPage({
                           </span>
                         ) : null}
                       </div>
-                      <div className="flex shrink-0 items-center gap-1">
+                      <div className="flex shrink-0 items-center gap-1.5">
                         {(Boolean(lead.is_unread) || waitingReply) && (
                           <span
                             title={lead.is_unread ? "Belum dibaca" : "Menunggu balasan"}
-                            className="h-2 w-2 shrink-0 rounded-full bg-emerald-500"
+                            className="h-2.5 w-2.5 shrink-0 rounded-full bg-emerald-500"
                           />
                         )}
-                        {(lead.followup_step ?? 0) > 0 && (
-                          <span
-                            title={`Sudah follow-up layer #${lead.followup_step}`}
-                            className="text-[10px] font-semibold leading-none text-sky-600 dark:text-sky-400"
-                          >
-                            FU #{lead.followup_step}
-                          </span>
-                        )}
-                        {Boolean(lead.followup_paused) &&
-                          !lead.jid.endsWith("@g.us") &&
-                          lead.status !== "WHITELIST" && (
-                            <span
-                              title="Follow-Up otomatis dijeda untuk kontak ini"
-                              className="shrink-0 rounded bg-amber-500/15 px-1.5 py-0.5 text-[9px] font-medium leading-none text-amber-700 dark:text-amber-300"
-                            >
-                              FU dijeda
-                            </span>
-                          )}
+                      </div>
+                    </div>
+                    <p
+                      className={cn(
+                        "mt-0.5 truncate text-xs",
+                        waitingReply || Boolean(lead.is_unread)
+                          ? "font-medium text-foreground"
+                          : "text-muted-foreground"
+                      )}
+                    >
+                      {lead.last_message_preview || "Belum ada pesan"}
+                    </p>
+                    <div className="mt-1.5 flex items-center justify-between gap-2 text-[10px]">
+                      <div className="flex min-w-0 items-center gap-1 overflow-hidden">
                         <span
                           className={cn(
                             "shrink-0 rounded px-1.5 py-0.5 text-[9px] font-medium leading-none",
@@ -1423,20 +1419,33 @@ export function InboxPage({
                                 ? "AI dijeda"
                                 : "AI"}
                         </span>
+                        {Boolean(lead.followup_paused) &&
+                          !lead.jid.endsWith("@g.us") &&
+                          lead.status !== "WHITELIST" && (
+                            <span
+                              title="Follow-Up otomatis dijeda untuk kontak ini"
+                              className="shrink-0 rounded bg-amber-500/15 px-1.5 py-0.5 text-[9px] font-medium leading-none text-amber-700 dark:text-amber-300"
+                            >
+                              FU dijeda
+                            </span>
+                          )}
+                        {(lead.followup_step ?? 0) > 0 && (
+                          <span
+                            title={`Sudah follow-up layer #${lead.followup_step}`}
+                            className="shrink-0 text-[10px] font-semibold leading-none text-sky-600 dark:text-sky-400"
+                          >
+                            FU #{lead.followup_step}
+                          </span>
+                        )}
+                        {lead.ad_title && (
+                          <span
+                            title={`Iklan FB: ${lead.ad_title}`}
+                            className="truncate text-[10px] font-medium text-primary"
+                          >
+                            • FB Ads
+                          </span>
+                        )}
                       </div>
-                    </div>
-                    <p
-                      className={cn(
-                        "mt-0.5 truncate text-xs",
-                        waitingReply ? "font-medium text-foreground" : "text-muted-foreground"
-                      )}
-                    >
-                      {lead.last_message_preview || "Belum ada pesan"}
-                    </p>
-                    <div className="mt-1.5 flex items-center justify-between gap-2 text-[10px] text-muted-foreground">
-                      <span className="min-w-0 truncate text-primary">
-                        {lead.ad_title ? `Iklan FB: ${lead.ad_title}` : lead.phone}
-                      </span>
                       <span
                         className={cn(
                           "shrink-0 text-[10.5px] font-semibold leading-tight",
@@ -2078,12 +2087,12 @@ export function InboxPage({
                   });
                 }
               }}
-              className="flex-1 overflow-y-auto p-4"
+              className="flex-1 overflow-y-auto bg-[#efeae2]/55 p-4 dark:bg-[#0b141a]/60"
             >
               <div
                 ref={messagesInnerRef}
                 key={selectedLeadId ?? "empty"}
-                className="animate-page-enter space-y-3"
+                className="animate-page-enter mx-auto max-w-4xl space-y-2"
               >
               {messages.map((m, idx) => {
                 const dateKey = getChatDateKey(m.created_at);
