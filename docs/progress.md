@@ -53,6 +53,7 @@ Dokumen ini mencatat status pengerjaan aktual dari proyek **MinAI (Admin AI)**.
 ---
 
 ## Catatan Update
+- **2026-12-16 (Tombol `Kirim Sekarang` & `Keluarkan` Khusus di Toolbar Checkbox CRM)**: Menghapus tombol **Kirim** dan **Hapus** dari kolom Aksi per baris di `CrmPage.tsx` agar aksi sensitif (`Kirim Sekarang` & `Keluarkan (+ Lepas Label)`) hanya tersedia setelah kontak dicentang lewat checkbox.
 - **2026-12-16 (Fix Parser Template Kosong `[BUG-063]` & Konfirmasi `Lanjutkan AI`)**: Mengubah regex `[:=][ \t]*` di `server/src/whatsapp/manualOrderParser.ts` agar template order kosong tidak terbaca sebagai order palsu, menambahkan test batas di `boundary-invariants.test.mjs`, serta menambahkan dialog konfirmasi saat klik **Lanjutkan AI** di `InboxPage.tsx` agar AI tidak aktif kembali karena salah klik.
 - **2026-12-16 (Pisahkan Tombol `Atur Tahap` & `Kirim Sekarang` di Daftar CRM)**: Memisahkan tombol **Atur Tahap** (ubah layer massal tanpa kirim) dan tombol **Kirim Sekarang** (kirim pesan CRM langsung via `POST /api/crm/contacts/:id/send-now`) di toolbar massal serta menambahkan tombol **Kirim** per baris pada desktop & mobile di `CrmPage.tsx`.
 - **2026-12-16 (Tampilkan Tanggal + Jam Target CRM & Ubah Tombol `Terapkan Tahap` → `Atur Tahap`)**: Memperbarui `formatCrmCountdown()` di `client/src/components/crm/crmUtils.ts` agar kolom **Tahap & Jadwal CRM** menampilkan tanggal & jam target (mis. `21 Des, 08:00 (4h 23j lagi)`) dan mengganti label tombol massal `Terapkan Tahap` menjadi `Atur Tahap` di `CrmPage.tsx`.

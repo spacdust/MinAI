@@ -231,7 +231,6 @@ export function CrmPage({ onOpenInInbox }: { onOpenInInbox?: (leadId: number) =>
   const [bulkStep, setBulkStep] = useState("1");
   const [applyingBulkStep, setApplyingBulkStep] = useState(false);
   const [sendingBulkCrm, setSendingBulkCrm] = useState(false);
-  const [sendingCrmId, setSendingCrmId] = useState<number | null>(null);
   const [nowMs, setNowMs] = useState(() => Date.now());
 
   useEffect(() => {
@@ -1270,43 +1269,6 @@ export function CrmPage({ onOpenInInbox }: { onOpenInInbox?: (leadId: number) =>
                                     Chat
                                   </button>
                                 ) : null}
-                                {(c.crm_step ?? 0) < crmLayers.length && (
-                                  <button
-                                    type="button"
-                                    disabled={sendingCrmId === c.id}
-                                    title="Kirim pesan CRM layer saat ini sekarang"
-                                    onClick={async () => {
-                                      setSendingCrmId(c.id);
-                                      try {
-                                        const res = await api.sendCrmContactNow(c.id);
-                                        setContacts((prev) =>
-                                          prev.map((item) => (item.id === c.id ? res.contact : item))
-                                        );
-                                        toast({
-                                          type: "success",
-                                          title: "Pesan CRM dikirim",
-                                          description: `Terkirim ke ${displayName}.`,
-                                        });
-                                      } catch (err) {
-                                        toast({
-                                          type: "error",
-                                          title: "Gagal mengirim pesan CRM",
-                                          description: err instanceof Error ? err.message : undefined,
-                                        });
-                                      } finally {
-                                        setSendingCrmId(null);
-                                      }
-                                    }}
-                                    className="inline-flex h-8 items-center gap-1 rounded-lg border border-primary/40 bg-primary/10 px-2 text-xs font-medium text-primary hover:bg-primary/20 disabled:opacity-50"
-                                  >
-                                    {sendingCrmId === c.id ? (
-                                      <Loader2 className="h-3.5 w-3.5 animate-spin" />
-                                    ) : (
-                                      <Send className="h-3.5 w-3.5" />
-                                    )}
-                                    Kirim
-                                  </button>
-                                )}
                                 <button
                                   type="button"
                                   title={c.crm_enabled ? "Jeda CRM untuk kontak ini" : "Lanjutkan CRM untuk kontak ini"}
@@ -1331,31 +1293,6 @@ export function CrmPage({ onOpenInInbox }: { onOpenInInbox?: (leadId: number) =>
                                       Lanjut
                                     </>
                                   )}
-                                </button>
-                                <button
-                                  type="button"
-                                  title="Keluarkan dari CRM &amp; lepas label pemicu WA"
-                                  onClick={async () => {
-                                    try {
-                                      await api.deleteCrmContact(c.id, true);
-                                      setContacts((prev) => prev.filter((item) => item.id !== c.id));
-                                      setSelectedIds((prev) => prev.filter((id) => id !== c.id));
-                                      toast({
-                                        type: "success",
-                                        title: "Dikeluarkan dari CRM",
-                                        description: `${displayName} dihapus dari CRM & label pemicu WA dibersihkan.`,
-                                      });
-                                    } catch (err) {
-                                      toast({
-                                        type: "error",
-                                        title: "Gagal mengeluarkan kontak",
-                                        description: err instanceof Error ? err.message : undefined,
-                                      });
-                                    }
-                                  }}
-                                  className="inline-flex h-8 w-8 items-center justify-center rounded-lg border border-border bg-background text-muted-foreground hover:border-destructive/40 hover:bg-destructive/10 hover:text-destructive"
-                                >
-                                  <Trash2 className="h-3.5 w-3.5" />
                                 </button>
                               </div>
                             </td>
@@ -1394,42 +1331,6 @@ export function CrmPage({ onOpenInInbox }: { onOpenInInbox?: (leadId: number) =>
                               </p>
                             </div>
                           </div>
-                          {(c.crm_step ?? 0) < crmLayers.length && (
-                            <button
-                              type="button"
-                              disabled={sendingCrmId === c.id}
-                              onClick={async () => {
-                                setSendingCrmId(c.id);
-                                try {
-                                  const res = await api.sendCrmContactNow(c.id);
-                                  setContacts((prev) =>
-                                    prev.map((item) => (item.id === c.id ? res.contact : item))
-                                  );
-                                  toast({
-                                    type: "success",
-                                    title: "Pesan CRM dikirim",
-                                    description: `Terkirim ke ${displayName}.`,
-                                  });
-                                } catch (err) {
-                                  toast({
-                                    type: "error",
-                                    title: "Gagal mengirim pesan CRM",
-                                    description: err instanceof Error ? err.message : undefined,
-                                  });
-                                } finally {
-                                  setSendingCrmId(null);
-                                }
-                              }}
-                              className="inline-flex h-7 shrink-0 items-center gap-1 rounded-lg border border-primary/40 bg-primary/10 px-2 text-xs font-medium text-primary disabled:opacity-50"
-                            >
-                              {sendingCrmId === c.id ? (
-                                <Loader2 className="h-3 w-3 animate-spin" />
-                              ) : (
-                                <Send className="h-3 w-3" />
-                              )}
-                              Kirim
-                            </button>
-                          )}
                           <button
                             type="button"
                             onClick={async () => {
