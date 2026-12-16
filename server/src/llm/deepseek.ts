@@ -6,7 +6,8 @@ import type {
 } from "openai/resources/chat/completions";
 import type { Server as SocketIOServer } from "socket.io";
 import { env } from "../config/env.js";
-import { leadRepo, messageRepo, settingsRepo, type Lead } from "../database/repositories.js";
+import { crmRepo, leadRepo, messageRepo, settingsRepo, type Lead, type Message } from "../database/repositories.js";
+import { getKnowledge } from "../knowledge/loader.js";
 import { logActivity } from "../utils/activityLogger.js";
 import { logger } from "../utils/logger.js";
 import { sendWhatsAppImage, sendWhatsAppText } from "../whatsapp/client.js";
@@ -15,9 +16,12 @@ import {
   buildDeepSeekMessages,
   buildDynamicLeadContext,
   buildStaticSystemPrompt,
+  extractCatalogProductImages,
+  isCatalogOrPriceInquiry,
   resolveCrmCatalogPromptOptions,
+  type CatalogProductImageEntry,
 } from "./promptBuilder.js";
-import { DEEPSEEK_TOOLS, executeToolCall, type PendingProductImage } from "./tools.js";
+import { DEEPSEEK_TOOLS, executeToolCall, loadPendingProductImage, type PendingProductImage } from "./tools.js";
 
 export const DEFAULT_DEEPSEEK_BASE_URL = "https://api.deepseek.com";
 
@@ -559,6 +563,54 @@ async function completeTextWithGuard(
   };
 }
 
+export function selectFallbackCatalogImages(params: {
+  productsMarkdown: string;
+  userText: string;
+  adTitle?: string | null;
+  finalReply: string;
+  alreadyQueuedCount: number;
+  pausedOrEscalated: boolean;
+  recentMessages?: Message[];
+}): CatalogProductImageEntry[] {
+  if (params.alreadyQueuedCount > 0 || params.pausedOrEscalated || !params.finalReply.trim()) {
+    return [];
+  }
+  if (/(?:^|\n)(?:\*?CS\s*:|Nama\s*Pemesan\s*:)/im.test(params.finalReply)) {
+    return [];
+  }
+  const hasBotHistory = Boolean(params.recentMessages?.some((m) => m.sender_type === "bot"));
+  const adAsksCatalog = Boolean(
+    params.adTitle && /(?:katalog|promo|daftar\s*harga|produk)/i.test(params.adTitle) && !hasBotHistory
+  );
+  if (!isCatalogOrPriceInquiry(params.userText) && !adAsksCatalog) {
+    return [];
+  }
+  const catalogEntries = extractCatalogProductImages(params.productsMarkdown);
+  if (catalogEntries.length === 0) return [];
+
+  const sentUrls = new Set(
+    (params.recentMessages ?? [])
+      .filter((m) => m.sender_type === "bot" && m.media_url)
+      .map((m) => m.media_url!)
+  );
+  const unsent = catalogEntries.filter((entry) => !sentUrls.has(entry.imageUrl));
+  if (unsent.length === 0) return [];
+
+  if (unsent.length > 1) {
+    const lowerUser = params.userText.toLowerCase();
+    const matched = unsent.filter((entry) =>
+      entry.name
+        .toLowerCase()
+        .split(/\s+/)
+        .some((token) => token.length >= 4 && lowerUser.includes(token))
+    );
+    if (matched.length > 0 && matched.length < unsent.length) {
+      return matched;
+    }
+  }
+  return unsent;
+}
+
 export async function testKnowledgeChat(
   userMessage: string,
   adTitle?: string,
@@ -706,8 +758,28 @@ export async function testKnowledgeChat(
       : finalReply.trim()
         ? [finalReply.trim()]
         : [];
+
+  if (simulatedCaptions.length === 0) {
+    const knowledge = getKnowledge(accountId);
+    const fallbackEntries = selectFallbackCatalogImages({
+      productsMarkdown: knowledge.products,
+      userText: userMessage,
+      adTitle,
+      finalReply,
+      alreadyQueuedCount: 0,
+      pausedOrEscalated: simulatedActions.some((a) => a === "save_order" || a === "escalate_to_human"),
+    });
+    if (fallbackEntries.length === 1 && replyBubbles.length > 0) {
+      replyBubbles[0] = `📷 [Gambar Produk]\n${replyBubbles[0]}`;
+    } else if (fallbackEntries.length > 1) {
+      for (const entry of fallbackEntries) {
+        simulatedCaptions.push(`📷 [Gambar Produk]\n${entry.summary}`);
+      }
+    }
+  }
+
   const formattedFinal =
-    replyBubbles.length > 1 ? replyBubbles.join("\n\n---\n\n") : finalReply;
+    replyBubbles.length > 1 ? replyBubbles.join("\n\n---\n\n") : (replyBubbles[0] ?? finalReply);
 
   const combinedParts = [
     ...simulatedCaptions,
@@ -878,8 +950,43 @@ export async function processCustomerMessage(
       return;
     }
 
+    if (pendingImages.length === 0) {
+      const crmContact = crmRepo.findForLead(lead.id, lead.phone, accountId);
+      const catalogOpts = resolveCrmCatalogPromptOptions(
+        accountId,
+        Boolean(crmContact),
+        crmContact?.crm_step ?? 0
+      );
+      const activeProductsMd = catalogOpts.useCustomProducts
+        ? catalogOpts.customProductsMarkdown ?? ""
+        : getKnowledge(accountId).products;
+      const fallbackEntries = selectFallbackCatalogImages({
+        productsMarkdown: activeProductsMd,
+        userText: payload.combinedText,
+        adTitle: lead.ad_title,
+        finalReply,
+        alreadyQueuedCount: pendingImages.length,
+        pausedOrEscalated: toolPausedThisTurn,
+        recentMessages,
+      });
+      for (const entry of fallbackEntries) {
+        const useEntryCaption = fallbackEntries.length > 1 ? entry.summary : undefined;
+        const loaded = loadPendingProductImage(entry.imageUrl, useEntryCaption);
+        if (loaded.image) {
+          pendingImages.push(loaded.image);
+        }
+      }
+    }
+
     if (pendingImages.length > 0) {
       const hasPerImageCaptions = pendingImages.some((img) => Boolean(img.caption?.trim()));
+      const splitEnabled = settingsRepo.get("ai_split_long_reply", accountId) !== "false";
+      const replyBubbles =
+        finalReply.trim() && splitEnabled
+          ? splitReplyIntoNaturalBubbles(finalReply)
+          : finalReply.trim()
+            ? [finalReply.trim()]
+            : [];
 
       if (hasPerImageCaptions) {
         for (let idx = 0; idx < pendingImages.length; idx++) {
@@ -903,11 +1010,7 @@ export async function processCustomerMessage(
           io.emit("chat:message", { accountId, leadId: lead.id, message: savedImgMsg });
         }
 
-        if (finalReply.trim()) {
-          const splitEnabled = settingsRepo.get("ai_split_long_reply", accountId) !== "false";
-          const replyBubbles = splitEnabled
-            ? splitReplyIntoNaturalBubbles(finalReply)
-            : [finalReply.trim()];
+        if (replyBubbles.length > 0) {
           for (let bIdx = 0; bIdx < replyBubbles.length; bIdx++) {
             const bubbleText = replyBubbles[bIdx];
             const waMessageId = await sendWhatsAppText(payload.jid, bubbleText, true, accountId);
@@ -925,10 +1028,11 @@ export async function processCustomerMessage(
         }
       } else {
         const firstImg = pendingImages[0];
+        const primaryCaption = replyBubbles[0] || finalReply || undefined;
         const waMessageId = await sendWhatsAppImage(
           payload.jid,
           firstImg.buffer,
-          finalReply || undefined,
+          primaryCaption,
           accountId
         );
         const savedReply = messageRepo.create({
@@ -937,7 +1041,7 @@ export async function processCustomerMessage(
           waMessageId,
           senderType: "bot",
           messageType: "image",
-          content: finalReply || "📷 Foto",
+          content: primaryCaption || "📷 Foto",
           mediaUrl: firstImg.mediaUrl,
           mediaMime: firstImg.mediaMime,
           tokensUsed: totalTokens,
@@ -957,6 +1061,19 @@ export async function processCustomerMessage(
             mediaMime: extraImg.mediaMime,
           });
           io.emit("chat:message", { accountId, leadId: lead.id, message: savedExtra });
+        }
+
+        for (const extraBubble of replyBubbles.slice(1)) {
+          const followId = await sendWhatsAppText(payload.jid, extraBubble, true, accountId);
+          const savedFollow = messageRepo.create({
+            accountId,
+            leadId: lead.id,
+            waMessageId: followId,
+            senderType: "bot",
+            messageType: "text",
+            content: extraBubble,
+          });
+          io.emit("chat:message", { accountId, leadId: lead.id, message: savedFollow });
         }
       }
     } else {

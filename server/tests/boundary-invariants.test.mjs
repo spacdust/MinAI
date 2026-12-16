@@ -1554,4 +1554,102 @@ describe("MinAI Boundary & Invariant Test Suite (BUG-001 to BUG-056)", () => {
     });
     assert.equal(sysWithPromo.includes("ATURAN ANTI-PROMO PALSU"), false);
   });
+
+  it("attaches fallback catalog product images on price/catalog inquiries when LLM skips send_product_image without spamming", async () => {
+    const { selectFallbackCatalogImages } = await import("../dist/llm/deepseek.js");
+    const { extractCatalogProductImages, isCatalogOrPriceInquiry } = await import(
+      "../dist/llm/promptBuilder.js"
+    );
+
+    const md = [
+      "# Pengetahuan Produk",
+      "### 1. Durian Kupas Super Montong (500g / Cup)",
+      "- **Status Stok**: Tersedia",
+      "- **Gambar Produk**: /api/media/durian-montong.png",
+      "- **Varian**:",
+      "  - Paket 1 Cup | Harga Normal: Rp 127.000 | Stok: Tersedia",
+      "  - Paket 2 Cup | Harga Normal: Rp 197.000 | Stok: Tersedia",
+      "",
+      "### 2. Pancake Durian Mini",
+      "- **Status Stok**: Habis",
+      "- **Gambar Produk**: /api/media/pancake-habis.png",
+      "",
+      "## Informasi Pengiriman & Pembayaran",
+      "- **Area Pengiriman**: Jabodetabek",
+    ].join("\n");
+
+    const parsed = extractCatalogProductImages(md);
+    assert.equal(parsed.length, 1);
+    assert.equal(parsed[0].imageUrl, "/api/media/durian-montong.png");
+
+    assert.equal(isCatalogOrPriceInquiry("Cek harga"), true);
+    assert.equal(isCatalogOrPriceInquiry("Mau lihat katalog"), true);
+    assert.equal(isCatalogOrPriceInquiry("Sudah transfer ya kak"), false);
+
+    // Triggered when LLM answered "Cek harga" as text without calling send_product_image
+    const picked = selectFallbackCatalogImages({
+      productsMarkdown: md,
+      userText: "Cek harga",
+      finalReply: "Halo Kak, 1 Cup Rp 127.000, 2 Cup Rp 197.000 ya.",
+      alreadyQueuedCount: 0,
+      pausedOrEscalated: false,
+      recentMessages: [],
+    });
+    assert.equal(picked.length, 1);
+    assert.equal(picked[0].imageUrl, "/api/media/durian-montong.png");
+
+    // Do NOT re-send the same product image if bot already sent it recently
+    const alreadySent = selectFallbackCatalogImages({
+      productsMarkdown: md,
+      userText: "Harga 2 cup?",
+      finalReply: "2 Cup Rp 197.000 ya Kak.",
+      alreadyQueuedCount: 0,
+      pausedOrEscalated: false,
+      recentMessages: [
+        {
+          id: 1,
+          account_id: 1,
+          lead_id: 1,
+          wa_message_id: null,
+          sender_type: "bot",
+          message_type: "image",
+          content: "📷 Foto",
+          media_url: "/api/media/durian-montong.png",
+          media_mime: "image/png",
+          media_name: null,
+          tokens_used: null,
+          wa_ack: null,
+          reactions_json: null,
+          quoted_wa_message_id: null,
+          quoted_sender: null,
+          quoted_content: null,
+          is_edited: 0,
+          is_deleted: 0,
+          created_at: "2026-12-16 08:50:00",
+        },
+      ],
+    });
+    assert.equal(alreadySent.length, 0);
+
+    // Never attach image when reply contains Order Form or tool already queued image
+    const withOrderForm = selectFallbackCatalogImages({
+      productsMarkdown: md,
+      userText: "Harga 2 cup mau pesan",
+      finalReply: "CS : Anin\n\nNama Pemesan :\nJumlah Cup : 2 Cup (197)",
+      alreadyQueuedCount: 0,
+      pausedOrEscalated: false,
+      recentMessages: [],
+    });
+    assert.equal(withOrderForm.length, 0);
+
+    const alreadyQueued = selectFallbackCatalogImages({
+      productsMarkdown: md,
+      userText: "Cek harga",
+      finalReply: "Ini kak daftar harganya",
+      alreadyQueuedCount: 1,
+      pausedOrEscalated: false,
+      recentMessages: [],
+    });
+    assert.equal(alreadyQueued.length, 0);
+  });
 });

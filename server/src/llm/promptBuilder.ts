@@ -20,6 +20,50 @@ function stripShippingPaymentSection(productsMd: string): string {
     .trim();
 }
 
+export interface CatalogProductImageEntry {
+  name: string;
+  imageUrl: string;
+  summary: string;
+}
+
+export function extractCatalogProductImages(productsMd: string): CatalogProductImageEntry[] {
+  const catalogSection = stripShippingPaymentSection(productsMd);
+  const blocks = catalogSection.split(/\n(?=###\s+\d+\.)/);
+  const items: CatalogProductImageEntry[] = [];
+
+  for (const block of blocks) {
+    const headerMatch = block.match(/^###\s+\d+\.\s+(.+)/);
+    if (!headerMatch) continue;
+    const stockMatch = block.match(/\*\*Status Stok\*\*:\s*(.+)/i);
+    if (stockMatch && /\bhabis\b/i.test(stockMatch[1])) continue;
+    const imageMatch = block.match(/\*\*Gambar Produk\*\*:\s*(\/api\/media\/[^\s)\n]+)/i);
+    if (!imageMatch) continue;
+
+    const name = headerMatch[1].trim();
+    const imageUrl = imageMatch[1].trim();
+    const lines = block
+      .split("\n")
+      .slice(1)
+      .filter((line) => !/\*\*Gambar Produk\*\*:/i.test(line) && !/\*\*Status Stok\*\*:/i.test(line))
+      .map((line) => line.replace(/^\s*-\s*\*\*Varian\*\*\s*:/i, "").trimEnd())
+      .filter((line) => line.trim().length > 0);
+    const summary = [`*${name}*`, ...lines].join("\n");
+    items.push({ name, imageUrl, summary });
+  }
+
+  return items;
+}
+
+export function isCatalogOrPriceInquiry(text: string): boolean {
+  const clean = text.trim();
+  if (!clean) return false;
+  return (
+    /\b(?:cek\s*harga|daftar\s*harga|price\s*list|pricelist|katalog|menu|brosur|gambar|foto|lihat\s+produk)\b/i.test(clean) ||
+    /(?:^|\b)(?:harga(?:nya)?|varian(?:nya)?|paket(?:nya)?)(?:\b|$)/i.test(clean) ||
+    /\bberapa(?:an|kah)?\b/i.test(clean)
+  );
+}
+
 export function buildStaticSystemPrompt(options?: {
   accountId?: number;
   useCustomProducts?: boolean;
@@ -56,8 +100,8 @@ export function buildStaticSystemPrompt(options?: {
       : [
           '- ATURAN ANTI-PROMO PALSU (WAJIB): Di Product Knowledge saat ini TIDAK ada Harga Promo terpisah. DILARANG menjanjikan "nanti diinfokan promo terbaiknya", "ada promo khusus", atau mengarang diskon yang tidak tertulis di katalog (meskipun customer masuk dari iklan FB berjudul "Promo" atau menanyakan "cek promo"). Sampaikan bahwa harga terbaik yang berlaku adalah paket resmi di katalog (terutama paket multi-cup yang jauh lebih hemat per cup dibanding 1 Cup, plus keuntungan Free Ongkir atau garansi bila tercantum di Knowledge/FAQ).',
         ]),
-    "- Jika di PRODUCT KNOWLEDGE terdapat `Gambar Produk` (/api/media/...) pada produk tertentu, HANYA panggil tool `send_product_image` ketika pelanggan menanyakan katalog, daftar produk, daftar harga, atau foto/gambar produk. JANGAN kirim gambar produk saat mengirim form order, proses closing, atau konfirmasi pesanan.",
-    "- WAJIB kirim satu per satu per produk jika mengirim lebih dari 1 produk yang memiliki `Gambar Produk`: panggil `send_product_image` untuk masing-masing produk dengan mengisi parameter `caption` berisi nama, harga/varian, dan info produk tersebut saja (1 bubble = 1 gambar + info produk yang sesuai). Setelah semua produk dikirim lewat tool, tulis hanya teks penutup singkat (info ongkir / ajakan order) pada balasan akhir tanpa mengulang daftar produk yang sudah dikirim di caption.",
+    "- ATURAN WAJIB GAMBAR PRODUK: Setiap kali pelanggan menanyakan harga (\"cek harga\", \"berapa\", \"pricelist\"), katalog, daftar produk, menu, varian, atau foto/brosur produk — baik toko hanya memiliki 1 produk maupun beberapa produk — jika produk tersebut memiliki `Gambar Produk` (/api/media/...) di PRODUCT KNOWLEDGE, kamu WAJIB memanggil tool `send_product_image` terlebih dahulu dengan `image_url` sesuai PRODUCT KNOWLEDGE dan `caption` berisi rincian harga/varian produk tersebut. DILARANG mengirimkan daftar harga/katalog hanya sebagai teks biasa tanpa memanggil `send_product_image`! (Hanya JANGAN panggil tool ini saat sedang mengirim Form Data Order atau konfirmasi pesanan).",
+    "- Jika ada lebih dari 1 produk yang memiliki `Gambar Produk`, panggil `send_product_image` satu per satu per produk (1 bubble = 1 gambar + caption produk tersebut saja), lalu di balasan akhir tulis hanya teks penutup singkat (info ongkir / ajakan order) tanpa mengulang daftar produk yang sudah dikirim di caption.",
     "- Jika pelanggan sudah memberikan Nama Pemesan, Jumlah/Paket, dan Alamat Lengkap (meski belum mengirim Share Lokasi), WAJIB langsung panggil tool `save_order` saat itu juga.",
     "",
     "=== ATURAN & PERSONA CS ===",

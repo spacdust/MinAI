@@ -25,6 +25,19 @@ Setiap bug yang sudah diperbaiki wajib dicatat menggunakan format berikut:
 
 ## Daftar Bug Teratasi
 
+### [BUG-067] Bot Mengirim Daftar Harga Tanpa Gambar Produk Saat Customer Ketik "Cek harga"
+- **Tanggal Ditemukan / Diperbaiki**: 2026-12-16
+- **Komponen**: `server/llm/promptBuilder`, `server/llm/tools`, `server/llm/deepseek`, `knowledge/system-rules`
+- **Tingkat Keparahan**: High
+- **Gejala (Symptom)**: Produk sudah memiliki `Gambar Produk` (`/api/media/...`), namun saat customer mengetik *"Cek harga"* AI membalas hanya dengan teks daftar harga tanpa mengirim gambar produk.
+- **Akar Masalah (Root Cause)**:
+  1. Instruksi di `promptBuilder.ts` memakai kata *"HANYA panggil tool..."* dan penekanan *"lebih dari 1 produk"* (juga di `tools.ts` dan `system-rules.md`), sehingga untuk toko 1 produk LLM kerap menganggap `send_product_image` opsional saat pertanyaan singkat *"Cek harga"*.
+  2. Tidak ada pengaman (*fallback*) deterministik apabila LLM lupa memanggil `send_product_image` saat menanyakan harga/katalog.
+- **Perbaikan (Fix)**:
+  - Mengubah instruksi `promptBuilder.ts` (`ATURAN WAJIB GAMBAR PRODUK`), deskripsi tool `send_product_image` di `tools.ts`, dan `knowledge/system-rules.md` agar wajib memanggil `send_product_image` untuk 1 produk maupun beberapa produk saat ada pertanyaan harga/katalog/foto.
+  - Menambahkan `extractCatalogProductImages()`, `isCatalogOrPriceInquiry()`, dan `selectFallbackCatalogImages()` (serta `loadPendingProductImage()` bersama) di `promptBuilder.ts`, `tools.ts`, dan `deepseek.ts` sehingga gambar produk yang belum terkirim di riwayat terbaru otomatis ikut dilampirkan dengan rapi (Bubble 1 = foto + daftar harga, Bubble 2 = penutup closing bila `ai_split_long_reply` aktif) tanpa mengirim ulang gambar yang sama atau menempel pada Form Order.
+- **Status**: Verified (terverifikasi typecheck + test batas di `boundary-invariants.test.mjs`)
+
 ### [BUG-066] Notifikasi Admin WA Terus Terkirim Saat Customer Chat Biasa Setelah Eskalasi / Order / Non-Teks
 - **Tanggal Ditemukan / Diperbaiki**: 2026-12-16
 - **Komponen**: `server/whatsapp/adminNotify`, `server/whatsapp/messageHandler`, `server/database/repos/messageRepo`

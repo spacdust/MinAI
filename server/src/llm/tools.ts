@@ -115,7 +115,7 @@ export const DEEPSEEK_TOOLS: ChatCompletionTool[] = [
     function: {
       name: "send_product_image",
       description:
-        "Kirim gambar produk dari PRODUCT KNOWLEDGE. Jika mengirim beberapa produk yang masing-masing punya Gambar Produk, panggil tool ini satu per satu per produk dan isi parameter caption dengan rincian produk tersebut agar setiap produk terkirim dalam 1 bubble (gambar + info masing-masing produk).",
+        "WAJIB panggil tool ini setiap kali pelanggan menanyakan harga, cek harga, katalog, daftar produk, menu, varian, atau foto produk yang memiliki Gambar Produk (/api/media/...) di PRODUCT KNOWLEDGE — berlaku baik toko punya 1 produk maupun beberapa produk. Bila ada lebih dari 1 produk, panggil satu per satu per produk dan isi caption khusus produk tersebut.",
       parameters: {
         type: "object",
         properties: {
@@ -140,6 +140,42 @@ export interface PendingProductImage {
   mediaUrl: string;
   mediaMime: string;
   caption?: string;
+}
+
+const PRODUCT_IMAGE_MIME_MAP: Record<string, string> = {
+  ".png": "image/png",
+  ".webp": "image/webp",
+  ".gif": "image/gif",
+  ".jpg": "image/jpeg",
+  ".jpeg": "image/jpeg",
+};
+
+export function loadPendingProductImage(
+  rawUrl: string,
+  caption?: string
+): { image?: PendingProductImage; error?: string } {
+  const cleanUrl = String(rawUrl ?? "").trim();
+  if (!cleanUrl.startsWith("/api/media/")) {
+    return { error: "URL gambar produk tidak valid" };
+  }
+  const fileName = path.basename(cleanUrl);
+  const filePath = path.join(getMediaDir(), fileName);
+  if (!fs.existsSync(filePath)) {
+    return { error: "File gambar produk tidak ditemukan" };
+  }
+  const buffer = fs.readFileSync(filePath);
+  const ext = path.extname(fileName).toLowerCase();
+  const mediaMime = PRODUCT_IMAGE_MIME_MAP[ext] ?? "image/jpeg";
+  const mediaUrl = `/api/media/${fileName}`;
+  const cleanCaption = caption?.trim() ?? "";
+  return {
+    image: {
+      buffer,
+      mediaUrl,
+      mediaMime,
+      ...(cleanCaption ? { caption: cleanCaption } : {}),
+    },
+  };
 }
 
 export async function executeToolCall(
@@ -336,44 +372,23 @@ export async function executeToolCall(
   }
 
   if (toolName === "send_product_image") {
-    const rawUrl = String(args.image_url ?? "").trim();
-    if (!rawUrl.startsWith("/api/media/")) {
-      return JSON.stringify({ ok: false, error: "URL gambar produk tidak valid" });
-    }
-    const fileName = path.basename(rawUrl);
-    const filePath = path.join(getMediaDir(), fileName);
-    if (!fs.existsSync(filePath)) {
-      return JSON.stringify({ ok: false, error: "File gambar produk tidak ditemukan" });
+    const rawCaption = typeof args.caption === "string" ? args.caption.trim() : "";
+    const caption =
+      rawCaption && !hasCorruptedLlmOutput(rawCaption) ? formatForWhatsApp(rawCaption) : "";
+    const loaded = loadPendingProductImage(String(args.image_url ?? ""), caption);
+    if (!loaded.image) {
+      return JSON.stringify({ ok: false, error: loaded.error ?? "Gambar produk tidak tersedia" });
     }
     if (getWaState(accountId).status !== "connected") {
       return JSON.stringify({ ok: false, error: "WhatsApp belum terhubung" });
     }
-
-    const buffer = fs.readFileSync(filePath);
-    const ext = path.extname(fileName).toLowerCase();
-    const mimeMap: Record<string, string> = {
-      ".png": "image/png",
-      ".webp": "image/webp",
-      ".gif": "image/gif",
-      ".jpg": "image/jpeg",
-      ".jpeg": "image/jpeg",
-    };
-    const mediaMime = mimeMap[ext] ?? "image/jpeg";
-    const mediaUrl = `/api/media/${fileName}`;
-    const rawCaption = typeof args.caption === "string" ? args.caption.trim() : "";
-    const caption =
-      rawCaption && !hasCorruptedLlmOutput(rawCaption) ? formatForWhatsApp(rawCaption) : "";
+    const { buffer, mediaUrl, mediaMime } = loaded.image;
 
     if (ctx.pendingImages) {
       if (!ctx.pendingImages.some((img) => img.mediaUrl === mediaUrl)) {
-        ctx.pendingImages.push({
-          buffer,
-          mediaUrl,
-          mediaMime,
-          ...(caption ? { caption } : {}),
-        });
+        ctx.pendingImages.push(loaded.image);
       }
-      logger.info({ leadId: ctx.lead.id, fileName, hasCaption: Boolean(caption) }, "Queued product image for reply");
+      logger.info({ leadId: ctx.lead.id, mediaUrl, hasCaption: Boolean(caption) }, "Queued product image for reply");
       return JSON.stringify({
         ok: true,
         queued: true,
@@ -395,7 +410,7 @@ export async function executeToolCall(
       mediaMime,
     });
     ctx.io.emit("chat:message", { accountId, leadId: ctx.lead.id, message: savedMsg });
-    logger.info({ leadId: ctx.lead.id, fileName }, "Sent product image via DeepSeek tool");
+    logger.info({ leadId: ctx.lead.id, mediaUrl }, "Sent product image via DeepSeek tool");
     return JSON.stringify({ ok: true, sent: true, image_url: mediaUrl });
   }
 
