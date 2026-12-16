@@ -98,11 +98,19 @@ export function formatCrmCountdown(
       return { text: "Ditunda ke Senin (Skip Minggu)", ready: false };
     }
   }
+  const MONTH_NAMES = ["Jan", "Feb", "Mar", "Apr", "Mei", "Jun", "Jul", "Agu", "Sep", "Okt", "Nov", "Des"];
+  const dueLocal = new Date(dueMs + tzMs);
+  const targetLabel = `${String(dueLocal.getUTCDate()).padStart(2, "0")} ${
+    MONTH_NAMES[dueLocal.getUTCMonth()]
+  }, ${String(dueLocal.getUTCHours()).padStart(2, "0")}:${String(dueLocal.getUTCMinutes()).padStart(2, "0")}`;
+
   const diffMs = dueMs - nowMs;
 
   if (diffMs <= 0) {
     return {
-      text: autoCrmEnabled ? "Siap kirim (menunggu jam aktif/antrean)" : "Siap kirim (CRM nonaktif)",
+      text: autoCrmEnabled
+        ? `Siap kirim • ${targetLabel} (menunggu antrean)`
+        : `Siap kirim • ${targetLabel} (CRM nonaktif)`,
       ready: true,
     };
   }
@@ -113,10 +121,10 @@ export function formatCrmCountdown(
   const mins = totalMins % 60;
 
   if (days > 0) {
-    return { text: `${days}h ${hours}j lagi`, ready: false };
+    return { text: `${targetLabel} (${days}h ${hours}j lagi)`, ready: false };
   }
   if (hours > 0) {
-    return { text: `${hours}j ${mins}m lagi`, ready: false };
+    return { text: `${targetLabel} (${hours}j ${mins}m lagi)`, ready: false };
   }
-  return { text: `${mins}m lagi`, ready: false };
+  return { text: `${targetLabel} (${mins}m lagi)`, ready: false };
 }

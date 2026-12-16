@@ -230,6 +230,8 @@ export function CrmPage({ onOpenInInbox }: { onOpenInInbox?: (leadId: number) =>
   const [selectedIds, setSelectedIds] = useState<number[]>([]);
   const [bulkStep, setBulkStep] = useState("1");
   const [applyingBulkStep, setApplyingBulkStep] = useState(false);
+  const [sendingBulkCrm, setSendingBulkCrm] = useState(false);
+  const [sendingCrmId, setSendingCrmId] = useState<number | null>(null);
   const [nowMs, setNowMs] = useState(() => Date.now());
 
   useEffect(() => {
@@ -956,7 +958,8 @@ export function CrmPage({ onOpenInInbox }: { onOpenInInbox?: (leadId: number) =>
                 <Button
                   type="button"
                   size="sm"
-                  disabled={applyingBulkStep}
+                  variant="outline"
+                  disabled={applyingBulkStep || sendingBulkCrm}
                   onClick={async () => {
                     setApplyingBulkStep(true);
                     try {
@@ -983,7 +986,50 @@ export function CrmPage({ onOpenInInbox }: { onOpenInInbox?: (leadId: number) =>
                   }}
                   className="h-8 text-xs"
                 >
-                  {applyingBulkStep ? "Menerapkan..." : "Terapkan Tahap"}
+                  {applyingBulkStep ? "Menyimpan..." : "Atur Tahap"}
+                </Button>
+                <Button
+                  type="button"
+                  size="sm"
+                  disabled={applyingBulkStep || sendingBulkCrm}
+                  onClick={async () => {
+                    setSendingBulkCrm(true);
+                    let okCount = 0;
+                    let lastErr: string | undefined;
+                    try {
+                      for (const id of selectedIds) {
+                        try {
+                          const res = await api.sendCrmContactNow(id);
+                          setContacts((prev) =>
+                            prev.map((item) => (item.id === id ? res.contact : item))
+                          );
+                          okCount++;
+                        } catch (err) {
+                          lastErr = err instanceof Error ? err.message : "Gagal mengirim";
+                        }
+                      }
+                      if (okCount > 0) {
+                        setSelectedIds([]);
+                        toast({
+                          type: "success",
+                          title: `${okCount} pesan CRM dikirim`,
+                        });
+                      }
+                      if (lastErr && okCount < selectedIds.length) {
+                        toast({
+                          type: "error",
+                          title: "Sebagian/semua gagal dikirim",
+                          description: lastErr,
+                        });
+                      }
+                    } finally {
+                      setSendingBulkCrm(false);
+                    }
+                  }}
+                  className="h-8 text-xs"
+                >
+                  <Send className="h-3.5 w-3.5" />
+                  {sendingBulkCrm ? "Mengirim..." : "Kirim Sekarang"}
                 </Button>
                 <Button
                   type="button"
@@ -1224,6 +1270,43 @@ export function CrmPage({ onOpenInInbox }: { onOpenInInbox?: (leadId: number) =>
                                     Chat
                                   </button>
                                 ) : null}
+                                {(c.crm_step ?? 0) < crmLayers.length && (
+                                  <button
+                                    type="button"
+                                    disabled={sendingCrmId === c.id}
+                                    title="Kirim pesan CRM layer saat ini sekarang"
+                                    onClick={async () => {
+                                      setSendingCrmId(c.id);
+                                      try {
+                                        const res = await api.sendCrmContactNow(c.id);
+                                        setContacts((prev) =>
+                                          prev.map((item) => (item.id === c.id ? res.contact : item))
+                                        );
+                                        toast({
+                                          type: "success",
+                                          title: "Pesan CRM dikirim",
+                                          description: `Terkirim ke ${displayName}.`,
+                                        });
+                                      } catch (err) {
+                                        toast({
+                                          type: "error",
+                                          title: "Gagal mengirim pesan CRM",
+                                          description: err instanceof Error ? err.message : undefined,
+                                        });
+                                      } finally {
+                                        setSendingCrmId(null);
+                                      }
+                                    }}
+                                    className="inline-flex h-8 items-center gap-1 rounded-lg border border-primary/40 bg-primary/10 px-2 text-xs font-medium text-primary hover:bg-primary/20 disabled:opacity-50"
+                                  >
+                                    {sendingCrmId === c.id ? (
+                                      <Loader2 className="h-3.5 w-3.5 animate-spin" />
+                                    ) : (
+                                      <Send className="h-3.5 w-3.5" />
+                                    )}
+                                    Kirim
+                                  </button>
+                                )}
                                 <button
                                   type="button"
                                   title={c.crm_enabled ? "Jeda CRM untuk kontak ini" : "Lanjutkan CRM untuk kontak ini"}
@@ -1311,6 +1394,42 @@ export function CrmPage({ onOpenInInbox }: { onOpenInInbox?: (leadId: number) =>
                               </p>
                             </div>
                           </div>
+                          {(c.crm_step ?? 0) < crmLayers.length && (
+                            <button
+                              type="button"
+                              disabled={sendingCrmId === c.id}
+                              onClick={async () => {
+                                setSendingCrmId(c.id);
+                                try {
+                                  const res = await api.sendCrmContactNow(c.id);
+                                  setContacts((prev) =>
+                                    prev.map((item) => (item.id === c.id ? res.contact : item))
+                                  );
+                                  toast({
+                                    type: "success",
+                                    title: "Pesan CRM dikirim",
+                                    description: `Terkirim ke ${displayName}.`,
+                                  });
+                                } catch (err) {
+                                  toast({
+                                    type: "error",
+                                    title: "Gagal mengirim pesan CRM",
+                                    description: err instanceof Error ? err.message : undefined,
+                                  });
+                                } finally {
+                                  setSendingCrmId(null);
+                                }
+                              }}
+                              className="inline-flex h-7 shrink-0 items-center gap-1 rounded-lg border border-primary/40 bg-primary/10 px-2 text-xs font-medium text-primary disabled:opacity-50"
+                            >
+                              {sendingCrmId === c.id ? (
+                                <Loader2 className="h-3 w-3 animate-spin" />
+                              ) : (
+                                <Send className="h-3 w-3" />
+                              )}
+                              Kirim
+                            </button>
+                          )}
                           <button
                             type="button"
                             onClick={async () => {
