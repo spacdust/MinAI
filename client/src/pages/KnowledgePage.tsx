@@ -169,6 +169,7 @@ export function KnowledgePage() {
   const [autoEscalateUnknown, setAutoEscalateUnknown] = useState(true);
   const [autoEscalateNonText, setAutoEscalateNonText] = useState(true);
   const [autoEscalateLocation, setAutoEscalateLocation] = useState(false);
+  const [aiSplitLongReply, setAiSplitLongReply] = useState(true);
   const [instructionsFreeTextMode, setInstructionsFreeTextMode] = useState(false);
   const [guidelineCards, setGuidelineCards] = useState<string[]>([]);
   const [pendingDeleteRuleIdx, setPendingDeleteRuleIdx] = useState<number | null>(null);
@@ -213,6 +214,7 @@ export function KnowledgePage() {
       setAutoEscalateUnknown(settings.auto_escalate_unknown !== "false");
       setAutoEscalateNonText(settings.auto_escalate_non_text !== "false");
       setAutoEscalateLocation(settings.auto_escalate_location === "true");
+      setAiSplitLongReply(settings.ai_split_long_reply !== "false");
     };
 
     const loadAll = () => {
@@ -1052,6 +1054,28 @@ export function KnowledgePage() {
                               title: val
                                 ? "No. WA otomatis diambil dari nomor customer"
                                 : "Bot akan menanyakan No. WA di format order",
+                            });
+                          });
+                        }}
+                      />
+                    </div>
+                    <div className="flex items-center justify-between gap-3 rounded-md border border-border p-3">
+                      <div>
+                        <p className="text-sm font-medium">Bagi Balasan Panjang Jadi 2 Bubble Rapi</p>
+                        <p className="text-xs text-muted-foreground">
+                          Jika balasan AI lebih dari 240 karakter, otomatis dipecah di batas paragraf/kalimat yang pas (Form Order tetap utuh dalam 1 bubble).
+                        </p>
+                      </div>
+                      <Switch
+                        checked={aiSplitLongReply}
+                        onCheckedChange={(val) => {
+                          setAiSplitLongReply(val);
+                          void api.updateSettings({ ai_split_long_reply: String(val) }).then(() => {
+                            toast({
+                              type: "info",
+                              title: val
+                                ? "Pemecahan balasan panjang jadi 2 bubble diaktifkan"
+                                : "Balasan AI dikirim dalam 1 bubble penuh",
                             });
                           });
                         }}

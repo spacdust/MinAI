@@ -53,6 +53,86 @@ export function formatForWhatsApp(text: string): string {
     .trim();
 }
 
+export function splitReplyIntoNaturalBubbles(
+  text: string,
+  maxBubbleChars = 240
+): string[] {
+  const clean = text.replace(/\r\n/g, "\n").trim();
+  if (!clean) return [];
+  if (clean.length <= maxBubbleChars) return [clean];
+
+  // Keep any Order Form block (CS : ... through Nama Pemesan / Alamat / Share Lokasi) intact inside ONE bubble
+  const formMatch = clean.match(
+    /(?:^|\n)(?=(?:\*?CS\s*:|Nama\s*Pemesan\s*:))/im
+  );
+  if (formMatch && formMatch.index !== undefined) {
+    const splitAt = formMatch.index;
+    const before = clean.slice(0, splitAt).trim();
+    const formBlock = clean.slice(splitAt).trim();
+    if (before.length >= 25 && formBlock.length >= 25) {
+      return [before, formBlock];
+    }
+    return [clean];
+  }
+
+  // Prefer splitting cleanly on a paragraph boundary (\n\n) closest to the midpoint
+  const paragraphs = clean
+    .split(/\n\s*\n+/)
+    .map((p) => p.trim())
+    .filter(Boolean);
+  if (paragraphs.length >= 2) {
+    const mid = clean.length / 2;
+    let bestIdx = -1;
+    let bestScore = Infinity;
+    for (let i = 1; i < paragraphs.length; i++) {
+      const left = paragraphs.slice(0, i).join("\n\n");
+      const right = paragraphs.slice(i).join("\n\n");
+      if (left.length < 35 || right.length < 35) continue;
+      const score = Math.abs(left.length - mid) + Math.abs(right.length - mid);
+      if (score < bestScore) {
+        bestScore = score;
+        bestIdx = i;
+      }
+    }
+    if (bestIdx > 0) {
+      return [
+        paragraphs.slice(0, bestIdx).join("\n\n"),
+        paragraphs.slice(bestIdx).join("\n\n"),
+      ];
+    }
+  }
+
+  // Fallback for a single long paragraph: split only at a clean sentence boundary
+  const sentenceRe = /(?<=[.!?])\s+(?=[^\s])/g;
+  const splitCandidates: number[] = [];
+  let m: RegExpExecArray | null;
+  while ((m = sentenceRe.exec(clean)) !== null) {
+    splitCandidates.push(m.index);
+  }
+  if (splitCandidates.length > 0) {
+    const mid = clean.length / 2;
+    let bestPos = -1;
+    let bestDist = Infinity;
+    for (const pos of splitCandidates) {
+      const left = clean.slice(0, pos).trim();
+      const right = clean.slice(pos).trim();
+      if (left.length < 40 || right.length < 40) continue;
+      // Avoid splitting inside an unclosed *bold* span
+      if ((left.match(/\*/g)?.length ?? 0) % 2 !== 0) continue;
+      const dist = Math.abs(left.length - mid);
+      if (dist < bestDist) {
+        bestDist = dist;
+        bestPos = pos;
+      }
+    }
+    if (bestPos > 0) {
+      return [clean.slice(0, bestPos).trim(), clean.slice(bestPos).trim()];
+    }
+  }
+
+  return [clean];
+}
+
 export interface ResolvedLlmConfig {
   apiKey: string;
   baseURL: string;
@@ -483,7 +563,7 @@ export async function testKnowledgeChat(
   userMessage: string,
   adTitle?: string,
   accountId = 1
-): Promise<{ reply: string; tokensUsed: number; model: string; truncated: boolean }> {
+): Promise<{ reply: string; bubbles?: string[]; tokensUsed: number; model: string; truncated: boolean }> {
   const { apiKey, baseURL, model } = resolveLlmConfig(undefined, accountId);
   if (!apiKey) {
     throw new Error("API Key belum diisi di Pengaturan atau .env");
@@ -619,9 +699,19 @@ export async function testKnowledgeChat(
     truncated = closing.truncated;
   }
 
+  const splitEnabled = settingsRepo.get("ai_split_long_reply", accountId) !== "false";
+  const replyBubbles =
+    finalReply.trim() && splitEnabled
+      ? splitReplyIntoNaturalBubbles(finalReply)
+      : finalReply.trim()
+        ? [finalReply.trim()]
+        : [];
+  const formattedFinal =
+    replyBubbles.length > 1 ? replyBubbles.join("\n\n---\n\n") : finalReply;
+
   const combinedParts = [
     ...simulatedCaptions,
-    finalReply,
+    formattedFinal,
     ...(simulatedActions.length > 0 && !finalReply
       ? [`[Simulasi Tool: ${simulatedActions.join(", ")}]`]
       : []),
@@ -629,6 +719,7 @@ export async function testKnowledgeChat(
 
   return {
     reply: combinedParts.join("\n\n"),
+    bubbles: [...simulatedCaptions, ...replyBubbles],
     tokensUsed: totalTokens,
     model,
     truncated,
@@ -813,17 +904,24 @@ export async function processCustomerMessage(
         }
 
         if (finalReply.trim()) {
-          const waMessageId = await sendWhatsAppText(payload.jid, finalReply, true, accountId);
-          const savedReply = messageRepo.create({
-            accountId,
-            leadId: lead.id,
-            waMessageId,
-            senderType: "bot",
-            messageType: "text",
-            content: finalReply,
-            tokensUsed: totalTokens,
-          });
-          io.emit("chat:message", { accountId, leadId: lead.id, message: savedReply });
+          const splitEnabled = settingsRepo.get("ai_split_long_reply", accountId) !== "false";
+          const replyBubbles = splitEnabled
+            ? splitReplyIntoNaturalBubbles(finalReply)
+            : [finalReply.trim()];
+          for (let bIdx = 0; bIdx < replyBubbles.length; bIdx++) {
+            const bubbleText = replyBubbles[bIdx];
+            const waMessageId = await sendWhatsAppText(payload.jid, bubbleText, true, accountId);
+            const savedReply = messageRepo.create({
+              accountId,
+              leadId: lead.id,
+              waMessageId,
+              senderType: "bot",
+              messageType: "text",
+              content: bubbleText,
+              tokensUsed: bIdx === 0 ? totalTokens : undefined,
+            });
+            io.emit("chat:message", { accountId, leadId: lead.id, message: savedReply });
+          }
         }
       } else {
         const firstImg = pendingImages[0];
@@ -862,17 +960,24 @@ export async function processCustomerMessage(
         }
       }
     } else {
-      const waMessageId = await sendWhatsAppText(payload.jid, finalReply, true, accountId);
-      const savedReply = messageRepo.create({
-        accountId,
-        leadId: lead.id,
-        waMessageId,
-        senderType: "bot",
-        messageType: "text",
-        content: finalReply,
-        tokensUsed: totalTokens,
-      });
-      io.emit("chat:message", { accountId, leadId: lead.id, message: savedReply });
+      const splitEnabled = settingsRepo.get("ai_split_long_reply", accountId) !== "false";
+      const replyBubbles = splitEnabled
+        ? splitReplyIntoNaturalBubbles(finalReply)
+        : [finalReply.trim()];
+      for (let bIdx = 0; bIdx < replyBubbles.length; bIdx++) {
+        const bubbleText = replyBubbles[bIdx];
+        const waMessageId = await sendWhatsAppText(payload.jid, bubbleText, true, accountId);
+        const savedReply = messageRepo.create({
+          accountId,
+          leadId: lead.id,
+          waMessageId,
+          senderType: "bot",
+          messageType: "text",
+          content: bubbleText,
+          tokensUsed: bIdx === 0 ? totalTokens : undefined,
+        });
+        io.emit("chat:message", { accountId, leadId: lead.id, message: savedReply });
+      }
     }
     logger.info(
       { leadId: lead.id, model, tokensUsed: totalTokens },

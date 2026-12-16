@@ -1504,4 +1504,54 @@ describe("MinAI Boundary & Invariant Test Suite (BUG-001 to BUG-056)", () => {
       }
     }
   });
+
+  it("splits long AI replies cleanly into <=2 natural bubbles while keeping Order Forms intact & includes anti-fake-promo guardrails", async () => {
+    const { splitReplyIntoNaturalBubbles } = await import("../dist/llm/deepseek.js");
+    const { buildStaticSystemPrompt } = await import("../dist/llm/promptBuilder.js");
+
+    // 1. Short reply stays 1 bubble
+    assert.deepEqual(
+      splitReplyIntoNaturalBubbles("Halo Kak 😊 Paket 2 Cup Rp 197.000 free ongkir Jabodetabek ya."),
+      ["Halo Kak 😊 Paket 2 Cup Rp 197.000 free ongkir Jabodetabek ya."]
+    );
+
+    // 2. Long reply with Order Form keeps the entire CS : Anin ... Share Lokasi block intact in bubble 2
+    const introAndForm =
+      "Siap Kak Budi 😊 Paket 2 Cup hematnya sudah Anin siapkan ya, tinggal lengkapi data berikut ini:\n\nCS : Anin\n\nNama Pemesan :\nPembayaran : Transfer atau COD (pilih salah satu)\nJumlah Cup : 2 Cup (197)\nNo. Wa : 6281234567890\nAlamat Lengkap :\n\nTolong kirim Share Lokasi agar mempercepat pengiriman ya ka 😊🙏🏻";
+    const formBubbles = splitReplyIntoNaturalBubbles(introAndForm);
+    assert.equal(formBubbles.length, 2);
+    assert.equal(formBubbles[1].startsWith("CS : Anin"), true);
+    assert.equal(formBubbles[1].includes("Alamat Lengkap :"), true);
+    assert.equal(formBubbles[1].includes("Tolong kirim Share Lokasi"), true);
+
+    // 3. Long 2-paragraph non-form reply splits cleanly at paragraph boundary without breaking *bold*
+    const twoPara =
+      "Wah maaf banget ya kak atas pengalaman kemarin 🙏🏻 Untuk sekarang pembelian via online dikirim same-day dari gudang terdekat.\n\nTenang kak, ada *garansi penggantian* kalau hambar/asam 😊 Mau Anin proses paket 2 Cup (Rp 197.000) yang lebih hemat dan free ongkir sekarang?";
+    const paraBubbles = splitReplyIntoNaturalBubbles(twoPara);
+    assert.equal(paraBubbles.length, 2);
+    assert.equal(paraBubbles[0].includes("gudang terdekat."), true);
+    assert.equal(paraBubbles[1].includes("*garansi penggantian*"), true);
+
+    // 4. Single long paragraph splits only at sentence boundary, never inside Rp 127.000
+    const singleLong =
+      "Durian kupas Montong kami berdaging tebal, manis legit, dan siap santap langsung dari kemasan cup 500g. Harga paket 1 Cup Rp 127.000 atau pilih paket 2 Cup Rp 197.000 yang jauh lebih hemat per cup plus *FREE ONGKIR* se-Jabodetabek! Mau coba yang 2 Cup hari ini kak?";
+    const sentBubbles = splitReplyIntoNaturalBubbles(singleLong);
+    assert.equal(sentBubbles.length, 2);
+    assert.equal(sentBubbles[0].endsWith("."), true);
+    assert.equal(sentBubbles[1].includes("Rp 127.000"), true);
+
+    // 5. buildStaticSystemPrompt includes strict form, concise closing, and anti-fake-promo rules when no Harga Promo
+    const sysNoPromo = buildStaticSystemPrompt({ accountId: 1 });
+    assert.equal(sysNoPromo.includes("ATURAN FORMAT FORM ORDER"), true);
+    assert.equal(sysNoPromo.includes("ATURAN BALASAN SINGKAT, HALUS, & CLOSING EFEKTIF"), true);
+    assert.equal(sysNoPromo.includes("ATURAN ANTI-PROMO PALSU"), true);
+
+    // 6. When Harga Promo IS configured in custom products, ATURAN ANTI-PROMO PALSU is omitted
+    const sysWithPromo = buildStaticSystemPrompt({
+      accountId: 1,
+      useCustomProducts: true,
+      customProductsMarkdown: "### 1. Montong\n- Paket 1 Cup | Harga Normal: Rp 127.000 | Harga Promo: Rp 99.000",
+    });
+    assert.equal(sysWithPromo.includes("ATURAN ANTI-PROMO PALSU"), false);
+  });
 });
