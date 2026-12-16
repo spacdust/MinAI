@@ -13,6 +13,7 @@ import {
   FileText,
   Forward,
   ImagePlus,
+  Loader2,
   MailOpen,
   MessageSquare,
   MoreVertical,
@@ -30,6 +31,7 @@ import {
   Search,
   Send,
   SmilePlus,
+  Sparkles,
   Tag,
   Trash2,
   User,
@@ -140,6 +142,8 @@ export function InboxPage({
     setInChatSearchOpen(false);
     setInChatSearchQuery("");
     setInChatMatchIdx(0);
+    setDraftingAi(false);
+    draftingLeadIdRef.current = null;
   }, [selectedLeadId]);
   const [statusFilter, setStatusFilter] = useState<LeadStatus | "ALL">("ALL");
   const [statusFilterDropdownOpen, setStatusFilterDropdownOpen] = useState(false);
@@ -181,6 +185,8 @@ export function InboxPage({
   const [forwardingCourier, setForwardingCourier] = useState(false);
   const [confirmResumeAi, setConfirmResumeAi] = useState(false);
   const [sending, setSending] = useState(false);
+  const [draftingAi, setDraftingAi] = useState(false);
+  const draftingLeadIdRef = useRef<number | null>(null);
 
   const [editingName, setEditingName] = useState(false);
   const [nameDraft, setNameDraft] = useState("");
@@ -1022,6 +1028,47 @@ export function InboxPage({
       });
     } finally {
       setSending(false);
+    }
+  };
+
+  const handleGenerateAiDraft = async () => {
+    if (!selectedLead || draftingAi || sending) return;
+    const targetLeadId = selectedLead.id;
+    const rawDraft = replyText.trim();
+    const draftInstruction = rawDraft && rawDraft !== "/" ? rawDraft : undefined;
+    setDraftingAi(true);
+    draftingLeadIdRef.current = targetLeadId;
+    try {
+      const res = await api.draftAdminReply(targetLeadId, {
+        draftInstruction,
+        replyToMessageId: replyToMessage?.id ?? null,
+      });
+      if (draftingLeadIdRef.current !== targetLeadId) return;
+      setSlashDismissed(true);
+      setReplyText(res.draft);
+      toast({
+        type: "success",
+        title: res.mode === "rewrite" ? "Balasan dirapikan AI" : "Saran balasan AI siap",
+        description: "Silakan cek atau edit dulu sebelum menekan Kirim.",
+      });
+      requestAnimationFrame(() => {
+        const el = replyInputRef.current;
+        if (!el) return;
+        el.focus();
+        el.setSelectionRange(res.draft.length, res.draft.length);
+      });
+    } catch (err) {
+      if (draftingLeadIdRef.current !== targetLeadId) return;
+      toast({
+        type: "error",
+        title: "Gagal membuat saran AI",
+        description: err instanceof Error ? err.message : undefined,
+      });
+    } finally {
+      if (draftingLeadIdRef.current === targetLeadId) {
+        setDraftingAi(false);
+        draftingLeadIdRef.current = null;
+      }
     }
   };
 
@@ -2695,7 +2742,7 @@ export function InboxPage({
 
             <form
               onSubmit={handleSendReply}
-              className="relative z-30 flex items-end gap-2 border-t border-border bg-card p-3"
+              className="relative z-30 flex items-end gap-1.5 border-t border-border bg-card p-2.5 sm:gap-2 sm:p-3"
             >
               <QuickRepliesPopover
                 templates={quickReplies}
@@ -2756,8 +2803,9 @@ export function InboxPage({
                 type="button"
                 variant="outline"
                 size="icon"
+                className="shrink-0"
                 title="Balasan Cepat (ketik / di kolom pesan)"
-                disabled={sending}
+                disabled={sending || draftingAi}
                 onClick={() => {
                   setSlashDismissed(false);
                   if (!replyText.startsWith("/")) {
@@ -2767,6 +2815,26 @@ export function InboxPage({
                 }}
               >
                 <Zap className="h-4 w-4 text-amber-500" />
+              </Button>
+              <Button
+                type="button"
+                variant="outline"
+                size="icon"
+                className="shrink-0"
+                aria-label="Saran balasan AI"
+                title={
+                  replyText.trim() && replyText.trim() !== "/"
+                    ? "Rapikan teks jadi balasan AI sesuai konteks chat"
+                    : "Isi otomatis saran balasan AI sesuai konteks chat"
+                }
+                disabled={sending || draftingAi}
+                onClick={() => void handleGenerateAiDraft()}
+              >
+                {draftingAi ? (
+                  <Loader2 className="h-4 w-4 animate-spin text-emerald-600 dark:text-emerald-400" />
+                ) : (
+                  <Sparkles className="h-4 w-4 text-emerald-600 dark:text-emerald-400" />
+                )}
               </Button>
               <EmojiPickerPopover
                 disabled={sending}
@@ -2849,11 +2917,15 @@ export function InboxPage({
                     }
                   }
                 }}
-                placeholder="Ketik pesan (Enter kirim, Shift+Enter baris baru, / balasan cepat)..."
-                disabled={sending}
-                className="max-h-32 min-h-[38px] flex-1 resize-none rounded-md border border-input bg-background px-3 py-2 text-sm leading-snug outline-none placeholder:text-muted-foreground focus-visible:ring-1 focus-visible:ring-ring disabled:opacity-50"
+                placeholder={
+                  draftingAi
+                    ? "Menyusun saran balasan AI..."
+                    : "Ketik pesan (Enter kirim, Shift+Enter baris baru, / balasan cepat)..."
+                }
+                disabled={sending || draftingAi}
+                className="max-h-32 min-h-[38px] min-w-0 flex-1 resize-none rounded-md border border-input bg-background px-3 py-2 text-sm leading-snug outline-none placeholder:text-muted-foreground focus-visible:ring-1 focus-visible:ring-ring disabled:opacity-50"
               />
-              <Button type="submit" disabled={sending || !replyText.trim()}>
+              <Button type="submit" className="shrink-0" disabled={sending || draftingAi || !replyText.trim()}>
                 <Send className="h-4 w-4" />
                 Kirim
               </Button>

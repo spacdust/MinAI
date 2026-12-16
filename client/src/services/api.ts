@@ -315,6 +315,20 @@ export const api = {
         ...(replyToMessageId ? { replyToMessageId } : {}),
       }),
     }),
+  draftAdminReply: (
+    leadId: number,
+    payload?: { draftInstruction?: string; replyToMessageId?: number | null }
+  ) =>
+    requestJson<{ ok: boolean; draft: string; tokensUsed: number; mode: "reply" | "rewrite" }>(
+      withAccountQuery(`/api/leads/${leadId}/draft-reply`),
+      {
+        method: "POST",
+        body: JSON.stringify({
+          ...(payload?.draftInstruction ? { draftInstruction: payload.draftInstruction } : {}),
+          ...(payload?.replyToMessageId ? { replyToMessageId: payload.replyToMessageId } : {}),
+        }),
+      }
+    ),
   sendAdminImage: async (
     leadId: number,
     file: File,

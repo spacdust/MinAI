@@ -1240,3 +1240,86 @@ export async function generateCrmMessage(
     tokensUsed: result.tokensUsed,
   };
 }
+
+export function buildInboxReplyDraftMessages(params: {
+  lead: Lead;
+  recentMessages: Message[];
+  instructionDraft?: string;
+  quotedContent?: string;
+}): { messages: ChatCompletionMessageParam[]; mode: "reply" | "rewrite" } {
+  const cleanInstruction = (params.instructionDraft ?? "").trim();
+  const cleanQuoted = (params.quotedContent ?? "").trim();
+  const mode: "reply" | "rewrite" =
+    cleanInstruction && cleanInstruction !== "/" ? "rewrite" : "reply";
+
+  const baseMessages = buildDeepSeekMessages(params.lead, params.recentMessages, "");
+  const taskLines = [
+    "=== TUGAS ASISTEN ADMIN: DRAFT BALASAN CHAT KOTAK MASUK ===",
+    "Kamu sedang membuat DRAFT balasan yang akan masuk ke kolom ketik admin (TIDAK langsung dikirim ke pelanggan dan TIDAK memanggil tool).",
+    "Hasil akhir harus berupa 1 pesan WhatsApp siap kirim yang langsung menjawab konteks chat pelanggan dengan bahasa ramah-hangat sesuai gaya CS toko, ringkas (1-3 kalimat kecuali mengirim Format Data Order), dan halus mengarahkan ke closing.",
+    "Jangan menulis penjelasan meta, jangan awali dengan label seperti 'Draft:' atau '[Admin]:', dan jangan gunakan tanda **dua bintang**.",
+  ];
+
+  if (cleanQuoted) {
+    taskLines.push(`Admin sedang membalas pesan spesifik ini: "${cleanQuoted}".`);
+  }
+
+  if (mode === "rewrite") {
+    taskLines.push(
+      `Admin menulis poin/catatan kasar di kolom ketik: "${cleanInstruction}".`,
+      "Rapikan dan susun poin dari admin tersebut menjadi 1 balasan CS WhatsApp yang lembut, sopan, nyambung dengan konteks chat terakhir, dan tetap patuh pada fakta harga/garansi di Knowledge (tanpa mengarang promo)."
+    );
+  } else {
+    taskLines.push(
+      "Kolom ketik admin masih kosong. Buatkan 1 saran balasan yang paling pas menanggapi pesan terakhir pelanggan di riwayat chat di atas sesuai Knowledge/FAQ."
+    );
+  }
+
+  return {
+    mode,
+    messages: [...baseMessages, { role: "system", content: taskLines.join("\n") }],
+  };
+}
+
+export async function generateInboxReplyDraft(
+  lead: Lead,
+  options?: { instructionDraft?: string; quotedContent?: string }
+): Promise<{ draft: string; tokensUsed: number; mode: "reply" | "rewrite" }> {
+  const accountId = lead.account_id ?? 1;
+  const { apiKey, baseURL, model } = resolveLlmConfig(undefined, accountId);
+  if (!apiKey) {
+    throw new Error("API Key LLM belum diisi di Pengaturan atau .env");
+  }
+
+  const client = createLlmClient(apiKey, baseURL);
+  const llmParams = settingsRepo.getLlmParams(accountId);
+  const recentMessages = messageRepo.getRecentForContext(lead.id, llmParams.contextMessages);
+  const { messages, mode } = buildInboxReplyDraftMessages({
+    lead,
+    recentMessages,
+    instructionDraft: options?.instructionDraft,
+    quotedContent: options?.quotedContent,
+  });
+
+  const result = await completeTextWithGuard(
+    client,
+    {
+      model,
+      messages,
+      temperature: llmParams.temperature,
+      max_tokens: llmParams.maxTokens,
+    },
+    "high"
+  );
+
+  const draft = result.text.trim();
+  if (!draft) {
+    throw new Error("AI tidak menghasilkan saran balasan. Silakan coba lagi.");
+  }
+
+  return {
+    draft,
+    tokensUsed: result.tokensUsed,
+    mode,
+  };
+}

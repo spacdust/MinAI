@@ -21,6 +21,7 @@
 
 ### 3. Kotak Masuk Real-Time
 - Membalas chat langsung dari browser dengan dukungan teks, gambar (*drag & drop* atau *paste*), video, audio/voice note, dokumen, stiker, pembatas tanggal ala WhatsApp, serta notifikasi panggilan masuk.
+- Dilengkapi **Balasan Cepat (`/`)** dan **Saran Balasan AI (`✨`)** untuk mengisi otomatis draft balasan sesuai konteks chat maupun merapikan poin ketikan admin ke gaya bahasa CS sebelum dikirim.
 - Filter cepat berdasarkan status (`Butuh Admin`, `CRM Butuh Admin`, `AI`, `Dijeda`, `Follow-Up`, `CRM`, `Iklan FB`) dan label WhatsApp.
 - Jika admin membalas langsung dari HP, mode AI otomatis dijeda agar balasan manusia dan bot tidak bertabrakan.
 

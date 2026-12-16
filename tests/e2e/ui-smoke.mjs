@@ -97,15 +97,18 @@ describe("MinAI Browser UI E2E Smoke Suite (Playwright)", () => {
     await page.goto(`${baseUrl}/#inbox`, { waitUntil: "networkidle" });
     await page.waitForSelector("textarea");
 
-    // 1. Verify no outer vertical scrollbar on Kotak Masuk
+    // 1. Verify no outer vertical/horizontal overflow on Kotak Masuk & AI Draft button renders
+    await page.getByRole("button", { name: "Saran balasan AI" }).waitFor({ state: "visible" });
     const overflowCheck = await page.evaluate(() => {
       const main = document.querySelector("main");
       return {
         docOverflow: document.documentElement.scrollHeight > window.innerHeight + 2,
+        docHorizOverflow: document.documentElement.scrollWidth > window.innerWidth + 2,
         mainOverflow: main ? main.scrollHeight > main.clientHeight + 2 : false,
       };
     });
     assert.equal(overflowCheck.docOverflow, false, "Document must not overflow vertically on Inbox");
+    assert.equal(overflowCheck.docHorizOverflow, false, "Document must not overflow horizontally on Inbox");
     assert.equal(overflowCheck.mainOverflow, false, "<main> must not overflow vertically on Inbox");
 
     // 2. Verify "/" Quick Replies popover renders with opaque background

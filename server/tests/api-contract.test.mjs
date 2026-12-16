@@ -13,6 +13,8 @@ describe("MinAI HTTP API & Socket.IO Contract Suite", () => {
   let dbMod;
   let leadRepo;
   let messageRepo;
+  let settingsRepo;
+  let envObj;
   let server;
   let baseUrl;
   const emittedEvents = [];
@@ -23,6 +25,8 @@ describe("MinAI HTTP API & Socket.IO Contract Suite", () => {
     const repos = await import("../dist/database/repositories.js");
     leadRepo = repos.leadRepo;
     messageRepo = repos.messageRepo;
+    settingsRepo = repos.settingsRepo;
+    envObj = (await import("../dist/config/env.js")).env;
 
     const express = (await import("express")).default;
     const { createApiRouter } = await import("../dist/api/routes.js");
@@ -237,5 +241,46 @@ describe("MinAI HTTP API & Socket.IO Contract Suite", () => {
     assert.equal(res2.status, 200);
     const body2 = await res2.json();
     assert.equal(body2.lead.followup_paused, 0);
+  });
+
+  it("validates POST /api/leads/:id/draft-reply (404 missing/cross-account & 400 missing LLM key)", async () => {
+    const resMissing = await fetch(`${baseUrl}/api/leads/999999/draft-reply`, {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({}),
+    });
+    assert.equal(resMissing.status, 404);
+
+    const lead = leadRepo.upsertFromIncoming({
+      accountId: 1,
+      jid: "628777000777@s.whatsapp.net",
+      phone: "628777000777",
+      pushName: "Draft Reply Test",
+    });
+
+    const resCrossAccount = await fetch(`${baseUrl}/api/leads/${lead.id}/draft-reply?accountId=2`, {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({}),
+    });
+    assert.equal(resCrossAccount.status, 404);
+
+    const prevKey = settingsRepo.get("llm_api_key", 1);
+    const prevEnvKey = envObj.deepseekApiKey;
+    settingsRepo.set("llm_api_key", "", 1);
+    envObj.deepseekApiKey = "";
+    try {
+      const resNoKey = await fetch(`${baseUrl}/api/leads/${lead.id}/draft-reply?accountId=1`, {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ draftInstruction: "bilang ongkir gratis" }),
+      });
+      assert.equal(resNoKey.status, 400);
+    } finally {
+      if (prevKey !== undefined) {
+        settingsRepo.set("llm_api_key", prevKey, 1);
+      }
+      envObj.deepseekApiKey = prevEnvKey;
+    }
   });
 });

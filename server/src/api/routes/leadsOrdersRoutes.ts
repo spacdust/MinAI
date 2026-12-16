@@ -29,6 +29,7 @@ import {
   sendTextToCourierGroup,
 } from "../../whatsapp/courierGroup.js";
 import { syncManualOrderAndNameFromText } from "../../whatsapp/manualOrderParser.js";
+import { generateInboxReplyDraft } from "../../llm/deepseek.js";
 import { saveOutgoingMediaBuffer } from "../../whatsapp/media.js";
 import { parseAccountId, uploadImage } from "./helpers.js";
 
@@ -597,6 +598,50 @@ export function registerLeadsOrdersRoutes(apiRouter: Router, io: SocketIOServer)
     } catch (err) {
       res.status(500).json({
         error: err instanceof Error ? err.message : "Gagal mengirim pesan WhatsApp",
+      });
+    }
+  });
+
+  apiRouter.post("/leads/:id/draft-reply", async (req, res) => {
+    const leadId = Number(req.params.id);
+    const lead = Number.isInteger(leadId) && leadId > 0 ? leadRepo.findById(leadId) : undefined;
+    if (!lead) {
+      res.status(404).json({ error: "Lead tidak ditemukan" });
+      return;
+    }
+
+    const explicitAccountId = (req.query as Record<string, unknown>)?.accountId ?? (req.body as Record<string, unknown>)?.accountId;
+    if (explicitAccountId !== undefined && parseAccountId(req) !== (lead.account_id ?? 1)) {
+      res.status(404).json({ error: "Lead tidak ditemukan" });
+      return;
+    }
+
+    const { draftInstruction, replyToMessageId } = (req.body ?? {}) as {
+      draftInstruction?: string;
+      replyToMessageId?: number;
+    };
+    const accountId = lead.account_id ?? 1;
+    const customerLabel = lead.custom_name || lead.push_name || lead.phone;
+    const quotedTarget = resolveQuotedTarget(lead.id, customerLabel, replyToMessageId);
+
+    try {
+      const result = await generateInboxReplyDraft(lead, {
+        instructionDraft: typeof draftInstruction === "string" ? draftInstruction : undefined,
+        quotedContent: quotedTarget?.content,
+      });
+      logActivity({
+        accountId,
+        actor: "admin",
+        category: "chat",
+        action: "ai_draft_reply",
+        summary: `Admin membuat draft balasan AI (${result.mode}) untuk ${customerLabel} (${result.tokensUsed} token)`,
+        target: lead.phone,
+        detail: result.draft.slice(0, 120),
+      });
+      res.json({ ok: true, ...result });
+    } catch (err) {
+      res.status(400).json({
+        error: err instanceof Error ? err.message : "Gagal membuat saran balasan AI",
       });
     }
   });

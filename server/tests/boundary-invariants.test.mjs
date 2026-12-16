@@ -1652,4 +1652,40 @@ describe("MinAI Boundary & Invariant Test Suite (BUG-001 to BUG-056)", () => {
     });
     assert.equal(alreadyQueued.length, 0);
   });
+
+  it("builds Inbox AI Copilot draft prompts cleanly for both empty-input reply & admin-note rewrite modes", async () => {
+    const { buildInboxReplyDraftMessages } = await import("../dist/llm/deepseek.js");
+    const sampleLead = leadRepo.upsertFromIncoming({
+      accountId: 1,
+      jid: "628777000888@s.whatsapp.net",
+      phone: "628777000888",
+      pushName: "Copilot Draft User",
+    });
+
+    const emptyMode = buildInboxReplyDraftMessages({
+      lead: sampleLead,
+      recentMessages: [],
+      instructionDraft: "",
+    });
+    assert.equal(emptyMode.mode, "reply");
+    assert.equal(String(emptyMode.messages[emptyMode.messages.length - 1].content).includes("Kolom ketik admin masih kosong"), true);
+
+    const slashMode = buildInboxReplyDraftMessages({
+      lead: sampleLead,
+      recentMessages: [],
+      instructionDraft: "/",
+    });
+    assert.equal(slashMode.mode, "reply");
+
+    const rewriteMode = buildInboxReplyDraftMessages({
+      lead: sampleLead,
+      recentMessages: [],
+      instructionDraft: "bilang harga 1 cup 127rb skrg kak",
+      quotedContent: "Kok kemarin 125rb?",
+    });
+    assert.equal(rewriteMode.mode, "rewrite");
+    const sysTail = String(rewriteMode.messages[rewriteMode.messages.length - 1].content);
+    assert.equal(sysTail.includes("bilang harga 1 cup 127rb skrg kak"), true);
+    assert.equal(sysTail.includes("Kok kemarin 125rb?"), true);
+  });
 });
