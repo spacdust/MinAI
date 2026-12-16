@@ -748,6 +748,7 @@ export async function startWhatsApp(
             void applyAutoLabelRules(lead.id, "on_label_assigned", { labelName: addedLabel.name });
           }
         } else {
+          const cleanLeadPhone = lead.phone.replace(/\D/g, "");
           const removeKeys = Array.from(
             new Set(
               [
@@ -755,6 +756,10 @@ export async function startWhatsApp(
                 lead.jid,
                 normalizeDeviceJid(lead.jid),
                 lead.phone,
+                cleanLeadPhone,
+                cleanLeadPhone.length >= 7 ? `${cleanLeadPhone}@s.whatsapp.net` : "",
+                ...labelRepo.getLeadLids(accountId, lead.id),
+                ...(rt.knownLidsByLeadId.get(lead.id) ?? []),
               ].filter(Boolean)
             )
           );

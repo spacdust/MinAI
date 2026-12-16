@@ -241,6 +241,11 @@ export function registerWaHistorySyncHandlers(
               if (op.type === "add") {
                 labelRepo.attachToLead(lead.id, op.labelId, accountId);
               } else {
+                labelRepo.removeChatLabelMapping(
+                  accountId,
+                  [lead.jid, lead.phone, ...labelRepo.getLeadLids(accountId, lead.id)],
+                  op.labelId
+                );
                 labelRepo.detachFromLead(lead.id, op.labelId, accountId);
               }
             }

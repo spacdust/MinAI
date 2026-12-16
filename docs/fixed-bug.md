@@ -25,6 +25,15 @@ Setiap bug yang sudah diperbaiki wajib dicatat menggunakan format berikut:
 
 ## Daftar Bug Teratasi
 
+### [BUG-065] Label WA yang Sudah Dilepas di HP Utama / Aplikasi Muncul Lagi via Sisa `@lid` di `wa_chat_labels`
+- **Tanggal Ditemukan / Diperbaiki**: 2026-12-16
+- **Komponen**: `server/whatsapp/client`, `server/whatsapp/waLabels`, `server/whatsapp/waHistorySync`
+- **Tingkat Keparahan**: High
+- **Gejala (Symptom)**: Label WA (mis. `Cr`, `RO 1`, `RO 2`) yang sudah dilepas di HP utama dan lewat aplikasi muncul kembali di kontak pelanggan.
+- **Akar Masalah (Root Cause)**: Saat event `labels.association` (`type === "remove"`) diterima di `client.ts:751` atau dari `pendingLabelAssocs` di `waHistorySync.ts:244`, penghapusan `wa_chat_labels` belum menyertakan semua `@lid` milik lead (`labelRepo.getLeadLids()` & `rt.knownLidsByLeadId`) dan `cleanLeadPhone`, sehingga baris `wa_chat_labels` ber-`@lid` tetap tersisa dan langsung dipasang ulang ke `lead_labels` oleh `sweepPendingChatLabelsForAccount()` / `syncLabelsForLead()`. Selain itu, `syncAssignChatLabel()` di `waLabels.ts` belum selalu menyertakan `leadInitial.jid` dan lookup `getLIDForPN` dari nomor HP bersih.
+- **Perbaikan (Fix)**: Menyertakan `labelRepo.getLeadLids()`, `rt.knownLidsByLeadId`, dan `cleanLeadPhone` di `removeKeys` pada `client.ts:751-766`, memanggil `removeChatLabelMapping()` pada `op.type === "remove"` di `waHistorySync.ts:244`, serta melengkapi lookup `@lid` di `waLabels.ts:206-243`.
+- **Status**: Resolved / Verified
+
 ### [BUG-064] Bot Mengirim Token Kontrol LLM (`begin_of_sentence`) & Halusinasi Kode Python ke Pelanggan
 - **Tanggal Ditemukan / Diperbaiki**: 2026-12-16
 - **Komponen**: `server/llm/deepseek`

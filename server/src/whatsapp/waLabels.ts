@@ -203,6 +203,7 @@ export async function syncAssignChatLabel(
     chatKeysSet.add(k.replace(/:\d+@/, "@"));
   };
   addKey(jid);
+  addKey(leadInitial?.jid);
   const knownLids = rt.knownLidsByLeadId.get(leadId);
   if (knownLids) {
     for (const knownLid of knownLids) {
@@ -231,6 +232,10 @@ export async function syncAssignChatLabel(
           const pnDigits = pn.split("@")[0]?.replace(/\D/g, "");
           if (pnDigits && pnDigits.length >= 7) chatKeysSet.add(pnDigits);
         }
+      }
+      if (cleanPhone.length >= 7) {
+        const lidFromPhone = await lidMap.getLIDForPN(`${cleanPhone}@s.whatsapp.net`);
+        addKey(lidFromPhone);
       }
     } catch {
       // ignore
