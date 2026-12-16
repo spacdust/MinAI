@@ -1057,7 +1057,7 @@ export function InboxPage({
       {/* Left: Lead List */}
       <div
         className={cn(
-          "w-full shrink-0 flex-col border-r border-border lg:flex lg:w-76 xl:w-80",
+          "w-full shrink-0 flex-col border-r border-border lg:flex lg:w-[380px] xl:w-[440px] 2xl:w-[480px]",
           mobileShowChat && selectedLead ? "hidden lg:flex" : "flex"
         )}
       >
@@ -2092,7 +2092,7 @@ export function InboxPage({
               <div
                 ref={messagesInnerRef}
                 key={selectedLeadId ?? "empty"}
-                className="animate-page-enter mx-auto max-w-4xl space-y-2"
+                className="animate-page-enter w-full space-y-2"
               >
               {messages.map((m, idx) => {
                 const dateKey = getChatDateKey(m.created_at);
