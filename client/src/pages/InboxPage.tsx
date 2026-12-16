@@ -1414,7 +1414,7 @@ export function InboxPage({
                               title="Follow-Up otomatis dijeda untuk kontak ini"
                               className="shrink-0 rounded bg-amber-500/15 px-1.5 py-0.5 text-[9px] font-medium leading-none text-amber-700 dark:text-amber-300"
                             >
-                              FU Dijeda
+                              FU dijeda
                             </span>
                           )}
                         <span
@@ -1434,7 +1434,7 @@ export function InboxPage({
                             : lead.status === "WHITELIST"
                               ? "Whitelist"
                               : lead.is_paused
-                                ? "Dijeda"
+                                ? "AI dijeda"
                                 : "AI"}
                         </span>
                       </div>
@@ -1633,7 +1633,7 @@ export function InboxPage({
                             title="Follow-Up otomatis dijeda untuk kontak ini"
                             className="rounded-md bg-amber-500/15 px-1.5 py-0.5 text-[10px] font-semibold text-amber-700 dark:text-amber-300"
                           >
-                            FU Dijeda
+                            FU dijeda
                           </span>
                         )}
                       {selectedLead.contact_saved_at ? (
