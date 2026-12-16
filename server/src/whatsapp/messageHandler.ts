@@ -69,7 +69,6 @@ const NON_TEXT_ESCALATION_TYPES = new Set<MessageType>([
   "audio",
   "sticker",
   "document",
-  "location",
   "contact",
 ]);
 
@@ -720,11 +719,17 @@ export async function handleIncomingMessages(
       continue;
     }
 
+    const isLocationEscalation =
+      parsed.messageType === "location" &&
+      settingsRepo.get("auto_escalate_location", accountId) === "true";
+    const isNonTextEscalation =
+      NON_TEXT_ESCALATION_TYPES.has(parsed.messageType) &&
+      settingsRepo.get("auto_escalate_non_text", accountId) !== "false";
+
     if (
       !isStaleAppend &&
       !isWhitelisted &&
-      NON_TEXT_ESCALATION_TYPES.has(parsed.messageType) &&
-      settingsRepo.get("auto_escalate_non_text", accountId) !== "false"
+      (isLocationEscalation || isNonTextEscalation)
     ) {
       debouncer.clear(jid, accountId);
       const pauseMinutes = settingsRepo.getAutoPauseMinutes(accountId);

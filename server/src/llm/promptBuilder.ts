@@ -168,6 +168,12 @@ export function buildDynamicLeadContext(lead: Lead, latestText: string): string 
     );
   }
 
+  if (settingsRepo.get("auto_escalate_location", accountId) !== "true") {
+    lines.push(
+      `Aturan Share Lokasi: Jika pelanggan mengirim titik lokasi/Sharelok (📍 Lokasi: ...), konfirmasi bahwa titik lokasi sudah diterima dan lanjutkan membantu pesanan (tanyakan varian/jumlah/alamat atau lengkapi form order). Panggil escalate_to_human HANYA jika pelanggan menanyakan kepastian jangkauan/ongkir koordinat tersebut dan informasinya tidak bisa dipastikan dari Knowledge.`
+    );
+  }
+
   lines.push(
     `Aturan Gaya Balasan: Langsung tulis isi balasan secara natural tanpa awalan atau tag internal apa pun seperti "[Admin Manusia]:", "[Admin]:", "[Bot]:", atau "[CS]:", serta jangan pernah menyebut diri sebagai AI atau bot.`
   );

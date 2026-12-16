@@ -888,7 +888,7 @@ export function KnowledgePage() {
                     <div>
                       <p className="text-sm font-medium">Eskalasi Pesan Non-Teks ke Admin</p>
                       <p className="text-xs text-muted-foreground">
-                        Jika pelanggan mengirim foto, video, audio/VN, stiker, dokumen, Share Lokasi, atau kontak, otomatis jeda AI dan alihkan ke admin.
+                        Jika pelanggan mengirim foto, video, audio/VN, stiker, dokumen, atau kontak, otomatis jeda AI dan alihkan ke admin. (Opsi Share Lokasi diatur terpisah di Pengaturan.)
                       </p>
                     </div>
                     <Switch

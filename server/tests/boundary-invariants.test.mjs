@@ -1428,4 +1428,80 @@ describe("MinAI Boundary & Invariant Test Suite (BUG-001 to BUG-056)", () => {
     });
     assert.equal(messageRepo.hasRecentAdminReply(lead.id, 15), true);
   });
+
+  it("respects auto_escalate_location setting (default OFF keeps AI active on Sharelok, ON escalates)", async () => {
+    const { buildDynamicLeadContext } = await import("../dist/llm/promptBuilder.js");
+    const { handleIncomingMessages } = await import("../dist/whatsapp/messageHandler.js");
+
+    const accountId = 1;
+    const prevSetting = settingsRepo.get("auto_escalate_location", accountId);
+    try {
+      const lead = leadRepo.upsertFromIncoming({
+        accountId,
+        jid: "628333333333@s.whatsapp.net",
+        phone: "628333333333",
+        pushName: "Sharelok Tester",
+      });
+
+      // Default OFF: dynamic context guides AI on Sharelok & location message does not pause AI
+      settingsRepo.set("auto_escalate_location", "false", accountId);
+      const ctxOff = buildDynamicLeadContext(lead, "📍 Lokasi: https://maps.google.com/?q=-6.2,106.8");
+      assert.equal(ctxOff.includes("Aturan Share Lokasi"), true);
+
+      const noopIo = { emit: () => {} };
+      await handleIncomingMessages(
+        [
+          {
+            key: {
+              id: "loc-msg-off-1",
+              remoteJid: "628333333333@s.whatsapp.net",
+              fromMe: false,
+            },
+            message: {
+              locationMessage: {
+                degreesLatitude: -6.2,
+                degreesLongitude: 106.8,
+              },
+            },
+          },
+        ],
+        noopIo,
+        accountId,
+        "notify"
+      );
+      const afterOff = leadRepo.findById(lead.id);
+      assert.equal(afterOff?.is_paused, 0, "Sharelok must not pause AI when auto_escalate_location=false");
+      assert.equal(afterOff?.shareloc_url, "https://maps.google.com/?q=-6.2,106.8");
+
+      // ON: location message pauses AI and escalates to NEED_HUMAN
+      settingsRepo.set("auto_escalate_location", "true", accountId);
+      await handleIncomingMessages(
+        [
+          {
+            key: {
+              id: "loc-msg-on-2",
+              remoteJid: "628333333333@s.whatsapp.net",
+              fromMe: false,
+            },
+            message: {
+              locationMessage: {
+                degreesLatitude: -6.21,
+                degreesLongitude: 106.81,
+              },
+            },
+          },
+        ],
+        noopIo,
+        accountId,
+        "notify"
+      );
+      const afterOn = leadRepo.findById(lead.id);
+      assert.equal(afterOn?.is_paused, 1, "Sharelok must pause AI when auto_escalate_location=true");
+      assert.equal(afterOn?.status, "NEED_HUMAN");
+    } finally {
+      if (prevSetting !== undefined) {
+        settingsRepo.set("auto_escalate_location", prevSetting, accountId);
+      }
+    }
+  });
 });

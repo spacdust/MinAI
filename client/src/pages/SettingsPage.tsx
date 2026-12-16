@@ -79,6 +79,7 @@ export function SettingsPage({ waState, onConnectWa, onLogoutWa }: SettingsPageP
   const [debounceMs, setDebounceMs] = useState("2800");
   const [autoPauseEnabled, setAutoPauseEnabled] = useState(true);
   const [autoPauseMinutes, setAutoPauseMinutes] = useState("60");
+  const [autoEscalateLocation, setAutoEscalateLocation] = useState(false);
   const [sendCooldownEnabled, setSendCooldownEnabled] = useState(true);
   const [sendCooldownSeconds, setSendCooldownSeconds] = useState("3");
   const [followUpCooldownSeconds, setFollowUpCooldownSeconds] = useState("8");
@@ -222,6 +223,7 @@ export function SettingsPage({ waState, onConnectWa, onLogoutWa }: SettingsPageP
       if (settings.debounce_ms) setDebounceMs(settings.debounce_ms);
       setAutoPauseEnabled(settings.auto_pause_enabled !== "false");
       if (settings.auto_pause_minutes) setAutoPauseMinutes(settings.auto_pause_minutes);
+      setAutoEscalateLocation(settings.auto_escalate_location === "true");
       setSendCooldownEnabled(settings.send_cooldown_enabled !== "false");
       if (settings.send_cooldown_seconds) setSendCooldownSeconds(settings.send_cooldown_seconds);
       if (settings.followup_cooldown_seconds) {
@@ -399,6 +401,7 @@ export function SettingsPage({ waState, onConnectWa, onLogoutWa }: SettingsPageP
         auto_pause_enabled: String(autoPauseEnabled),
         auto_pause_permanent: String(!autoPauseEnabled),
         auto_pause_minutes: autoPauseMinutes,
+        auto_escalate_location: String(autoEscalateLocation),
         send_cooldown_enabled: String(sendCooldownEnabled),
         send_cooldown_seconds: sendCooldownSeconds,
         followup_cooldown_seconds: followUpCooldownSeconds,
@@ -1215,6 +1218,19 @@ export function SettingsPage({ waState, onConnectWa, onLogoutWa }: SettingsPageP
                         : "Nonaktif — AI tetap dijeda permanen sampai admin menekan Lanjutkan AI."}
                     </p>
                   </div>
+                </div>
+
+                <div className="flex items-center justify-between gap-3 rounded-lg border border-border bg-secondary/20 p-3">
+                  <div>
+                    <p className="text-sm font-medium">Eskalasi Otomatis Saat Pelanggan Kirim Sharelok</p>
+                    <p className="text-xs text-muted-foreground">
+                      Jika aktif, AI otomatis dijeda &amp; dialihkan ke admin saat pelanggan mengirim Share Lokasi. Jika nonaktif, Sharelok tetap dicatat ke profil &amp; AI tetap lanjut membalas.
+                    </p>
+                  </div>
+                  <Switch
+                    checked={autoEscalateLocation}
+                    onCheckedChange={setAutoEscalateLocation}
+                  />
                 </div>
 
                 <div className="space-y-3 border-t border-border pt-4">
