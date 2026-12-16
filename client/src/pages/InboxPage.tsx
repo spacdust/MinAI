@@ -179,6 +179,7 @@ export function InboxPage({
   const [deletingMsg, setDeletingMsg] = useState(false);
   const [confirmForward, setConfirmForward] = useState<{ text?: string; preview: string } | null>(null);
   const [forwardingCourier, setForwardingCourier] = useState(false);
+  const [confirmResumeAi, setConfirmResumeAi] = useState(false);
   const [sending, setSending] = useState(false);
 
   const [editingName, setEditingName] = useState(false);
@@ -1776,7 +1777,13 @@ export function InboxPage({
                   <Button
                     variant={selectedLead.is_paused ? "default" : "outline"}
                     size="sm"
-                    onClick={handleTogglePause}
+                    onClick={() => {
+                      if (selectedLead.is_paused) {
+                        setConfirmResumeAi(true);
+                      } else {
+                        void handleTogglePause();
+                      }
+                    }}
                   >
                     {selectedLead.is_paused ? (
                       <>
@@ -2754,6 +2761,19 @@ export function InboxPage({
         open={labelsModalOpen}
         onClose={() => setLabelsModalOpen(false)}
         labels={waLabels}
+      />
+
+      <ConfirmDialog
+        open={confirmResumeAi}
+        title="Aktifkan Kembali AI?"
+        description="Bot AI akan mulai membalas pesan pelanggan ini secara otomatis lagi."
+        confirmLabel="Ya, Aktifkan AI"
+        variant="default"
+        onCancel={() => setConfirmResumeAi(false)}
+        onConfirm={async () => {
+          setConfirmResumeAi(false);
+          await handleTogglePause();
+        }}
       />
 
       <ConfirmDialog

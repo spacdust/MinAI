@@ -25,6 +25,15 @@ Setiap bug yang sudah diperbaiki wajib dicatat menggunakan format berikut:
 
 ## Daftar Bug Teratasi
 
+### [BUG-063] Template Format Order Kosong Tercatat sebagai Order Manual & Memicu Auto-Label
+- **Tanggal Ditemukan / Diperbaiki**: 2026-12-16
+- **Komponen**: `server/whatsapp/manualOrderParser`
+- **Tingkat Keparahan**: High
+- **Gejala (Symptom)**: Saat admin mengirim template form order kosong (`- Nama Penerima:\n- No HP:\n...`), sistem mencatat order palsu (`- No HP:`) dan otomatis memasang label `Order baru`.
+- **Akar Masalah (Root Cause)**: Regex di `extractCustomerNameFromText()` dan `extractManualOrderFromText()` memakai `\s*` setelah `[:=]`, yang ikut mencocokkan newline (`\n`) dan mengambil baris berikutnya saat nilai di baris tersebut kosong.
+- **Perbaikan (Fix)**: Mengganti `\s*` setelah `[:=]` menjadi `[ \t]*` (spasi/tab horizontal saja) di `manualOrderParser.ts`, serta menambahkan dialog konfirmasi pada tombol **Lanjutkan AI** di `InboxPage.tsx` agar tidak terklik tanpa sengaja.
+- **Status**: Resolved / Verified
+
 ### [BUG-062] Jadwal Countdown CRM Ter-reset ke 24 Jam Saat WA Reconnect / Resync Label
 - **Tanggal Ditemukan / Diperbaiki**: 2026-12-16
 - **Komponen**: `server/database/repos/crmRepo`

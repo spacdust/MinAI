@@ -1219,4 +1219,20 @@ describe("MinAI Boundary & Invariant Test Suite (BUG-001 to BUG-056)", () => {
       settingsRepo.set("auto_crm_require_label", prevRequireLabel, accountId);
     }
   });
+
+  it("never parses a blank order format template as a customer name or order ([BUG-063])", async () => {
+    const { extractCustomerNameFromText, extractManualOrderFromText } = await import(
+      "../dist/whatsapp/manualOrderParser.js"
+    );
+    const blankTemplate = [
+      "Boleh dibantu isi format ordernya ya kak:",
+      "- Nama Penerima:",
+      "- No HP:",
+      "- Alamat Lengkap:",
+      "- Pesanan & Jumlah:",
+      "- Pembayaran (Transfer / COD):",
+    ].join("\n");
+    assert.equal(extractCustomerNameFromText(blankTemplate), null);
+    assert.equal(extractManualOrderFromText(blankTemplate), null);
+  });
 });

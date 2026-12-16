@@ -7,11 +7,14 @@ import { maybeAutoForwardOrderToCourierGroup } from "./courierGroup.js";
 
 export function extractCustomerNameFromText(text: string): string | null {
   const match = text.match(
-    /(?:^|\n)\s*[-*]?\s*Nama(?:\s+(?:Penerima|Pemesan|Lengkap))?\s*[:=]\s*([^\n]+)/i
+    /(?:^|\n)[ \t]*[-*]?[ \t]*Nama(?:[ \t]+(?:Penerima|Pemesan|Lengkap))?[ \t]*[:=][ \t]*([^\r\n]+)/i
   );
   if (!match) return null;
   const candidate = match[1].replace(/[*_`]/g, "").trim();
   if (!candidate || candidate === "-" || candidate.length < 2 || candidate.length > 60) {
+    return null;
+  }
+  if (/^[-*]?\s*(?:No\.?\s*(?:WA|HP|WhatsApp|Telp)|Alamat|Pesanan|Jumlah|Pembayaran)\b/i.test(candidate)) {
     return null;
   }
   return candidate;
@@ -38,22 +41,22 @@ export function extractManualOrderFromText(text: string): ParsedManualOrder | nu
 
   const address = extractField(
     text,
-    /(?:^|\n)\s*[-*]?\s*Alamat(?:\s+Lengkap)?\s*[:=]\s*([^\n]+)/i
+    /(?:^|\n)[ \t]*[-*]?[ \t]*Alamat(?:[ \t]+Lengkap)?[ \t]*[:=][ \t]*([^\r\n]+)/i
   );
   if (!address || address.length < 5) return null;
 
   const items =
     extractField(
       text,
-      /(?:^|\n)\s*[-*]?\s*(?:Pesanan(?:\s*&\s*Jumlah)?|Jumlah(?:\s+Cup)?|Order(?:an)?)\s*[:=]\s*([^\n]+)/i
+      /(?:^|\n)[ \t]*[-*]?[ \t]*(?:Pesanan(?:[ \t]*&[ \t]*Jumlah)?|Jumlah(?:[ \t]+Cup)?|Order(?:an)?)[ \t]*[:=][ \t]*([^\r\n]+)/i
     ) ?? "";
   const payment = extractField(
     text,
-    /(?:^|\n)\s*[-*]?\s*(?:Pembayaran|Metode\s+Pembayaran)\s*[:=]\s*([^\n]+)/i
+    /(?:^|\n)[ \t]*[-*]?[ \t]*(?:Pembayaran|Metode[ \t]+Pembayaran)[ \t]*[:=][ \t]*([^\r\n]+)/i
   );
   const phone = extractField(
     text,
-    /(?:^|\n)\s*[-*]?\s*(?:No\.?\s*(?:WA|HP|WhatsApp|Telp)|Nomor\s*(?:WA|HP))\s*[:=]\s*([^\n]+)/i
+    /(?:^|\n)[ \t]*[-*]?[ \t]*(?:No\.?[ \t]*(?:WA|HP|WhatsApp|Telp)|Nomor[ \t]*(?:WA|HP))[ \t]*[:=][ \t]*([^\r\n]+)/i
   );
 
   // Require at least items or payment alongside name + address to avoid false positives
