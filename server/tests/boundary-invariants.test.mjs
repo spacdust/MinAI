@@ -1309,5 +1309,16 @@ describe("MinAI Boundary & Invariant Test Suite (BUG-001 to BUG-056)", () => {
     assert.equal(bothAllowed.some((l) => l.id === pausedLead.id), true);
     assert.equal(bothAllowed.some((l) => l.id === adminLead.id), true);
     assert.equal(bothAllowed.some((l) => l.id === wlLead.id), false);
+
+    // Specific Follow-Up pause (followup_paused=1) blocks Follow-Up without altering AI is_paused
+    leadRepo.setFollowUpPaused(adminLead.id, true);
+    const afterFuPause = leadRepo.findById(adminLead.id);
+    assert.equal(afterFuPause?.followup_paused, 1);
+    assert.equal(afterFuPause?.is_paused, 0, "Jeda khusus Follow-Up must not pause AI");
+    const afterPauseList = leadRepo.listFollowUpCandidates(accountId, 7, 3, {
+      allowWhenPaused: true,
+      sendAfterAdminReply: true,
+    });
+    assert.equal(afterPauseList.some((l) => l.id === adminLead.id), false);
   });
 });

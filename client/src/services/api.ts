@@ -300,6 +300,11 @@ export const api = {
     requestJson<{ lead: Lead; messages: Message[] }>(`/api/leads/${leadId}/messages`),
   toggleLeadPause: (leadId: number) =>
     requestJson<{ lead: Lead }>(`/api/leads/${leadId}/toggle-pause`, { method: "POST" }),
+  toggleFollowUpPause: (leadId: number, paused?: boolean) =>
+    requestJson<{ lead: Lead }>(`/api/leads/${leadId}/toggle-followup-pause`, {
+      method: "POST",
+      body: JSON.stringify(typeof paused === "boolean" ? { paused } : {}),
+    }),
   sendAdminReply: (leadId: number, content: string, replyToMessageId?: number | null) =>
     requestJson<{ ok: boolean; message: Message; lead: Lead }>(`/api/leads/${leadId}/reply`, {
       method: "POST",

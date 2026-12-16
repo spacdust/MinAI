@@ -1063,6 +1063,34 @@ export function registerLeadsOrdersRoutes(apiRouter: Router, io: SocketIOServer)
     res.json({ lead: updated });
   });
 
+  apiRouter.post("/leads/:id/toggle-followup-pause", (req, res) => {
+    const leadId = Number(req.params.id);
+    const lead = leadRepo.findById(leadId);
+    if (!lead) {
+      res.status(404).json({ error: "Lead tidak ditemukan" });
+      return;
+    }
+    const bodyPaused = (req.body as { paused?: unknown })?.paused;
+    const nextPaused =
+      typeof bodyPaused === "boolean" ? bodyPaused : !Boolean(lead.followup_paused);
+    const updated = leadRepo.setFollowUpPaused(leadId, nextPaused);
+    if (updated) {
+      const leadWithLabels = { ...updated, labels: labelRepo.getForLead(updated.id) };
+      io.emit("lead:updated", { accountId: updated.account_id, lead: leadWithLabels });
+      logActivity({
+        accountId: updated.account_id,
+        actor: "admin",
+        category: "followup",
+        action: nextPaused ? "pause_followup" : "resume_followup",
+        summary: `Admin ${nextPaused ? "menjeda" : "mengaktifkan"} Follow-Up untuk ${updated.custom_name || updated.push_name || updated.phone}`,
+        target: updated.phone,
+      });
+      res.json({ lead: leadWithLabels });
+      return;
+    }
+    res.json({ lead: updated });
+  });
+
   apiRouter.get("/orders", (req, res) => {
     const q = req.query as Record<string, string | undefined>;
     const accountId = parseAccountId(req);

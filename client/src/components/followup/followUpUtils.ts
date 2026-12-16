@@ -51,6 +51,7 @@ export function getNextDueMs(
   layers: FollowUpLayer[],
   allowWhenPaused = false
 ): number {
+  if (item.followup_paused) return Number.MAX_SAFE_INTEGER;
   if (item.is_paused && !allowWhenPaused) return Number.MAX_SAFE_INTEGER;
   if (item.followup_step >= layers.length) return Number.MAX_SAFE_INTEGER;
   const rule = layers[item.followup_step];
@@ -75,7 +76,8 @@ export function getNextScheduleInfo(
   allowWhenPaused = false,
   sendAfterAdminReply = false
 ): { label: string; tone: "pending" | "ready" | "waiting" | "paused" | "done" } {
-  if (item.is_paused && !allowWhenPaused) return { label: "Dijeda", tone: "paused" };
+  if (item.followup_paused) return { label: "Follow-Up Dijeda", tone: "paused" };
+  if (item.is_paused && !allowWhenPaused) return { label: "AI Dijeda", tone: "paused" };
   if (skipLabeled && (item.labels?.length ?? 0) > 0) {
     return { label: "Dilewati (Berlabel)", tone: "paused" };
   }

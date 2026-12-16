@@ -146,6 +146,7 @@ export async function sendFollowUpToLead(
   const allowWhenPaused = settingsRepo.get("followup_allow_when_paused", accountId) === "true";
   if (
     !latestLead ||
+    Boolean(latestLead.followup_paused) ||
     (!allowWhenPaused && leadRepo.isCurrentlyPaused(latestLead)) ||
     (latestLead.followup_step ?? 0) !== step ||
     latestLead.last_message_at !== initialLastMsgAt ||
@@ -256,7 +257,8 @@ async function runFollowUpTick(io: SocketIOServer): Promise<void> {
 
     for (const account of accounts) {
       const accountId = account.id;
-      if (settingsRepo.get("bot_enabled", accountId) === "false") continue;
+      const allowWhenPaused = settingsRepo.get("followup_allow_when_paused", accountId) === "true";
+      if (!allowWhenPaused && settingsRepo.get("bot_enabled", accountId) === "false") continue;
       if (settingsRepo.get("auto_followup_enabled", accountId) !== "true") continue;
       if (getWaState(accountId).status !== "connected") continue;
       if (!isWithinFollowUpWibWindow(accountId)) continue;
@@ -275,7 +277,6 @@ async function runFollowUpTick(io: SocketIOServer): Promise<void> {
       const rules = parseFollowUpRules(settingsRepo.get("auto_followup_rules", accountId));
       if (rules.length === 0) continue;
 
-      const allowWhenPaused = settingsRepo.get("followup_allow_when_paused", accountId) === "true";
       const sendAfterAdminReply = settingsRepo.get("followup_send_after_admin_reply", accountId) === "true";
       const pendingHoldMs = getPendingHoldMs(accountId);
       const maxRuleDelayMinutes = rules.reduce((mx, r) => Math.max(mx, r.delayMinutes), 0);
@@ -289,6 +290,7 @@ async function runFollowUpTick(io: SocketIOServer): Promise<void> {
       for (const lead of candidates) {
         if (enqueuedCount >= 50) break;
         if (inFlightLeadIds.has(lead.id)) continue;
+        if (lead.followup_paused) continue;
         if (!allowWhenPaused && leadRepo.isCurrentlyPaused(lead)) continue;
         if (skipLabeled) {
           const chatKeys = [lead.jid, lead.phone].filter(Boolean);
@@ -323,14 +325,20 @@ async function runFollowUpTick(io: SocketIOServer): Promise<void> {
         inFlightLeadIds.add(lead.id);
         enqueuedCount += 1;
         void enqueueFollowUp(async () => {
-          if (settingsRepo.get("bot_enabled", accountId) === "false") return;
+          if (!allowWhenPaused && settingsRepo.get("bot_enabled", accountId) === "false") return;
           if (settingsRepo.get("auto_followup_enabled", accountId) !== "true") return;
           if (getWaState(accountId).status !== "connected") return;
           if (!isWithinFollowUpWibWindow(accountId)) return;
 
           if (skipLabeled && !isWaLabelSyncReady(accountId)) return;
           const freshLead = leadRepo.findById(lead.id);
-          if (!freshLead || (!allowWhenPaused && leadRepo.isCurrentlyPaused(freshLead))) return;
+          if (
+            !freshLead ||
+            Boolean(freshLead.followup_paused) ||
+            (!allowWhenPaused && leadRepo.isCurrentlyPaused(freshLead))
+          ) {
+            return;
+          }
           if (
             freshLead.status === "WHITELIST" ||
             freshLead.status === "ORDERED" ||

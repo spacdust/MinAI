@@ -329,6 +329,7 @@ export const automationLogRepo = {
            COALESCE(NULLIF(trim(l.custom_name), ''), NULLIF(trim(l.push_name), ''), l.phone) as customer_name,
            l.status,
            l.is_paused,
+           l.followup_paused,
            l.followup_step,
            l.last_followup_at,
            l.last_message_at,

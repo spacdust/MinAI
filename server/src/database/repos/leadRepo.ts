@@ -777,6 +777,7 @@ export const leadRepo = {
     const lookbackModifier = `-${safeDays} days`;
     const senderCheck = opts?.sendAfterAdminReply ? `IN ('bot', 'admin')` : `= 'bot'`;
     const conditions = [
+      `l.followup_paused = 0`,
       ...(opts?.allowWhenPaused ? [] : [`l.is_paused = 0`]),
       `l.status NOT IN ('ORDERED', 'NEED_HUMAN', 'CRM_NEED_HUMAN', 'HISTORY_CHAT', 'WHITELIST')`,
       `l.last_message_at >= datetime('now', ?)`,
@@ -851,6 +852,13 @@ export const leadRepo = {
          WHERE id = ?`
       )
       .run(id);
+    return this.findById(id);
+  },
+
+  setFollowUpPaused(id: number, paused: boolean): Lead | undefined {
+    getDb()
+      .prepare(`UPDATE leads SET followup_paused = ? WHERE id = ?`)
+      .run(paused ? 1 : 0, id);
     return this.findById(id);
   },
 

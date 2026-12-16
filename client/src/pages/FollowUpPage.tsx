@@ -167,7 +167,8 @@ export function FollowUpPage({ onOpenInInbox }: { onOpenInInbox?: (leadId: numbe
         allowWhenPaused,
         sendAfterAdminReply
       );
-      if ((!item.is_paused || allowWhenPaused) && item.followup_step < maxLayers) {
+      const isFuPaused = Boolean(item.followup_paused) || (Boolean(item.is_paused) && !allowWhenPaused);
+      if (!isFuPaused && item.followup_step < maxLayers) {
         if (sched.tone === "pending") {
           pending += 1;
         } else if (sched.tone === "ready") {
@@ -177,7 +178,7 @@ export function FollowUpPage({ onOpenInInbox }: { onOpenInInbox?: (leadId: numbe
         }
       }
       if ((item.labels?.length ?? 0) > 0) labeled += 1;
-      if (item.is_paused) paused += 1;
+      if (isFuPaused) paused += 1;
       if (item.followup_step >= maxLayers) completed += 1;
     }
     return { pending, ready, active, labeled, paused, completed, all: list.length };
@@ -209,17 +210,18 @@ export function FollowUpPage({ onOpenInInbox }: { onOpenInInbox?: (leadId: numbe
         allowWhenPaused,
         sendAfterAdminReply
       );
+      const isFuPaused = Boolean(item.followup_paused) || (Boolean(item.is_paused) && !allowWhenPaused);
       if (queueFilter === "pending") {
-        if ((item.is_paused && !allowWhenPaused) || item.followup_step >= maxLayers || sched.tone !== "pending") return false;
+        if (isFuPaused || item.followup_step >= maxLayers || sched.tone !== "pending") return false;
       }
       if (queueFilter === "ready") {
-        if ((item.is_paused && !allowWhenPaused) || item.followup_step >= maxLayers || sched.tone !== "ready") return false;
+        if (isFuPaused || item.followup_step >= maxLayers || sched.tone !== "ready") return false;
       }
       if (queueFilter === "active") {
-        if ((item.is_paused && !allowWhenPaused) || item.followup_step >= maxLayers || sched.tone !== "waiting") return false;
+        if (isFuPaused || item.followup_step >= maxLayers || sched.tone !== "waiting") return false;
       }
       if (queueFilter === "labeled" && (item.labels?.length ?? 0) === 0) return false;
-      if (queueFilter === "paused" && !item.is_paused) return false;
+      if (queueFilter === "paused" && !isFuPaused) return false;
       if (queueFilter === "completed" && item.followup_step < maxLayers) return false;
 
       if (queueLayerFilter !== "all") {
@@ -754,12 +756,12 @@ export function FollowUpPage({ onOpenInInbox }: { onOpenInInbox?: (leadId: numbe
                     setBulkBusy(true);
                     try {
                       const targets = (metrics?.queue ?? []).filter(
-                        (q) => selectedIds.includes(q.id) && !q.is_paused
+                        (q) => selectedIds.includes(q.id) && !q.followup_paused
                       );
-                      await Promise.allSettled(targets.map((q) => api.toggleLeadPause(q.id)));
+                      await Promise.allSettled(targets.map((q) => api.toggleFollowUpPause(q.id, true)));
                       setSelectedIds([]);
                       await fetchMetrics();
-                      toast({ type: "info", title: `${targets.length} kontak dijeda` });
+                      toast({ type: "info", title: `Follow-Up dijeda untuk ${targets.length} kontak` });
                     } finally {
                       setBulkBusy(false);
                     }
@@ -778,12 +780,12 @@ export function FollowUpPage({ onOpenInInbox }: { onOpenInInbox?: (leadId: numbe
                     setBulkBusy(true);
                     try {
                       const targets = (metrics?.queue ?? []).filter(
-                        (q) => selectedIds.includes(q.id) && Boolean(q.is_paused)
+                        (q) => selectedIds.includes(q.id) && Boolean(q.followup_paused)
                       );
-                      await Promise.allSettled(targets.map((q) => api.toggleLeadPause(q.id)));
+                      await Promise.allSettled(targets.map((q) => api.toggleFollowUpPause(q.id, false)));
                       setSelectedIds([]);
                       await fetchMetrics();
-                      toast({ type: "success", title: `${targets.length} kontak dilanjutkan` });
+                      toast({ type: "success", title: `Follow-Up dilanjutkan untuk ${targets.length} kontak` });
                     } finally {
                       setBulkBusy(false);
                     }
@@ -1014,19 +1016,23 @@ export function FollowUpPage({ onOpenInInbox }: { onOpenInInbox?: (leadId: numbe
                                 <button
                                   type="button"
                                   onClick={async () => {
-                                    await api.toggleLeadPause(item.id);
+                                    await api.toggleFollowUpPause(item.id);
                                     void fetchMetrics();
                                     toast({
                                       type: "info",
-                                      title: item.is_paused
-                                        ? `${item.customer_name} diaktifkan kembali`
-                                        : `${item.customer_name} dijeda dari Follow-Up & AI`,
+                                      title: item.followup_paused
+                                        ? `Follow-Up ${item.customer_name} diaktifkan kembali`
+                                        : `Follow-Up ${item.customer_name} dijeda (AI tetap berjalan normal)`,
                                     });
                                   }}
                                   className="inline-flex h-8 items-center gap-1 rounded-lg border border-border bg-background px-2 text-xs font-medium text-foreground hover:bg-muted"
-                                  title={item.is_paused ? "Lanjutkan" : "Jeda"}
+                                  title={
+                                    item.followup_paused
+                                      ? "Lanjutkan Follow-Up (khusus Follow-Up)"
+                                      : "Jeda khusus Follow-Up (tidak mematikan AI)"
+                                  }
                                 >
-                                  {item.is_paused ? (
+                                  {item.followup_paused ? (
                                     <>
                                       <Play className="h-3.5 w-3.5 text-emerald-600" />
                                       Lanjut
@@ -1286,7 +1292,7 @@ export function FollowUpPage({ onOpenInInbox }: { onOpenInInbox?: (leadId: numbe
                   <div>
                     <p className="text-xs font-medium">Follow-Up Tanpa Mode AI</p>
                     <p className="text-[11px] text-muted-foreground">
-                      Tetap jalankan Follow-Up otomatis meskipun AI sedang dijeda pada chat.
+                      Tetap jalankan Follow-Up otomatis meskipun AI global dimatikan atau AI chat dijeda (kecuali Follow-Up dijeda khusus).
                     </p>
                   </div>
                   <Switch checked={allowWhenPaused} onCheckedChange={setAllowWhenPaused} />

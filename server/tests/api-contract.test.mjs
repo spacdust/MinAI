@@ -211,4 +211,31 @@ describe("MinAI HTTP API & Socket.IO Contract Suite", () => {
     });
     assert.equal(res400.status, 400);
   });
+
+  it("toggles followup_paused independently via POST /api/leads/:id/toggle-followup-pause", async () => {
+    const lead = leadRepo.upsertFromIncoming({
+      accountId: 1,
+      jid: "628777000666@s.whatsapp.net",
+      phone: "628777000666",
+      pushName: "FU Pause API Test",
+    });
+    const res1 = await fetch(`${baseUrl}/api/leads/${lead.id}/toggle-followup-pause`, {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ paused: true }),
+    });
+    assert.equal(res1.status, 200);
+    const body1 = await res1.json();
+    assert.equal(body1.lead.followup_paused, 1);
+    assert.equal(body1.lead.is_paused, 0);
+
+    const res2 = await fetch(`${baseUrl}/api/leads/${lead.id}/toggle-followup-pause`, {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({}),
+    });
+    assert.equal(res2.status, 200);
+    const body2 = await res2.json();
+    assert.equal(body2.lead.followup_paused, 0);
+  });
 });
