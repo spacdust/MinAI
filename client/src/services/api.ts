@@ -134,6 +134,7 @@ export const api = {
     sortBy?: "newest" | "oldest" | "name_asc" | "most_orders";
     pausedOnly?: boolean;
     fbOnly?: boolean;
+    excludeGroups?: boolean;
     dateRange?: "today" | "7d" | "30d" | "all" | "custom";
     startDate?: string;
     endDate?: string;
@@ -149,6 +150,7 @@ export const api = {
     if (params?.sortBy) qs.set("sortBy", params.sortBy);
     if (params?.pausedOnly) qs.set("pausedOnly", "true");
     if (params?.fbOnly) qs.set("fbOnly", "true");
+    if (params?.excludeGroups) qs.set("excludeGroups", "true");
     if (params?.dateRange) qs.set("dateRange", params.dateRange);
     if (params?.dateRange === "custom" && params.startDate) qs.set("startDate", params.startDate);
     if (params?.dateRange === "custom" && params.endDate) qs.set("endDate", params.endDate);

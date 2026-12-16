@@ -185,6 +185,9 @@ export const leadRepo = {
     if (opts.fbOnly) {
       conditions.push(`(l.ad_title IS NOT NULL OR l.ad_source IS NOT NULL)`);
     }
+    if (opts.excludeGroups) {
+      conditions.push(`l.jid NOT LIKE '%@g.us'`);
+    }
     const tzOffset = settingsRepo.getTimezoneOffsetHours(accountId);
     const dateSql = buildDateClause("l.created_at", opts.dateRange, opts.startDate, opts.endDate, tzOffset);
     if (dateSql) conditions.push(dateSql);
@@ -460,7 +463,7 @@ export const leadRepo = {
            SUM(CASE WHEN status IN ('ASKING', 'INTERESTED', 'CLOSING', 'ORDERED') THEN 1 ELSE 0 END) as prospectsCount,
            SUM(CASE WHEN status != 'HISTORY_CHAT' AND (ad_title IS NOT NULL OR ad_source IS NOT NULL) THEN 1 ELSE 0 END) as fbLeadsTotal
          FROM leads
-         WHERE account_id = ? ${leadDateAnd}`
+         WHERE account_id = ? AND jid NOT LIKE '%@g.us' ${leadDateAnd}`
       )
       .get(accountId) as Record<string, number | null>;
 
@@ -472,7 +475,7 @@ export const leadRepo = {
            SUM(CASE WHEN status = 'CRM_NEED_HUMAN' THEN 1 ELSE 0 END) as crmNeedHumanCount,
            SUM(CASE WHEN is_paused = 1 THEN 1 ELSE 0 END) as pausedCount
          FROM leads
-         WHERE account_id = ?`
+         WHERE account_id = ? AND jid NOT LIKE '%@g.us'`
       )
       .get(sqlTz, sqlTz, accountId) as Record<string, number | null>;
 
@@ -501,7 +504,7 @@ export const leadRepo = {
            COUNT(*) as lead_count,
            SUM(CASE WHEN status = 'ORDERED' THEN 1 ELSE 0 END) as ordered_count
          FROM leads
-         WHERE account_id = ? AND status != 'HISTORY_CHAT' ${leadDateAnd}
+         WHERE account_id = ? AND jid NOT LIKE '%@g.us' AND status != 'HISTORY_CHAT' ${leadDateAnd}
          GROUP BY COALESCE(ad_title, ad_source, 'Organik / Langsung')
          ORDER BY lead_count DESC
          LIMIT 6`
@@ -518,7 +521,7 @@ export const leadRepo = {
            SUM(CASE WHEN status = 'ORDERED' THEN 1 ELSE 0 END) as ordered,
            SUM(CASE WHEN status IN ('NEED_HUMAN', 'CRM_NEED_HUMAN') THEN 1 ELSE 0 END) as needHuman
          FROM leads
-         WHERE account_id = ? AND status != 'HISTORY_CHAT' ${leadDateAnd}`
+         WHERE account_id = ? AND jid NOT LIKE '%@g.us' AND status != 'HISTORY_CHAT' ${leadDateAnd}`
       )
       .get(accountId) as Record<string, number | null>;
 
@@ -529,7 +532,7 @@ export const leadRepo = {
       .prepare(
         `SELECT date(created_at, ?) as day, COUNT(*) as cnt
          FROM leads
-         WHERE account_id = ? AND status != 'HISTORY_CHAT' AND ${trendLeadFilter}
+         WHERE account_id = ? AND jid NOT LIKE '%@g.us' AND status != 'HISTORY_CHAT' AND ${trendLeadFilter}
          GROUP BY day`
       )
       .all(sqlTz, accountId) as Array<{ day: string; cnt: number }>;

@@ -1340,4 +1340,35 @@ describe("MinAI Boundary & Invariant Test Suite (BUG-001 to BUG-056)", () => {
     assert.equal(cleaned, "Halo *Kak*!");
     assert.equal(formatForWhatsApp("Halo Kak!<think>terpotong tanpa tutup"), "Halo Kak!");
   });
+
+  it("excludes @g.us group chats from Contacts query (excludeGroups=true) and Dashboard stats while keeping them for Inbox", () => {
+    const accountId = 65;
+    const statsBefore = leadRepo.getStats(accountId);
+    const group = leadRepo.upsertFromIncoming({
+      accountId,
+      jid: "120363429722641862@g.us",
+      phone: "120363429722641862",
+      pushName: "CLOSING AKUISISI",
+      initialStatus: "WHITELIST",
+    });
+    leadRepo.setPaused(group.id, true);
+
+    const contactsList = leadRepo.query({ accountId, excludeGroups: true, limit: 100 });
+    assert.equal(
+      contactsList.leads.some((l) => l.id === group.id),
+      false,
+      "@g.us group must not appear in Data Pelanggan / Contacts"
+    );
+
+    const inboxList = leadRepo.query({ accountId, limit: 100 });
+    assert.equal(
+      inboxList.leads.some((l) => l.id === group.id),
+      true,
+      "@g.us group must still appear for Inbox Grup tab"
+    );
+
+    const statsAfter = leadRepo.getStats(accountId);
+    assert.equal(statsAfter.totalLeads, statsBefore.totalLeads, "Group must not inflate totalLeads");
+    assert.equal(statsAfter.pausedCount, statsBefore.pausedCount, "Group must not inflate pausedCount");
+  });
 });

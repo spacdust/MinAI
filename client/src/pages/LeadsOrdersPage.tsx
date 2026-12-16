@@ -111,6 +111,7 @@ export function LeadsOrdersPage({ onOpenInInbox }: LeadsOrdersPageProps) {
       dateRange,
       startDate: dateRange === "custom" ? customStartDate : undefined,
       endDate: dateRange === "custom" ? customEndDate : undefined,
+      excludeGroups: true,
       page,
       limit: pageSize,
     });
