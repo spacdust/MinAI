@@ -115,7 +115,7 @@ export function registerAutomationRoutes(apiRouter: Router, io: SocketIOServer):
     }
     const step = Math.min(lead.followup_step ?? 0, rules.length - 1);
     try {
-      const updated = await sendFollowUpToLead(lead, step, rules[step], io);
+      const updated = await sendFollowUpToLead(lead, step, rules[step], io, { manual: true });
       logActivity({
         accountId,
         actor: "admin",
@@ -423,7 +423,7 @@ export function registerAutomationRoutes(apiRouter: Router, io: SocketIOServer):
     }
     const step = Math.min(contact.crm_step ?? 0, rules.length - 1);
     try {
-      await sendCrmLayerToContact(contact.id, step, rules[step], io);
+      await sendCrmLayerToContact(contact.id, step, rules[step], io, { manual: true });
       logActivity({
         accountId,
         actor: "admin",

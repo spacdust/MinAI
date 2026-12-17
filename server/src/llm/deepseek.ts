@@ -5,6 +5,11 @@ import type {
   ChatCompletionMessageParam,
 } from "openai/resources/chat/completions";
 import type { Server as SocketIOServer } from "socket.io";
+import {
+  evaluateLeadPolicy,
+  evaluatePostTurnAiDelivery,
+  type OutboundGuardContext,
+} from "../automation/policyGate.js";
 import { env } from "../config/env.js";
 import { crmRepo, leadRepo, messageRepo, settingsRepo, type Lead, type Message } from "../database/repositories.js";
 import { getKnowledge } from "../knowledge/loader.js";
@@ -813,8 +818,10 @@ export async function processCustomerMessage(
 
   const client = createLlmClient(apiKey, baseURL);
 
-  if (leadRepo.isCurrentlyPaused(lead)) {
-    logger.debug({ leadId: lead.id }, "Lead paused before LLM call, skipping");
+  const initialPolicy = evaluateLeadPolicy(accountId, lead);
+  const wasCrmAtStart = initialPolicy.isCrm;
+  if (!initialPolicy.canAutoReplyAi) {
+    logger.debug({ leadId: lead.id, reason: initialPolicy.aiBlockReason }, "Lead paused or AI disabled for lead type before LLM call, skipping");
     return;
   }
 
@@ -829,6 +836,7 @@ export async function processCustomerMessage(
   let totalTokens = 0;
   let finalReply = "";
   let toolPausedThisTurn = false;
+  let toolSavedOrderThisTurn = false;
   const pendingImages: PendingProductImage[] = [];
 
   try {
@@ -861,6 +869,14 @@ export async function processCustomerMessage(
           );
           if (tc.function.name === "save_order" || tc.function.name === "escalate_to_human") {
             toolPausedThisTurn = true;
+          }
+          if (tc.function.name === "save_order") {
+            try {
+              const parsedRes = JSON.parse(toolResult) as { ok?: boolean };
+              if (parsedRes?.ok) toolSavedOrderThisTurn = true;
+            } catch {
+              // ignore non-JSON tool result
+            }
           }
           messages.push({
             role: "tool",
@@ -937,24 +953,35 @@ export async function processCustomerMessage(
 
     // Re-check pause/bot state right before sending in case admin took over during LLM call
     const latestLead = leadRepo.findById(lead.id);
-    if (
-      !latestLead ||
-      latestLead.status === "WHITELIST" ||
-      settingsRepo.get("bot_enabled", accountId) === "false" ||
-      (!toolPausedThisTurn && leadRepo.isCurrentlyPaused(latestLead))
-    ) {
+    const postTurnDecision = latestLead
+      ? evaluatePostTurnAiDelivery(accountId, latestLead, {
+          wasCrmAtStart,
+          toolPausedThisTurn,
+          toolSavedOrderThisTurn,
+        })
+      : null;
+    if (!latestLead || !postTurnDecision?.allowed) {
       logger.info(
-        { accountId, leadId: lead.id },
+        { accountId, leadId: lead.id, reason: postTurnDecision?.reason ?? "lead_missing" },
         "Aborted AI reply because admin paused/took over or bot was disabled during generation"
       );
       return;
     }
 
+    const aiGuard: OutboundGuardContext = {
+      channel: "ai_reply",
+      leadId: lead.id,
+      bypassPaused: toolPausedThisTurn,
+      wasCrmAtStart,
+      toolSavedOrderThisTurn,
+    };
+
     if (pendingImages.length === 0) {
-      const crmContact = crmRepo.findForLead(lead.id, lead.phone, accountId);
+      const isCrm = wasCrmAtStart || (!toolSavedOrderThisTurn && postTurnDecision.policy.isCrm);
+      const crmContact = isCrm ? crmRepo.findForLead(lead.id, lead.phone, accountId) : undefined;
       const catalogOpts = resolveCrmCatalogPromptOptions(
         accountId,
-        Boolean(crmContact),
+        isCrm,
         crmContact?.crm_step ?? 0
       );
       const activeProductsMd = catalogOpts.useCustomProducts
@@ -995,7 +1022,7 @@ export async function processCustomerMessage(
             img.caption && !hasCorruptedLlmOutput(img.caption)
               ? formatForWhatsApp(img.caption) || undefined
               : undefined;
-          const waMessageId = await sendWhatsAppImage(payload.jid, img.buffer, captionText, accountId);
+          const waMessageId = await sendWhatsAppImage(payload.jid, img.buffer, captionText, accountId, undefined, aiGuard);
           const savedImgMsg = messageRepo.create({
             accountId,
             leadId: lead.id,
@@ -1013,7 +1040,7 @@ export async function processCustomerMessage(
         if (replyBubbles.length > 0) {
           for (let bIdx = 0; bIdx < replyBubbles.length; bIdx++) {
             const bubbleText = replyBubbles[bIdx];
-            const waMessageId = await sendWhatsAppText(payload.jid, bubbleText, true, accountId);
+            const waMessageId = await sendWhatsAppText(payload.jid, bubbleText, true, accountId, undefined, aiGuard);
             const savedReply = messageRepo.create({
               accountId,
               leadId: lead.id,
@@ -1033,7 +1060,9 @@ export async function processCustomerMessage(
           payload.jid,
           firstImg.buffer,
           primaryCaption,
-          accountId
+          accountId,
+          undefined,
+          aiGuard
         );
         const savedReply = messageRepo.create({
           accountId,
@@ -1049,7 +1078,7 @@ export async function processCustomerMessage(
         io.emit("chat:message", { accountId, leadId: lead.id, message: savedReply });
 
         for (const extraImg of pendingImages.slice(1)) {
-          const extraId = await sendWhatsAppImage(payload.jid, extraImg.buffer, undefined, accountId);
+          const extraId = await sendWhatsAppImage(payload.jid, extraImg.buffer, undefined, accountId, undefined, aiGuard);
           const savedExtra = messageRepo.create({
             accountId,
             leadId: lead.id,
@@ -1064,7 +1093,7 @@ export async function processCustomerMessage(
         }
 
         for (const extraBubble of replyBubbles.slice(1)) {
-          const followId = await sendWhatsAppText(payload.jid, extraBubble, true, accountId);
+          const followId = await sendWhatsAppText(payload.jid, extraBubble, true, accountId, undefined, aiGuard);
           const savedFollow = messageRepo.create({
             accountId,
             leadId: lead.id,
@@ -1083,7 +1112,7 @@ export async function processCustomerMessage(
         : [finalReply.trim()];
       for (let bIdx = 0; bIdx < replyBubbles.length; bIdx++) {
         const bubbleText = replyBubbles[bIdx];
-        const waMessageId = await sendWhatsAppText(payload.jid, bubbleText, true, accountId);
+        const waMessageId = await sendWhatsAppText(payload.jid, bubbleText, true, accountId, undefined, aiGuard);
         const savedReply = messageRepo.create({
           accountId,
           leadId: lead.id,

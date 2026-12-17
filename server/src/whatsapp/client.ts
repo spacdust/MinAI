@@ -12,6 +12,10 @@ import makeWASocket, {
   type WASocket,
 } from "@whiskeysockets/baileys";
 import type { Server as SocketIOServer } from "socket.io";
+import {
+  assertOutboundAutomationAllowed,
+  type OutboundGuardContext,
+} from "../automation/policyGate.js";
 import { env } from "../config/env.js";
 import {
   accountRepo,
@@ -957,13 +961,48 @@ function buildQuotedPayload(jid: string, quoted: QuotedMessageRef) {
   };
 }
 
+export interface OutboundTestMessage {
+  kind: "text" | "image";
+  accountId: number;
+  jid: string;
+  text?: string;
+  channel?: OutboundGuardContext["channel"];
+  leadId?: number;
+  crmContactId?: number;
+}
+
+type OutboundTestTransport = (msg: OutboundTestMessage) => Promise<string | null> | string | null;
+let outboundTestTransport: OutboundTestTransport | null = null;
+
+/** Digunakan hanya oleh suite test otomatis untuk menangkap pesan keluar tanpa socket WA live. */
+export function setOutboundTestTransport(handler: OutboundTestTransport | null): void {
+  outboundTestTransport = handler;
+}
+
 export async function sendWhatsAppText(
   jid: string,
   text: string,
   simulateTyping = true,
   accountId = 1,
-  quoted?: QuotedMessageRef
+  quoted?: QuotedMessageRef,
+  guardContext?: OutboundGuardContext
 ): Promise<string | null> {
+  assertOutboundAutomationAllowed(accountId, jid, guardContext);
+
+  if (outboundTestTransport) {
+    const msgId = await outboundTestTransport({
+      kind: "text",
+      accountId,
+      jid,
+      text,
+      channel: guardContext?.channel,
+      leadId: guardContext?.leadId,
+      crmContactId: guardContext?.crmContactId,
+    });
+    markSentByBot(msgId, accountId);
+    return msgId;
+  }
+
   const rt = getRuntime(accountId);
   if (!rt.sock || rt.state.status !== "connected") {
     throw new Error("WhatsApp belum terhubung");
@@ -1033,8 +1072,25 @@ export async function sendWhatsAppImage(
   imageBuffer: Buffer,
   caption?: string,
   accountId = 1,
-  quoted?: QuotedMessageRef
+  quoted?: QuotedMessageRef,
+  guardContext?: OutboundGuardContext
 ): Promise<string | null> {
+  assertOutboundAutomationAllowed(accountId, jid, guardContext);
+
+  if (outboundTestTransport) {
+    const msgId = await outboundTestTransport({
+      kind: "image",
+      accountId,
+      jid,
+      text: caption?.trim() || undefined,
+      channel: guardContext?.channel,
+      leadId: guardContext?.leadId,
+      crmContactId: guardContext?.crmContactId,
+    });
+    markSentByBot(msgId, accountId);
+    return msgId;
+  }
+
   const rt = getRuntime(accountId);
   if (!rt.sock || rt.state.status !== "connected") {
     throw new Error("WhatsApp belum terhubung");

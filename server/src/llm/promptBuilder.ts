@@ -1,4 +1,5 @@
 import type { ChatCompletionMessageParam } from "openai/resources/chat/completions";
+import { evaluateLeadPolicy } from "../automation/policyGate.js";
 import {
   crmRepo,
   labelRepo,
@@ -136,6 +137,37 @@ export function buildStaticSystemPrompt(options?: {
   ].join("\n");
 }
 
+export function isLeadAiAutoReplyEnabled(
+  accountId: number,
+  lead: Lead | { id: number; phone: string; jid?: string; status?: Lead["status"] }
+): { enabled: boolean; isCrm: boolean } {
+  const normalizedLead: Lead = {
+    jid: `${lead.phone || "0"}@s.whatsapp.net`,
+    status: "NEW_LEAD",
+    is_paused: 0,
+    paused_until: null,
+    account_id: accountId,
+    push_name: null,
+    custom_name: null,
+    avatar_url: null,
+    address: null,
+    city: null,
+    email: null,
+    notes: null,
+    shareloc_url: null,
+    ad_source: null,
+    ad_title: null,
+    contact_saved_at: null,
+    followup_step: 0,
+    last_followup_at: null,
+    last_message_at: "",
+    created_at: "",
+    ...lead,
+  };
+  const policy = evaluateLeadPolicy(accountId, normalizedLead);
+  return { enabled: policy.aiSwitchEnabled && !policy.isGroup && !policy.isWhitelisted, isCrm: policy.isCrm };
+}
+
 export function resolveCrmCatalogPromptOptions(
   accountId: number,
   isCrmCustomer: boolean,
@@ -269,10 +301,11 @@ export function buildDeepSeekMessages(
   latestText: string
 ): ChatCompletionMessageParam[] {
   const accountId = lead.account_id ?? 1;
-  const crmContact = crmRepo.findForLead(lead.id, lead.phone, accountId);
+  const isCrm = crmRepo.isCrmLead(lead.id, lead.phone, accountId);
+  const crmContact = isCrm ? crmRepo.findForLead(lead.id, lead.phone, accountId) : undefined;
   const catalogOptions = resolveCrmCatalogPromptOptions(
     accountId,
-    Boolean(crmContact),
+    isCrm,
     crmContact?.crm_step ?? 0
   );
   const result: ChatCompletionMessageParam[] = [

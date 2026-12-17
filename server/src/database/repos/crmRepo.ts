@@ -8,25 +8,37 @@ function hasCrmTriggerLabel(
   accountId: number,
   leadId: number | null | undefined,
   phone: string,
-  requireLabel: string
+  requireLabel: string,
+  secondaryLeadId?: number | null
 ): boolean {
   const db = getDb();
   const cleanPhone = normalizeIndoPhone(phone);
-  const targetLeadId =
-    leadId ??
-    (cleanPhone ? leadRepo.findByPhone(cleanPhone, accountId)?.id : undefined) ??
-    null;
-  if (!targetLeadId) return false;
+  const candidateLeadIds = Array.from(
+    new Set(
+      [
+        leadId,
+        secondaryLeadId,
+        cleanPhone ? leadRepo.findByPhone(cleanPhone, accountId)?.id : undefined,
+      ].filter((id): id is number => typeof id === "number" && id > 0)
+    )
+  );
+  if (candidateLeadIds.length === 0 && !cleanPhone) return false;
   const row = db
     .prepare(
       `SELECT 1 as ok
        FROM lead_labels ll
        JOIN wa_labels w ON w.id = ll.label_id AND w.account_id = ll.account_id
-       WHERE ll.account_id = ? AND ll.lead_id = ? AND w.deleted = 0
+       JOIN leads l ON l.id = ll.lead_id AND l.account_id = ll.account_id
+       WHERE ll.account_id = ?
+         AND w.deleted = 0
          AND lower(trim(w.name)) = lower(trim(?))
+         AND (
+           ${candidateLeadIds.length > 0 ? `ll.lead_id IN (${candidateLeadIds.map(() => "?").join(", ")}) OR ` : ""}
+           (? != '' AND l.phone = ?)
+         )
        LIMIT 1`
     )
-    .get(accountId, targetLeadId, requireLabel);
+    .get(accountId, requireLabel, ...candidateLeadIds, cleanPhone, cleanPhone);
   return Boolean(row);
 }
 
@@ -108,7 +120,19 @@ export const crmRepo = {
   },
 
   isCrmLead(leadId: number, phone: string, accountId = 1): boolean {
-    return Boolean(this.findForLead(leadId, phone, accountId));
+    const contact = this.findForLead(leadId, phone, accountId);
+    if (!contact) return false;
+    const requireLabel = settingsRepo.get("auto_crm_require_label", accountId)?.trim();
+    if (requireLabel && contact.source === "order") {
+      return hasCrmTriggerLabel(
+        accountId,
+        leadId,
+        phone || contact.phone,
+        requireLabel,
+        contact.lead_id
+      );
+    }
+    return true;
   },
 
   upsertFromOrder(input: {
@@ -467,12 +491,12 @@ export const crmRepo = {
     return this.findById(id);
   },
 
-  enrollOnTriggerLabel(lead: Lead, labelName: string): void {
+  enrollOnTriggerLabel(lead: Lead, labelName: string): boolean {
     const accountId = lead.account_id ?? 1;
-    if (lead.status === "WHITELIST") return;
+    if (lead.status === "WHITELIST") return false;
     const targetLabel = settingsRepo.get("auto_crm_require_label", accountId)?.trim();
-    if (!targetLabel) return;
-    if (labelName.trim().toLowerCase() !== targetLabel.toLowerCase()) return;
+    if (!targetLabel) return false;
+    if (labelName.trim().toLowerCase() !== targetLabel.toLowerCase()) return false;
 
     const db = getDb();
     const cleanPhone = normalizeIndoPhone(lead.phone);
@@ -494,6 +518,7 @@ export const crmRepo = {
         leadId: lead.id,
         ...(latestOrder?.created_at ? { orderedAt: latestOrder.created_at } : {}),
       });
+      return true;
     } else if (existing.crm_step === 0) {
       // Idempotent guard: never reset last_order_at to 'now' when Baileys re-emits
       // labels.association on reconnect/app-state sync; only advance if a newer order exists.
@@ -501,9 +526,12 @@ export const crmRepo = {
         db.prepare(
           `UPDATE crm_contacts SET last_order_at = ?, lead_id = COALESCE(lead_id, ?) WHERE id = ?`
         ).run(latestOrder.created_at, lead.id, existing.id);
+        return true;
       } else if (!existing.lead_id) {
         db.prepare(`UPDATE crm_contacts SET lead_id = ? WHERE id = ?`).run(lead.id, existing.id);
+        return true;
       }
+      return false;
     } else {
       if (latestOrder && (!existing.last_order_at || latestOrder.created_at > existing.last_order_at)) {
         db.prepare(
@@ -511,7 +539,9 @@ export const crmRepo = {
            SET last_order_at = ?, crm_step = 0, last_crm_at = NULL, crm_enabled = 1, lead_id = COALESCE(lead_id, ?)
            WHERE id = ?`
         ).run(latestOrder.created_at, lead.id, existing.id);
+        return true;
       }
+      return false;
     }
   },
 

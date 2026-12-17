@@ -61,6 +61,8 @@ botwa-superdurian/
 │       ├── index.ts                # Entry point server, init DB, Baileys, Express & Socket.IO
 │       ├── config/
 │       │   └── env.ts              # Validasi environment variables (.env)
+│       ├── automation/
+│       │   └── policyGate.ts       # Central Policy Gate (AI Akuisisi vs AI CRM, Follow-Up, CRM, & Fail-Safe Outbound Guard)
 │       ├── whatsapp/
 │       │   ├── client.ts           # Koneksi Baileys, QR emitter, auto-reconnect, kirim pesan & calls
 │       │   ├── waRuntime.ts        # Manajemen runtime multi-akun, auth dir, state, & guard bot-sent
@@ -92,7 +94,10 @@ botwa-superdurian/
 │           ├── logger.ts           # Logger terstruktur (Pino)
 │           └── phone.ts            # Normalisasi JID & nomor HP (628xxx)
 │   └── tests/
-│       └── enterprise-qa.test.mjs  # Suite pengujian otomatis (`npm test`)
+│       ├── enterprise-qa.test.mjs      # Suite pengujian konsistensi enterprise (`npm test`)
+│       ├── boundary-invariants.test.mjs # Uji batas & regresi BUG-001 s.d. BUG-067
+│       ├── switch-isolation-e2e.test.mjs # E2E & stress test 200 pesan switch Akuisisi vs CRM + BUG-068
+│       └── policy-matrix.test.mjs      # Exhaustive 640-cell State-Matrix & Fail-Safe Outbound Gate
 │
 └── client/                         # Frontend React + Vite Dashboard
     ├── package.json

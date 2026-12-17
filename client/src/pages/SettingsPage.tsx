@@ -65,6 +65,7 @@ export function SettingsPage({ waState, onConnectWa, onLogoutWa }: SettingsPageP
 
   // Kontrol Bot
   const [botEnabled, setBotEnabled] = useState(true);
+  const [crmAiEnabled, setCrmAiEnabled] = useState(true);
   const [syncFullHistory, setSyncFullHistory] = useState(true);
   const [confirmLogoutOpen, setConfirmLogoutOpen] = useState(false);
   const [clearDataOnLogout, setClearDataOnLogout] = useState(false);
@@ -206,6 +207,7 @@ export function SettingsPage({ waState, onConnectWa, onLogoutWa }: SettingsPageP
   useEffect(() => {
     void api.getSettings().then(({ settings, meta }) => {
       setBotEnabled(settings.bot_enabled !== "false");
+      setCrmAiEnabled(settings.crm_ai_enabled !== "false");
       setSyncFullHistory(settings.sync_full_history !== "false");
       setFbAutoDetect(settings.fb_auto_detect !== "false");
 
@@ -322,6 +324,7 @@ export function SettingsPage({ waState, onConnectWa, onLogoutWa }: SettingsPageP
     }) => {
       if (accountId !== undefined && accountId !== getActiveAccountId()) return;
       setBotEnabled(settings.bot_enabled !== "false");
+      setCrmAiEnabled(settings.crm_ai_enabled !== "false");
       setFbAutoDetect(settings.fb_auto_detect !== "false");
       if (settings.auto_labeling_rules) {
         try {
@@ -389,6 +392,7 @@ export function SettingsPage({ waState, onConnectWa, onLogoutWa }: SettingsPageP
     try {
       await api.updateSettings({
         bot_enabled: String(botEnabled),
+        crm_ai_enabled: String(crmAiEnabled),
         sync_full_history: String(syncFullHistory),
         fb_auto_detect: String(fbAutoDetect),
         auto_save_contact_enabled: String(autoSaveContactEnabled),
@@ -1161,12 +1165,22 @@ export function SettingsPage({ waState, onConnectWa, onLogoutWa }: SettingsPageP
               <CardContent className="space-y-4">
                 <div className="flex items-center justify-between rounded-md border border-border p-3">
                   <div>
-                    <p className="text-sm font-medium">Aktifkan Auto-Reply AI</p>
+                    <p className="text-sm font-medium">Aktifkan AI Akuisisi (Non-CRM)</p>
                     <p className="text-xs text-muted-foreground">
-                      Matikan sementara jika seluruh CS ditangani manual.
+                      Matikan sementara jika chat prospek baru / iklan FB ditangani manual oleh admin.
                     </p>
                   </div>
                   <Switch checked={botEnabled} onCheckedChange={setBotEnabled} />
+                </div>
+
+                <div className="flex items-center justify-between rounded-md border border-border p-3">
+                  <div>
+                    <p className="text-sm font-medium">Aktifkan AI CRM (Pelanggan Pasca-Order)</p>
+                    <p className="text-xs text-muted-foreground">
+                      Kontrol terpisah untuk balasan otomatis AI khusus kontak yang terdaftar di CRM.
+                    </p>
+                  </div>
+                  <Switch checked={crmAiEnabled} onCheckedChange={setCrmAiEnabled} />
                 </div>
 
                 <div className="flex items-center justify-between rounded-md border border-border p-3">

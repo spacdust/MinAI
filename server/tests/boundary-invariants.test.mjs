@@ -208,6 +208,7 @@ describe("MinAI Boundary & Invariant Test Suite (BUG-001 to BUG-056)", () => {
     labelRepo.sweepPendingChatLabelsForAccount(accountId);
     assert.equal(labelRepo.getForLead(lead.id).length, 0, "Multi-LID detach must not resurrect");
     assert.equal(crmRepo.findByPhone(phone, accountId), undefined, "CRM contact must unenroll when trigger label removed");
+    settingsRepo.set("auto_crm_require_label", "", accountId);
   });
 
   it("respects followup_reset_on_customer_reply toggle and exports >200 orders safely ([BUG-020], [BUG-022], [BUG-042])", () => {
@@ -1691,9 +1692,9 @@ describe("MinAI Boundary & Invariant Test Suite (BUG-001 to BUG-056)", () => {
 
   it("applies anti-pushy after-sales rules and append/custom CRM AI rules modes separately from FB lead closing", async () => {
     const { buildDeepSeekMessages, buildStaticSystemPrompt } = await import("../dist/llm/promptBuilder.js");
-    const { crmRepo } = await import("../dist/database/repositories.js");
+    const { accountRepo, crmRepo } = await import("../dist/database/repositories.js");
 
-    const accountId = 1;
+    const accountId = accountRepo.create("Test CRM After-Sales Prompt").id;
     const prevMode = settingsRepo.get("auto_crm_ai_rules_mode", accountId);
     const prevGuideline = settingsRepo.get("auto_crm_ai_guideline", accountId);
     const prevRepeat = settingsRepo.get("auto_crm_repeat_order_mode", accountId);
@@ -1756,5 +1757,188 @@ describe("MinAI Boundary & Invariant Test Suite (BUG-001 to BUG-056)", () => {
       if (prevGuideline !== undefined) settingsRepo.set("auto_crm_ai_guideline", prevGuideline, accountId);
       if (prevRepeat !== undefined) settingsRepo.set("auto_crm_repeat_order_mode", prevRepeat, accountId);
     }
+  });
+
+  it("enforces independent AI Akuisisi (bot_enabled) vs AI CRM (crm_ai_enabled) across all 4 combinations and multi-account", async () => {
+    const { isLeadAiAutoReplyEnabled } = await import("../dist/llm/promptBuilder.js");
+    const { accountRepo, crmRepo } = await import("../dist/database/repositories.js");
+
+    const accountA = accountRepo.create("Test Akuisisi CRM A").id;
+    const accountB = accountRepo.create("Test Akuisisi CRM B").id;
+    const acqLead = leadRepo.upsertFromIncoming({
+      accountId: accountA,
+      jid: "628777001001@s.whatsapp.net",
+      phone: "628777001001",
+      pushName: "Non CRM Lead",
+    });
+    const crmLead = leadRepo.upsertFromIncoming({
+      accountId: accountA,
+      jid: "628777001002@s.whatsapp.net",
+      phone: "628777001002",
+      pushName: "CRM Lead",
+    });
+    crmRepo.upsertFromOrder({
+      accountId: accountA,
+      leadId: crmLead.id,
+      phone: crmLead.phone,
+      name: "CRM Lead",
+    });
+
+    // 1. Akuisisi OFF, CRM AI ON -> non-CRM blocked, CRM allowed
+    settingsRepo.set("bot_enabled", "false", accountA);
+    settingsRepo.set("crm_ai_enabled", "true", accountA);
+    assert.deepEqual(isLeadAiAutoReplyEnabled(accountA, acqLead), { enabled: false, isCrm: false });
+    assert.deepEqual(isLeadAiAutoReplyEnabled(accountA, crmLead), { enabled: true, isCrm: true });
+
+    // 2. Akuisisi ON, CRM AI OFF -> non-CRM allowed, CRM blocked
+    settingsRepo.set("bot_enabled", "true", accountA);
+    settingsRepo.set("crm_ai_enabled", "false", accountA);
+    assert.deepEqual(isLeadAiAutoReplyEnabled(accountA, acqLead), { enabled: true, isCrm: false });
+    assert.deepEqual(isLeadAiAutoReplyEnabled(accountA, crmLead), { enabled: false, isCrm: true });
+
+    // 3. Multi-account isolation: account B keeps defaults (both ON)
+    const crmLeadB = leadRepo.upsertFromIncoming({
+      accountId: accountB,
+      jid: "628777001003@s.whatsapp.net",
+      phone: "628777001003",
+      pushName: "CRM Lead B",
+    });
+    crmRepo.upsertFromOrder({
+      accountId: accountB,
+      leadId: crmLeadB.id,
+      phone: crmLeadB.phone,
+      name: "CRM Lead B",
+    });
+    assert.equal(isLeadAiAutoReplyEnabled(accountB, crmLeadB).enabled, true);
+  });
+
+  it("blocks processCustomerMessage before any LLM API call & isolates recoverRecentUnansweredLeads when bot_enabled/crm_ai_enabled are OFF", async () => {
+    const { processCustomerMessage } = await import("../dist/llm/deepseek.js");
+    const { isLeadAiAutoReplyEnabled } = await import("../dist/llm/promptBuilder.js");
+    const { recoverRecentUnansweredLeads, registerMessageProcessor } = await import(
+      "../dist/whatsapp/messageHandler.js"
+    );
+    const { accountRepo, crmRepo } = await import("../dist/database/repositories.js");
+
+    const accId = accountRepo.create("Full Leak QA Account").id;
+    settingsRepo.set("llm_api_key", "sk-qa-must-not-be-called", accId);
+    settingsRepo.set("llm_base_url", "http://127.0.0.1:9/unreachable", accId);
+
+    const acqLead = leadRepo.upsertFromIncoming({
+      accountId: accId,
+      jid: "628777002001@s.whatsapp.net",
+      phone: "628777002001",
+      pushName: "Leak QA Acq",
+    });
+    const crmLead = leadRepo.upsertFromIncoming({
+      accountId: accId,
+      jid: "628777002002@s.whatsapp.net",
+      phone: "628777002002",
+      pushName: "Leak QA CRM",
+    });
+    crmRepo.upsertFromOrder({
+      accountId: accId,
+      leadId: crmLead.id,
+      phone: crmLead.phone,
+      name: "Leak QA CRM",
+    });
+
+    // Both have unanswered customer messages right now
+    messageRepo.create({
+      accountId: accId,
+      leadId: acqLead.id,
+      senderType: "customer",
+      content: "Halo cek harga",
+    });
+    messageRepo.create({
+      accountId: accId,
+      leadId: crmLead.id,
+      senderType: "customer",
+      content: "Alhamdulillah puas",
+    });
+
+    const mockIo = { emit: () => {} };
+
+    // 1. Akuisisi OFF, CRM AI ON -> processCustomerMessage on non-CRM must abort BEFORE hitting unreachable LLM URL
+    settingsRepo.set("bot_enabled", "false", accId);
+    settingsRepo.set("crm_ai_enabled", "true", accId);
+    await processCustomerMessage(
+      { accountId: accId, jid: acqLead.jid, leadId: acqLead.id, combinedText: "Halo cek harga", messageCount: 1 },
+      mockIo
+    );
+    const msgsAfterAcqOff = messageRepo.getRecentForContext(acqLead.id, 10);
+    assert.equal(msgsAfterAcqOff.length, 1);
+
+    // 2. Akuisisi ON, CRM AI OFF -> processCustomerMessage on CRM must abort BEFORE hitting unreachable LLM URL
+    settingsRepo.set("bot_enabled", "true", accId);
+    settingsRepo.set("crm_ai_enabled", "false", accId);
+    await processCustomerMessage(
+      { accountId: accId, jid: crmLead.jid, leadId: crmLead.id, combinedText: "Alhamdulillah puas", messageCount: 1 },
+      mockIo
+    );
+    const msgsAfterCrmOff = messageRepo.getRecentForContext(crmLead.id, 10);
+    assert.equal(msgsAfterCrmOff.length, 1);
+
+    // 3. Recovery respects independent bot_enabled vs crm_ai_enabled even when not connected? (guarded by processor)
+    // Verify both OFF returns 0 immediately
+    settingsRepo.set("bot_enabled", "false", accId);
+    settingsRepo.set("crm_ai_enabled", "false", accId);
+    registerMessageProcessor(async () => {});
+    assert.equal(await recoverRecentUnansweredLeads(accId, mockIo, 10), 0);
+
+    // 4. CRM contact must NEVER pass Follow-Up scheduler eligibility even if status is ASKING & is_paused = 0
+    const { isEligibleForScheduledFollowUp, sendFollowUpToLead } = await import(
+      "../dist/whatsapp/followUpScheduler.js"
+    );
+    leadRepo.updateStatus(crmLead.id, "ASKING");
+    leadRepo.setPaused(crmLead.id, false);
+    const freshCrmLead = leadRepo.findById(crmLead.id);
+    const freshAcqLead = leadRepo.findById(acqLead.id);
+    assert.equal(isEligibleForScheduledFollowUp(freshCrmLead, accId, true), false);
+    assert.equal(isEligibleForScheduledFollowUp(freshAcqLead, accId, true), true);
+
+    // 4b. Scheduled sendFollowUpToLead also aborts before WA send if contact is in CRM or bot_enabled=false
+    await sendFollowUpToLead(
+      freshCrmLead,
+      0,
+      { id: "fu-race", delayMinutes: 30, mode: "manual", message: "Cek kak" },
+      mockIo
+    );
+    assert.equal(leadRepo.findById(crmLead.id)?.followup_step ?? 0, 0);
+
+    settingsRepo.set("followup_allow_when_paused", "false", accId);
+    settingsRepo.set("bot_enabled", "false", accId);
+    await sendFollowUpToLead(
+      freshAcqLead,
+      0,
+      { id: "fu-bot-off", delayMinutes: 30, mode: "manual", message: "Cek kak" },
+      mockIo
+    );
+    assert.equal(leadRepo.findById(acqLead.id)?.followup_step ?? 0, 0);
+
+    // 4c. Sync with auto_crm_require_label: unlabeled order contact falls back to Acquisition switch (not CRM)
+    settingsRepo.set("auto_crm_require_label", "Order Selesai", accId);
+    settingsRepo.set("bot_enabled", "true", accId);
+    settingsRepo.set("crm_ai_enabled", "false", accId);
+    assert.deepEqual(isLeadAiAutoReplyEnabled(accId, crmLead), { enabled: true, isCrm: false });
+    settingsRepo.set("auto_crm_require_label", "", accId);
+    assert.deepEqual(isLeadAiAutoReplyEnabled(accId, crmLead), { enabled: false, isCrm: true });
+
+    // 5. WHITELIST lead must NEVER appear in listRecentUnansweredLeads
+    const wlLead = leadRepo.upsertFromIncoming({
+      accountId: accId,
+      jid: "628777002003@s.whatsapp.net",
+      phone: "628777002003",
+      pushName: "Whitelist Guard",
+      status: "WHITELIST",
+    });
+    messageRepo.create({
+      accountId: accId,
+      leadId: wlLead.id,
+      senderType: "customer",
+      content: "Halo",
+    });
+    const recCandidates = leadRepo.listRecentUnansweredLeads(accId, 10, 50);
+    assert.equal(recCandidates.some((l) => l.id === wlLead.id), false);
   });
 });

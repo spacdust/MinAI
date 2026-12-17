@@ -279,7 +279,9 @@ export async function syncAssignChatLabel(
     const leadForCrm = leadRepo.findById(leadId);
     const addedLabel = labelRepo.listActive(resolvedAccountId).find((l) => l.id === labelId);
     if (leadForCrm && addedLabel) {
-      crmRepo.enrollOnTriggerLabel(leadForCrm, addedLabel.name);
+      if (crmRepo.enrollOnTriggerLabel(leadForCrm, addedLabel.name)) {
+        ioRef?.emit("crm:updated", { accountId: resolvedAccountId, phone: leadForCrm.phone });
+      }
       if (isOrderCompletionLabel(addedLabel.name, resolvedAccountId)) {
         const confirmed = orderRepo.confirmPendingForLead(leadId);
         for (const ord of confirmed) {

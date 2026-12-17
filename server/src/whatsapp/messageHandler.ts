@@ -5,6 +5,7 @@ import type { Server as SocketIOServer } from "socket.io";
 import { env } from "../config/env.js";
 import { crmRepo, labelRepo, leadRepo, messageRepo, settingsRepo, type MessageType } from "../database/repositories.js";
 import { getKnowledge } from "../knowledge/loader.js";
+import { evaluateLeadPolicy } from "../automation/policyGate.js";
 import { logActivity } from "../utils/activityLogger.js";
 import { logger } from "../utils/logger.js";
 import { isGroupJid, isPrivateUserJid } from "../utils/phone.js";
@@ -667,17 +668,12 @@ export async function handleIncomingMessages(
       });
     }
 
-    const botEnabled = settingsRepo.get("bot_enabled", accountId) !== "false";
-    const isPaused = leadRepo.isCurrentlyPaused(lead);
+    const policy = evaluateLeadPolicy(accountId, lead);
 
-    if (!botEnabled || isPaused) {
+    if (!policy.canAutoReplyAi) {
       if (
         !isStaleAppend &&
-        !isWhitelisted &&
-        settingsRepo.get("auto_crm_escalate_on_reply", accountId) !== "false" &&
-        lead.status !== "NEED_HUMAN" &&
-        lead.status !== "CRM_NEED_HUMAN" &&
-        crmRepo.isCrmLead(lead.id, lead.phone, accountId) &&
+        policy.shouldEscalateCrmOnReply &&
         !messageRepo.hasRecentAdminReply(lead.id, 15)
       ) {
         leadRepo.updateStatus(lead.id, "CRM_NEED_HUMAN");
@@ -715,7 +711,17 @@ export async function handleIncomingMessages(
           target: lead.phone,
         });
       }
-      logger.debug({ accountId, jid, botEnabled, isPaused }, "Skipping AI reply (bot off or lead paused)");
+      logger.debug(
+        {
+          accountId,
+          jid,
+          aiAutoReplyEnabled: policy.aiSwitchEnabled,
+          isCrm: policy.isCrm,
+          isPaused: policy.isPaused,
+          blockReason: policy.aiBlockReason,
+        },
+        "Skipping AI reply (bot off or lead paused)"
+      );
       continue;
     }
 
@@ -792,7 +798,9 @@ export async function recoverRecentUnansweredLeads(
   windowMinutes = 10
 ): Promise<number> {
   if (!customProcessor) return 0;
-  if (settingsRepo.get("bot_enabled", accountId) === "false") return 0;
+  const acqOff = settingsRepo.get("bot_enabled", accountId) === "false";
+  const crmAiOff = settingsRepo.get("crm_ai_enabled", accountId) === "false";
+  if (acqOff && crmAiOff) return 0;
   if (getWaState(accountId).status !== "connected") return 0;
 
   const candidates = leadRepo.listRecentUnansweredLeads(accountId, windowMinutes);
@@ -801,7 +809,7 @@ export async function recoverRecentUnansweredLeads(
   for (const lead of candidates) {
     if (recoveringLeadIds.has(lead.id)) continue;
     if (debouncer.hasPending(lead.jid, accountId)) continue;
-    if (leadRepo.isCurrentlyPaused(lead)) continue;
+    if (!evaluateLeadPolicy(accountId, lead).canAutoReplyAi) continue;
 
     const recent = messageRepo.getRecentForContext(lead.id, 15);
     const trailingTexts: string[] = [];

@@ -37,7 +37,7 @@
 
 ### 6. CRM Repeat Order (1–30 Hari)
 - Menjadwalkan pesan repeat order bertahap hingga 30 hari berdasarkan pesanan atau label pemicu WhatsApp.
-- Mendukung mode manual maupun AI dengan **Instruksi AI Khusus CRM (After-Sales)** (opsi gabung atau terpisah dari aturan CS utama) agar AI tidak terkesan memaksa repeat order saat pelanggan memberi testimoni positif, serta **katalog produk khusus CRM**, opsi mengaktifkan kembali AI setelah layer terkirim, dan fallback otomatis ke `CRM Butuh Admin` jika AI gagal.
+- Mendukung mode manual maupun AI dengan **switch on/off AI CRM (`crm_ai_enabled`) yang terpisah dari AI Akuisisi**, **Instruksi AI Khusus CRM (After-Sales)** (opsi gabung atau terpisah dari aturan CS utama) agar AI tidak terkesan memaksa repeat order saat pelanggan memberi testimoni positif, **katalog produk khusus CRM**, opsi mengaktifkan kembali AI setelah layer terkirim, dan fallback otomatis ke `CRM Butuh Admin` jika AI gagal.
 - Dilengkapi pengaturan jam kirim aktif, opsi **Lewati Hari Minggu**, tampilan label WhatsApp, waktu kirim layer terakhir, ubah tahap satuan/massal, serta *quick chat drawer*.
 
 ### 7. Auto-Labeling Dinamis, Data Pelanggan, & Sinkronisasi Riwayat

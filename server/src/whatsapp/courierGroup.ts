@@ -109,7 +109,9 @@ export async function sendTextToCourierGroup(
         locationCoords.address,
         accountId
       )
-    : await sendWhatsAppText(groupJid, text, false, accountId);
+    : await sendWhatsAppText(groupJid, text, false, accountId, undefined, {
+        channel: "system_notify",
+      });
 
   const subject = (await resolveGroupSubject(groupJid, accountId)) || groupJid;
   const groupLead = leadRepo.upsertFromIncoming({

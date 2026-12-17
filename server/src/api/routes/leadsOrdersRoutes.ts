@@ -555,7 +555,8 @@ export function registerLeadsOrdersRoutes(apiRouter: Router, io: SocketIOServer)
               fromMe: quotedTarget.fromMe,
               content: quotedTarget.content,
             }
-          : undefined
+          : undefined,
+        { channel: "manual_admin", leadId: lead.id }
       );
       const savedMsg = messageRepo.create({
         accountId,
@@ -906,7 +907,8 @@ export function registerLeadsOrdersRoutes(apiRouter: Router, io: SocketIOServer)
               fromMe: quotedTarget.fromMe,
               content: quotedTarget.content,
             }
-          : undefined
+          : undefined,
+        { channel: "manual_admin", leadId: lead.id }
       );
       const mediaUrl = saveOutgoingMediaBuffer(file.buffer, file.mimetype, file.originalname);
       const savedMsg = messageRepo.create({

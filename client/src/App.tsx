@@ -81,6 +81,7 @@ function DashboardShell() {
   const [orders, setOrders] = useState<Order[]>([]);
   const [stats, setStats] = useState<DashboardStats | null>(null);
   const [botEnabled, setBotEnabled] = useState(true);
+  const [crmAiEnabled, setCrmAiEnabled] = useState(true);
   const [llmReady, setLlmReady] = useState(false);
   const [llmBalanceText, setLlmBalanceText] = useState<string | null>(null);
   const [llmBalanceLow, setLlmBalanceLow] = useState(false);
@@ -108,6 +109,7 @@ function DashboardShell() {
         orders: Order[];
         stats: DashboardStats | null;
         botEnabled: boolean;
+        crmAiEnabled: boolean;
       }
     >
   >(new Map());
@@ -238,6 +240,7 @@ function DashboardShell() {
         .then((r) => {
           if (isStale()) return;
           setBotEnabled(r.settings.bot_enabled !== "false");
+          setCrmAiEnabled(r.settings.crm_ai_enabled !== "false");
           setLlmReady(Boolean(r.settings.llm_api_key?.trim() || r.meta?.hasEnvDefaultKey));
         })
         .catch(() => {});
@@ -367,6 +370,7 @@ function DashboardShell() {
     const onOrderCreated = ({ accountId, order }: { accountId?: number; order: Order }) => {
       if ((accountId ?? order.account_id ?? activeAccountId) !== activeAccountId) return;
       setOrders((prev) => [order, ...prev.filter((o) => o.id !== order.id)]);
+      void api.getCrmContacts({ filter: "all" }).then((r) => setCrmContacts(r.contacts)).catch(() => {});
       refreshStats();
       toast({
         type: "success",
@@ -390,6 +394,7 @@ function DashboardShell() {
     }) => {
       if ((accountId ?? activeAccountId) !== activeAccountId) return;
       setBotEnabled(settings.bot_enabled !== "false");
+      setCrmAiEnabled(settings.crm_ai_enabled !== "false");
       if (settings.llm_api_key?.trim()) {
         setLlmReady(true);
       }
@@ -535,8 +540,9 @@ function DashboardShell() {
       orders,
       stats,
       botEnabled,
+      crmAiEnabled,
     });
-  }, [activeAccountId, waState, leads, crmContacts, waLabels, orders, stats, botEnabled]);
+  }, [activeAccountId, waState, leads, crmContacts, waLabels, orders, stats, botEnabled, crmAiEnabled]);
 
   const handleSwitchAccount = (nextId: number) => {
     if (nextId === activeAccountId) return;
@@ -552,6 +558,7 @@ function DashboardShell() {
       setOrders(cached.orders);
       setStats(cached.stats);
       setBotEnabled(cached.botEnabled);
+      setCrmAiEnabled(cached.crmAiEnabled);
     } else {
       const targetAcc = accounts.find((a) => a.id === nextId);
       setWaState(
@@ -651,7 +658,16 @@ function DashboardShell() {
     await api.updateSettings({ bot_enabled: String(enabled) });
     toast({
       type: "info",
-      title: enabled ? "Balas Otomatis AI Diaktifkan" : "Balas Otomatis AI Dimatikan",
+      title: enabled ? "AI Akuisisi Diaktifkan" : "AI Akuisisi Dimatikan",
+    });
+  };
+
+  const handleToggleCrmAi = async (enabled: boolean) => {
+    setCrmAiEnabled(enabled);
+    await api.updateSettings({ crm_ai_enabled: String(enabled) });
+    toast({
+      type: "info",
+      title: enabled ? "AI CRM Diaktifkan" : "AI CRM Dimatikan",
     });
   };
 
@@ -720,6 +736,8 @@ function DashboardShell() {
           waState={waState}
           botEnabled={botEnabled}
           onToggleBot={handleToggleBot}
+          crmAiEnabled={crmAiEnabled}
+          onToggleCrmAi={handleToggleCrmAi}
           onOpenSettings={() => setActiveTab("settings")}
           onOpenMobileMenu={() => setMobileSidebarOpen(true)}
         />
@@ -776,6 +794,8 @@ function DashboardShell() {
                 leads={leads}
                 crmContacts={crmContacts}
                 waLabels={waLabels}
+                botEnabled={botEnabled}
+                crmAiEnabled={crmAiEnabled}
                 onLeadUpdated={handleLeadUpdated}
                 onLeadDeleted={handleLeadDeleted}
                 incomingMessage={incomingMessage}

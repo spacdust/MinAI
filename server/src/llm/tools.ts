@@ -398,7 +398,14 @@ export async function executeToolCall(
       });
     }
 
-    const waMessageId = await sendWhatsAppImage(ctx.lead.jid, buffer, caption || undefined, accountId);
+    const waMessageId = await sendWhatsAppImage(
+      ctx.lead.jid,
+      buffer,
+      caption || undefined,
+      accountId,
+      undefined,
+      { channel: "ai_reply", leadId: ctx.lead.id }
+    );
     const savedMsg = messageRepo.create({
       accountId,
       leadId: ctx.lead.id,

@@ -1,6 +1,7 @@
 import fs from "node:fs";
 import path from "node:path";
 import type { Server as SocketIOServer } from "socket.io";
+import { evaluateLeadPolicy } from "../automation/policyGate.js";
 import { env } from "../config/env.js";
 import { accountRepo, automationLogRepo, crmRepo, labelRepo, leadRepo, messageRepo, settingsRepo } from "../database/repositories.js";
 import { generateCrmMessage } from "../llm/deepseek.js";
@@ -57,10 +58,11 @@ export async function sendCrmLayerToContact(
   contactId: number,
   layerIndex: number,
   rule: CrmLayerRule,
-  io: SocketIOServer
+  io: SocketIOServer,
+  opts?: { manual?: boolean }
 ): Promise<void> {
   const fresh = crmRepo.findById(contactId);
-  if (!fresh || !fresh.crm_enabled) return;
+  if (!fresh || (!opts?.manual && !fresh.crm_enabled)) return;
   const accountId = fresh.account_id ?? 1;
 
   const cleanPhone = fresh.phone.replace(/\D/g, "");
@@ -70,18 +72,16 @@ export async function sendCrmLayerToContact(
     (fresh.lead_id ? leadRepo.findById(fresh.lead_id) : undefined) ??
     leadRepo.findByPhone(cleanPhone, accountId);
 
-  if (linkedLead && (linkedLead.status === "NEED_HUMAN" || linkedLead.status === "CRM_NEED_HUMAN")) {
-    return;
-  }
-
-  const requireLabel = settingsRepo.get("auto_crm_require_label", accountId)?.trim();
-  if (requireLabel && fresh.source === "order") {
-    if (!linkedLead) return;
-    const leadLabels = labelRepo.getForLead(linkedLead.id);
-    const hasTrigger = leadLabels.some(
-      (lb) => lb.name.trim().toLowerCase() === requireLabel.toLowerCase()
-    );
-    if (!hasTrigger) return;
+  if (linkedLead) {
+    const initialPolicy = evaluateLeadPolicy(accountId, linkedLead, { crmContact: fresh });
+    if (opts?.manual ? initialPolicy.isWhitelisted || initialPolicy.isGroup : !initialPolicy.canSendCrmLayer) {
+      return;
+    }
+  } else {
+    const requireLabel = settingsRepo.get("auto_crm_require_label", accountId)?.trim();
+    if (!opts?.manual && requireLabel && fresh.source === "order") {
+      return;
+    }
   }
 
   const displayName =
@@ -168,23 +168,30 @@ export async function sendCrmLayerToContact(
 
   // Re-check CRM & lead state right before sending to prevent race condition during AI call
   const latestCrm = crmRepo.findById(fresh.id);
-  if (!latestCrm || !latestCrm.crm_enabled || (latestCrm.crm_step ?? 0) !== (fresh.crm_step ?? layerIndex)) {
+  if (!latestCrm || (!opts?.manual && !latestCrm.crm_enabled) || (latestCrm.crm_step ?? 0) !== (fresh.crm_step ?? layerIndex)) {
     return;
   }
   const latestLead = linkedLead ? leadRepo.findById(linkedLead.id) : undefined;
+  const latestPolicy = latestLead
+    ? evaluateLeadPolicy(accountId, latestLead, { crmContact: latestCrm })
+    : null;
   if (
     latestLead &&
-    (latestLead.status === "NEED_HUMAN" ||
-      latestLead.status === "CRM_NEED_HUMAN" ||
+    ((opts?.manual ? latestPolicy?.isWhitelisted || latestPolicy?.isGroup : !latestPolicy?.canSendCrmLayer) ||
       (linkedLead?.last_message_at && latestLead.last_message_at !== linkedLead.last_message_at))
   ) {
     logger.info(
-      { accountId, contactId: fresh.id, leadId: latestLead.id },
+      { accountId, contactId: fresh.id, leadId: latestLead.id, reason: latestPolicy?.crmLayerBlockReason ?? "state_changed" },
       "Aborted CRM send because lead status or message changed during generation"
     );
     return;
   }
 
+  const guardContext = {
+    channel: opts?.manual ? ("crm_manual" as const) : ("crm_scheduled" as const),
+    leadId: latestLead?.id ?? linkedLead?.id,
+    crmContactId: fresh.id,
+  };
   const targetJid = linkedLead?.jid ?? `${cleanPhone}@s.whatsapp.net`;
   let waMessageId: string | null = null;
   let savedType: "text" | "image" = "text";
@@ -204,7 +211,7 @@ export async function sendCrmLayerToContact(
         ".webp": "image/webp",
         ".gif": "image/gif",
       };
-      waMessageId = await sendWhatsAppImage(targetJid, buffer, text || undefined, accountId);
+      waMessageId = await sendWhatsAppImage(targetJid, buffer, text || undefined, accountId, undefined, guardContext);
       savedType = "image";
       savedMediaUrl = imgUrl;
       savedMediaMime = mimeMap[ext] ?? "image/jpeg";
@@ -213,7 +220,7 @@ export async function sendCrmLayerToContact(
 
   if (!waMessageId) {
     if (!text) return;
-    waMessageId = await sendWhatsAppText(targetJid, text, false, accountId);
+    waMessageId = await sendWhatsAppText(targetJid, text, false, accountId, undefined, guardContext);
   }
 
   let savedMsgId: number | null = null;
@@ -250,11 +257,8 @@ export async function sendCrmLayerToContact(
 
   if (linkedLead) {
     await applyAutoLabelRules(linkedLead.id, "on_crm_layer", { layerNumber: layerIndex + 1 });
-    if (
-      settingsRepo.get("auto_crm_resume_ai", accountId) === "true" &&
-      linkedLead.status !== "NEED_HUMAN" &&
-      linkedLead.status !== "CRM_NEED_HUMAN"
-    ) {
+    const postSendLead = leadRepo.findById(linkedLead.id) ?? linkedLead;
+    if (evaluateLeadPolicy(accountId, postSendLead).canUnpauseCrmAfterLayer) {
       const resumedLead = leadRepo.setPaused(linkedLead.id, false);
       if (resumedLead) {
         io.emit("lead:updated", {

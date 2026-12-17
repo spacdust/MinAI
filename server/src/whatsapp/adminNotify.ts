@@ -88,7 +88,9 @@ export function notifyAccountAdmins(
 
   for (const adminPhone of adminPhones) {
     const adminJid = `${adminPhone}@s.whatsapp.net`;
-    void sendWhatsAppText(adminJid, notifText, false, accountId).catch((err) =>
+    void sendWhatsAppText(adminJid, notifText, false, accountId, undefined, {
+      channel: "system_notify",
+    }).catch((err) =>
       logger.warn(
         { err, accountId, adminPhone },
         `Failed to notify admin WhatsApp (${contextLabel})`

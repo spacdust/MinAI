@@ -97,8 +97,10 @@ describe("MinAI Browser UI E2E Smoke Suite (Playwright)", () => {
     await page.goto(`${baseUrl}/#inbox`, { waitUntil: "networkidle" });
     await page.waitForSelector("textarea");
 
-    // 1. Verify no outer vertical/horizontal overflow on Kotak Masuk & AI Draft button renders
+    // 1. Verify no outer vertical/horizontal overflow on Kotak Masuk & both AI TopBar switches + AI Draft render
     await page.getByRole("button", { name: "Saran balasan AI" }).waitFor({ state: "visible" });
+    await page.getByRole("switch", { name: "Aktifkan AI Akuisisi" }).waitFor({ state: "visible" });
+    await page.getByRole("switch", { name: "Aktifkan AI CRM" }).waitFor({ state: "visible" });
     const overflowCheck = await page.evaluate(() => {
       const main = document.querySelector("main");
       return {
@@ -140,7 +142,7 @@ describe("MinAI Browser UI E2E Smoke Suite (Playwright)", () => {
     // 5. Verify CRM Konfigurasi renders Instruksi AI Khusus CRM section cleanly
     await page.getByRole("button", { name: /^CRM$/i }).click();
     await page.getByRole("button", { name: /^Konfigurasi$/i }).click();
-    await page.getByText("Instruksi AI Khusus CRM (After-Sales)").waitFor({ state: "visible" });
+    await page.getByText(/Instruksi .*AI Khusus CRM/i).waitFor({ state: "visible" });
 
     assert.deepEqual(pageErrors, [], `Unexpected page errors: ${pageErrors.join("; ")}`);
     assert.deepEqual(server500s, [], `Unexpected 5xx responses: ${server500s.join("; ")}`);

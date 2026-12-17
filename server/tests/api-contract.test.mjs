@@ -283,4 +283,31 @@ describe("MinAI HTTP API & Socket.IO Contract Suite", () => {
       envObj.deepseekApiKey = prevEnvKey;
     }
   });
+
+  it("persists independent bot_enabled & crm_ai_enabled per account via PUT /api/settings", async () => {
+    const res1 = await fetch(`${baseUrl}/api/settings?accountId=1`, {
+      method: "PUT",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ settings: { bot_enabled: "false", crm_ai_enabled: "true" } }),
+    });
+    assert.equal(res1.status, 200);
+    const body1 = await res1.json();
+    assert.equal(body1.settings.bot_enabled, "false");
+    assert.equal(body1.settings.crm_ai_enabled, "true");
+
+    const res2 = await fetch(`${baseUrl}/api/settings?accountId=2`, {
+      method: "GET",
+    });
+    assert.equal(res2.status, 200);
+    const body2 = await res2.json();
+    assert.equal(body2.settings.bot_enabled, "true");
+    assert.equal(body2.settings.crm_ai_enabled, "true");
+
+    // Restore account 1 defaults
+    await fetch(`${baseUrl}/api/settings?accountId=1`, {
+      method: "PUT",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ settings: { bot_enabled: "true", crm_ai_enabled: "true" } }),
+    });
+  });
 });

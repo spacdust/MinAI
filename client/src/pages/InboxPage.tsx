@@ -78,6 +78,8 @@ interface InboxPageProps {
   leads: Lead[];
   crmContacts?: CrmContact[];
   waLabels: WaLabel[];
+  botEnabled?: boolean;
+  crmAiEnabled?: boolean;
   onLeadUpdated: (lead: Lead) => void;
   onLeadDeleted: (leadId: number) => void;
   incomingMessage: { leadId: number; message: Message } | null;
@@ -111,6 +113,8 @@ export function InboxPage({
   leads,
   crmContacts = [],
   waLabels,
+  botEnabled = true,
+  crmAiEnabled = true,
   onLeadUpdated,
   onLeadDeleted,
   incomingMessage,
@@ -221,13 +225,34 @@ export function InboxPage({
   const { crmLeadIdSet, crmPhoneSet } = useMemo(() => {
     const idSet = new Set<number>();
     const phoneSet = new Set<string>();
+    const normalizePhone = (raw: string) => {
+      const digits = raw.replace(/\D/g, "");
+      if (!digits) return "";
+      return digits.startsWith("0") ? `62${digits.slice(1)}` : digits;
+    };
     for (const c of crmContacts) {
       if (c.lead_id) idSet.add(c.lead_id);
-      const digits = c.phone.replace(/\D/g, "");
+      const digits = normalizePhone(c.phone);
       if (digits) phoneSet.add(digits);
     }
     return { crmLeadIdSet: idSet, crmPhoneSet: phoneSet };
   }, [crmContacts]);
+
+  const isLeadInCrm = (lead: Lead | null | undefined): boolean => {
+    if (!lead) return false;
+    if (lead.status === "CRM_NEED_HUMAN") return true;
+    if (crmLeadIdSet.has(lead.id)) return true;
+    const digits = lead.phone.replace(/\D/g, "");
+    const normDigits = digits.startsWith("0") ? `62${digits.slice(1)}` : digits;
+    return Boolean(normDigits && crmPhoneSet.has(normDigits));
+  };
+
+  const selectedIsCrm = isLeadInCrm(selectedLead);
+  const globalAiOffForSelected = Boolean(
+    selectedLead &&
+      selectedLead.status !== "WHITELIST" &&
+      (selectedIsCrm ? !crmAiEnabled : !botEnabled)
+  );
 
   const filteredLeads = useMemo(() => {
     const q = search.trim().toLowerCase();
@@ -257,12 +282,8 @@ export function InboxPage({
       ) {
         return false;
       }
-      if (filter === "crm") {
-        const digits = l.phone.replace(/\D/g, "");
-        const isInCrm = crmLeadIdSet.has(l.id) || Boolean(digits && crmPhoneSet.has(digits));
-        if (!isInCrm && l.status !== "CRM_NEED_HUMAN") {
-          return false;
-        }
+      if (filter === "crm" && !isLeadInCrm(l)) {
+        return false;
       }
       if (labelFilterId !== "ALL" && !(l.labels ?? []).some((lb) => lb.id === labelFilterId)) {
         return false;
@@ -298,9 +319,7 @@ export function InboxPage({
       if (l.is_paused) {
         counts.paused = (counts.paused ?? 0) + 1;
       }
-      const digits = l.phone.replace(/\D/g, "");
-      const isInCrm = crmLeadIdSet.has(l.id) || Boolean(digits && crmPhoneSet.has(digits));
-      if (isInCrm || l.status === "CRM_NEED_HUMAN") {
+      if (isLeadInCrm(l)) {
         counts.crm = (counts.crm ?? 0) + 1;
       }
     }
@@ -2592,6 +2611,25 @@ export function InboxPage({
                 <span className="flex items-center gap-1.5 font-medium">
                   Nomor Whitelist — AI, Follow-Up, dan CRM otomatis dinonaktifkan untuk kontak ini.
                 </span>
+              </div>
+            ) : globalAiOffForSelected ? (
+              <div className="flex items-center justify-between gap-2 border-t border-amber-500/30 bg-amber-500/10 px-4 py-1.5 text-xs text-amber-700 dark:text-amber-300">
+                <span className="flex items-center gap-1.5 font-medium">
+                  <AlertTriangle className="h-3.5 w-3.5 shrink-0" />
+                  {selectedIsCrm
+                    ? "Switch AI CRM sedang OFF — AI tidak membalas otomatis pelanggan CRM ini."
+                    : "Switch AI Akuisisi sedang OFF — AI tidak membalas otomatis kontak non-CRM ini."}
+                  {Boolean(selectedLead.followup_paused) ? " (Follow-Up juga dijeda)" : ""}
+                </span>
+                {Boolean(selectedLead.followup_paused) && (
+                  <button
+                    type="button"
+                    onClick={() => void handleToggleFollowUpPause()}
+                    className="shrink-0 rounded border border-amber-500/40 bg-background/70 px-2 py-0.5 text-[11px] font-semibold text-amber-800 hover:bg-background dark:text-amber-200"
+                  >
+                    Aktifkan Follow-Up
+                  </button>
+                )}
               </div>
             ) : selectedLead.is_paused ? (
               <div className="flex items-center justify-between gap-2 border-t border-amber-500/30 bg-amber-500/10 px-4 py-1.5 text-xs text-amber-700 dark:text-amber-300">

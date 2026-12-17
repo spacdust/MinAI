@@ -14,6 +14,8 @@ interface TopBarProps {
   waState: WaStatusSnapshot;
   botEnabled: boolean;
   onToggleBot: (enabled: boolean) => void;
+  crmAiEnabled: boolean;
+  onToggleCrmAi: (enabled: boolean) => void;
   onOpenSettings: () => void;
   onOpenMobileMenu?: () => void;
 }
@@ -61,6 +63,8 @@ export function TopBar({
   waState,
   botEnabled,
   onToggleBot,
+  crmAiEnabled,
+  onToggleCrmAi,
   onOpenSettings,
   onOpenMobileMenu,
 }: TopBarProps) {
@@ -186,12 +190,26 @@ export function TopBar({
           </span>
         </button>
 
-        <div className="flex items-center gap-2 rounded-full border border-border bg-secondary/50 px-3 py-1">
-          <span className="text-xs font-medium">Balas Otomatis</span>
+        <div
+          title="Balas otomatis AI untuk prospek baru / chat non-CRM"
+          className="flex items-center gap-2 rounded-full border border-border bg-secondary/50 px-2.5 py-1"
+        >
+          <span className="text-xs font-medium">AI Akuisisi</span>
           <Badge variant={botEnabled ? "default" : "secondary"} className="px-1.5 py-0 text-[10px]">
-            {botEnabled ? "AKTIF" : "NONAKTIF"}
+            {botEnabled ? "AKTIF" : "OFF"}
           </Badge>
-          <Switch checked={botEnabled} onCheckedChange={onToggleBot} label="Aktifkan balas otomatis" />
+          <Switch checked={botEnabled} onCheckedChange={onToggleBot} label="Aktifkan AI Akuisisi" />
+        </div>
+
+        <div
+          title="Balas otomatis AI khusus pelanggan yang terdaftar di CRM"
+          className="flex items-center gap-2 rounded-full border border-border bg-secondary/50 px-2.5 py-1"
+        >
+          <span className="text-xs font-medium">AI CRM</span>
+          <Badge variant={crmAiEnabled ? "default" : "secondary"} className="px-1.5 py-0 text-[10px]">
+            {crmAiEnabled ? "AKTIF" : "OFF"}
+          </Badge>
+          <Switch checked={crmAiEnabled} onCheckedChange={onToggleCrmAi} label="Aktifkan AI CRM" />
         </div>
       </div>
     </header>

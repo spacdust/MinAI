@@ -15,6 +15,7 @@ export const GLOBAL_SETTING_KEYS = new Set([
 
 export const DEFAULT_ACCOUNT_SETTINGS: Record<string, string> = {
   bot_enabled: "true",
+  crm_ai_enabled: "true",
   sync_full_history: "true",
   fb_auto_detect: "true",
   auto_use_customer_phone: "true",

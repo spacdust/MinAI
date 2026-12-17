@@ -1,8 +1,9 @@
 import fs from "node:fs";
 import path from "node:path";
 import type { Server as SocketIOServer } from "socket.io";
+import { evaluateLeadPolicy } from "../automation/policyGate.js";
 import { env } from "../config/env.js";
-import { accountRepo, automationLogRepo, labelRepo, leadRepo, messageRepo, settingsRepo, type Lead } from "../database/repositories.js";
+import { accountRepo, automationLogRepo, crmRepo, labelRepo, leadRepo, messageRepo, settingsRepo, type Lead } from "../database/repositories.js";
 import { generateFollowUpMessage } from "../llm/deepseek.js";
 import { logActivity } from "../utils/activityLogger.js";
 import { logger } from "../utils/logger.js";
@@ -107,7 +108,8 @@ export async function sendFollowUpToLead(
   freshLead: Lead,
   step: number,
   rule: FollowUpLayerRule,
-  io: SocketIOServer
+  io: SocketIOServer,
+  opts?: { manual?: boolean }
 ): Promise<Lead> {
   const accountId = freshLead.account_id ?? 1;
   const initialLastMsgAt = freshLead.last_message_at;
@@ -143,25 +145,29 @@ export async function sendFollowUpToLead(
 
   // Re-check lead state right before sending to prevent race condition if customer replied during AI call
   const latestLead = leadRepo.findById(freshLead.id);
-  const allowWhenPaused = settingsRepo.get("followup_allow_when_paused", accountId) === "true";
+  const latestPolicy = latestLead ? evaluateLeadPolicy(accountId, latestLead) : null;
+  const blockedManual =
+    !latestLead ||
+    latestLead.status === "WHITELIST" ||
+    Boolean(latestLead.followup_paused);
+  const blockedScheduled = !latestPolicy?.canSendScheduledFollowUp;
   if (
     !latestLead ||
-    Boolean(latestLead.followup_paused) ||
-    (!allowWhenPaused && leadRepo.isCurrentlyPaused(latestLead)) ||
+    (opts?.manual ? blockedManual : blockedScheduled) ||
     (latestLead.followup_step ?? 0) !== step ||
-    latestLead.last_message_at !== initialLastMsgAt ||
-    latestLead.status === "WHITELIST" ||
-    latestLead.status === "ORDERED" ||
-    latestLead.status === "NEED_HUMAN" ||
-    latestLead.status === "CRM_NEED_HUMAN"
+    latestLead.last_message_at !== initialLastMsgAt
   ) {
     logger.info(
-      { accountId, leadId: freshLead.id },
+      { accountId, leadId: freshLead.id, reason: latestPolicy?.followUpBlockReason ?? "state_changed" },
       "Aborted follow-up send because lead state or message changed during generation"
     );
     return latestLead ?? freshLead;
   }
 
+  const guardContext = {
+    channel: opts?.manual ? ("followup_manual" as const) : ("followup_scheduled" as const),
+    leadId: freshLead.id,
+  };
   let waMessageId: string | null = null;
   let savedType: "text" | "image" = "text";
   let savedMediaUrl: string | null = null;
@@ -180,7 +186,7 @@ export async function sendFollowUpToLead(
         ".webp": "image/webp",
         ".gif": "image/gif",
       };
-      waMessageId = await sendWhatsAppImage(freshLead.jid, buffer, text || undefined, accountId);
+      waMessageId = await sendWhatsAppImage(freshLead.jid, buffer, text || undefined, accountId, undefined, guardContext);
       savedType = "image";
       savedMediaUrl = imgUrl;
       savedMediaMime = mimeMap[ext] ?? "image/jpeg";
@@ -189,7 +195,7 @@ export async function sendFollowUpToLead(
 
   if (!waMessageId) {
     if (!text) return freshLead;
-    waMessageId = await sendWhatsAppText(freshLead.jid, text, false, accountId);
+    waMessageId = await sendWhatsAppText(freshLead.jid, text, false, accountId, undefined, guardContext);
   }
 
   const savedMsg = messageRepo.create({
@@ -247,7 +253,18 @@ let isTickRunning = false;
 let schedulerTimer: NodeJS.Timeout | null = null;
 const inFlightLeadIds = new Set<number>();
 
-async function runFollowUpTick(io: SocketIOServer): Promise<void> {
+export function isEligibleForScheduledFollowUp(
+  lead: Lead | undefined,
+  accountId: number,
+  allowWhenPaused: boolean
+): lead is Lead {
+  if (!lead) return false;
+  return evaluateLeadPolicy(accountId, lead, {
+    allowFollowUpWhenPaused: allowWhenPaused,
+  }).canSendScheduledFollowUp;
+}
+
+export async function runFollowUpTick(io: SocketIOServer): Promise<void> {
   if (isTickRunning) return;
   isTickRunning = true;
 
@@ -290,8 +307,7 @@ async function runFollowUpTick(io: SocketIOServer): Promise<void> {
       for (const lead of candidates) {
         if (enqueuedCount >= 50) break;
         if (inFlightLeadIds.has(lead.id)) continue;
-        if (lead.followup_paused) continue;
-        if (!allowWhenPaused && leadRepo.isCurrentlyPaused(lead)) continue;
+        if (!isEligibleForScheduledFollowUp(lead, accountId, allowWhenPaused)) continue;
         if (skipLabeled) {
           const chatKeys = [lead.jid, lead.phone].filter(Boolean);
           if (
@@ -332,19 +348,7 @@ async function runFollowUpTick(io: SocketIOServer): Promise<void> {
 
           if (skipLabeled && !isWaLabelSyncReady(accountId)) return;
           const freshLead = leadRepo.findById(lead.id);
-          if (
-            !freshLead ||
-            Boolean(freshLead.followup_paused) ||
-            (!allowWhenPaused && leadRepo.isCurrentlyPaused(freshLead))
-          ) {
-            return;
-          }
-          if (
-            freshLead.status === "WHITELIST" ||
-            freshLead.status === "ORDERED" ||
-            freshLead.status === "NEED_HUMAN" ||
-            freshLead.status === "CRM_NEED_HUMAN"
-          ) {
+          if (!isEligibleForScheduledFollowUp(freshLead, accountId, allowWhenPaused)) {
             return;
           }
           if ((freshLead.followup_step ?? 0) !== step) return;

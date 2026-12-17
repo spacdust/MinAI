@@ -25,6 +25,18 @@ Setiap bug yang sudah diperbaiki wajib dicatat menggunakan format berikut:
 
 ## Daftar Bug Teratasi
 
+### [BUG-068] Guard Switch CRM Membatalkan Konfirmasi Order `save_order`, Multi-LID Label Trigger, & Sync `crm:updated`
+- **Tanggal Ditemukan / Diperbaiki**: 2026-12-17
+- **Komponen**: `server/llm/deepseek`, `server/database/repos/crmRepo`, `server/whatsapp/waLabels`, `client/inbox`
+- **Tingkat Keparahan**: High
+- **Gejala (Symptom)**:
+  1. Saat **AI Akuisisi ON** dan **AI CRM OFF** (dengan `auto_crm_require_label` kosong), prospek yang baru menyelesaikan `save_order` langsung masuk `crm_contacts` di tengah giliran sehingga guard pra-kirim di `deepseek.ts` membatalkan balasan konfirmasi order ke pelanggan padahal pesanan sudah tercatat di DB.
+  2. Jika satu nomor punya lebih dari satu baris `leads` (mis. `@s.whatsapp.net` dan `@lid`), `crmRepo.isCrmLead()` hanya memeriksa satu `leadId`.
+  3. Saat label pemicu CRM dipasang lewat tool AI `assign_chat_label` / `autoLabeler` (`syncAssignChatLabel()`), `waLabels.ts` belum memancarkan `crm:updated`, dan `InboxPage.tsx` belum mengecek `CRM_NEED_HUMAN` / normalisasi `08→62` di `selectedIsCrm`.
+- **Akar Masalah (Root Cause)**: Guard `isLeadAiAutoReplyEnabled(accountId, latestLead)` di akhir `processCustomerMessage()` mengecek status CRM baru pada giliran yang sama tanpa mengecualikan turn `save_order` Akuisisi; `hasCrmTriggerLabel()` belum memeriksa `leadId` sekunder & nomor telepon; serta `enrollOnTriggerLabel()` belum mengembalikan boolean untuk trigger emit `crm:updated`.
+- **Perbaikan (Fix)**: Menyimpan status awal `wasCrmAtStart` dan `toolSavedOrderThisTurn` di `deepseek.ts` agar balasan konfirmasi `save_order` tetap dikirim selama `bot_enabled` tidak dimatikan di tengah giliran (namun pesan berikutnya langsung tunduk pada `crm_ai_enabled`), memperluas lookup `hasCrmTriggerLabel()` di `crmRepo.ts` lintas `@lid` & `phone`, memancarkan `crm:updated` di `waLabels.ts`, serta menyelaraskan `isLeadInCrm()` di `InboxPage.tsx`, terverifikasi lewat `switch-isolation-e2e.test.mjs`.
+- **Status**: Resolved / Verified
+
 ### [BUG-067] Bot Mengirim Daftar Harga Tanpa Gambar Produk Saat Customer Ketik "Cek harga"
 - **Tanggal Ditemukan / Diperbaiki**: 2026-12-16
 - **Komponen**: `server/llm/promptBuilder`, `server/llm/tools`, `server/llm/deepseek`, `knowledge/system-rules`

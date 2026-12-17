@@ -819,7 +819,7 @@ export const leadRepo = {
          FROM leads l
          WHERE l.account_id = ?
            AND l.is_paused = 0
-           AND l.status NOT IN ('ORDERED', 'NEED_HUMAN', 'CRM_NEED_HUMAN', 'HISTORY_CHAT')
+           AND l.status NOT IN ('ORDERED', 'NEED_HUMAN', 'CRM_NEED_HUMAN', 'HISTORY_CHAT', 'WHITELIST')
            AND l.last_message_at >= datetime('now', ?)
            AND (
              SELECT m.sender_type

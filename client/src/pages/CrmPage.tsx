@@ -242,6 +242,7 @@ export function CrmPage({ onOpenInInbox }: { onOpenInInbox?: (leadId: number) =>
 
   // Schedule state
   const [autoCrmEnabled, setAutoCrmEnabled] = useState(false);
+  const [crmAiEnabled, setCrmAiEnabled] = useState(true);
   const [togglingAutoCrm, setTogglingAutoCrm] = useState(false);
   const [crmCooldownSec, setCrmCooldownSec] = useState("12");
   const [autoCrmHoursEnabled, setAutoCrmHoursEnabled] = useState(true);
@@ -473,6 +474,7 @@ export function CrmPage({ onOpenInInbox }: { onOpenInInbox?: (leadId: number) =>
   useEffect(() => {
     const applySettings = (settings: Record<string, string>) => {
       setAutoCrmEnabled(settings.auto_crm_enabled === "true");
+      setCrmAiEnabled(settings.crm_ai_enabled !== "false");
       if (settings.auto_crm_cooldown_seconds) {
         setCrmCooldownSec(settings.auto_crm_cooldown_seconds);
       }
@@ -647,6 +649,7 @@ export function CrmPage({ onOpenInInbox }: { onOpenInInbox?: (leadId: number) =>
 
       await api.updateSettings({
         auto_crm_enabled: String(autoCrmEnabled),
+        crm_ai_enabled: String(crmAiEnabled),
         auto_crm_cooldown_seconds: String(
           Math.min(120, Math.max(5, Number(crmCooldownSec) || 12))
         ),
@@ -1617,11 +1620,18 @@ export function CrmPage({ onOpenInInbox }: { onOpenInInbox?: (leadId: number) =>
               </div>
 
               <div className="space-y-3 rounded-lg border border-border bg-secondary/15 p-3.5">
-                <div>
-                  <p className="text-xs font-semibold">Instruksi AI Khusus CRM (After-Sales)</p>
-                  <p className="text-[11px] text-muted-foreground">
-                    Secara bawaan, AI untuk pelanggan CRM otomatis memakai mode santai pasca-order (tidak memaksa repeat order saat pelanggan memberi testimoni positif/ucapan terima kasih). Atur apakah panduan di bawah ditambahkan ke Aturan CS Utama atau menggantikannya.
-                  </p>
+                <div className="flex items-center justify-between gap-3">
+                  <div>
+                    <p className="text-xs font-semibold">Instruksi &amp; Kontrol AI Khusus CRM (After-Sales)</p>
+                    <p className="text-[11px] text-muted-foreground">
+                      Balasan otomatis AI untuk pelanggan CRM bisa dinyalakan/dimatikan terpisah dari AI Akuisisi, dan otomatis memakai mode santai pasca-order.
+                    </p>
+                  </div>
+                  <Switch
+                    checked={crmAiEnabled}
+                    onCheckedChange={setCrmAiEnabled}
+                    label="Aktifkan AI CRM"
+                  />
                 </div>
                 <div className="space-y-1">
                   <label className="text-[11px] font-medium text-muted-foreground">
