@@ -90,7 +90,7 @@ export const messageRepo = {
     return rows.reverse();
   },
 
-  getRecentForContext(leadId: number, limit = 14): Message[] {
+  getRecentForContext(leadId: number, limit = 20): Message[] {
     const rows = getDb()
       .prepare(
         `SELECT * FROM messages WHERE lead_id = ? AND is_deleted = 0 ORDER BY created_at DESC, id DESC LIMIT ?`

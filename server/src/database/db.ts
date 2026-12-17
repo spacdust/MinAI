@@ -74,7 +74,7 @@ export const DEFAULT_ACCOUNT_SETTINGS: Record<string, string> = {
   llm_temperature: "0.4",
   llm_max_tokens: "1500",
   llm_followup_max_tokens: "800",
-  llm_context_messages: "14",
+  llm_context_messages: "20",
   llm_crm_context_messages: "10",
   auto_provision_standard_labels: "true",
   standard_wa_labels: "Order baru, Order Selesai, CRM, RO 1, RO 2, RO 3",

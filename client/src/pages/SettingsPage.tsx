@@ -116,7 +116,7 @@ export function SettingsPage({ waState, onConnectWa, onLogoutWa }: SettingsPageP
   const [llmTemperature, setLlmTemperature] = useState("0.4");
   const [llmMaxTokens, setLlmMaxTokens] = useState("1500");
   const [llmFollowUpMaxTokens, setLlmFollowUpMaxTokens] = useState("800");
-  const [llmContextMessages, setLlmContextMessages] = useState("14");
+  const [llmContextMessages, setLlmContextMessages] = useState("20");
   const [llmCrmContextMessages, setLlmCrmContextMessages] = useState("10");
   const [autoProvisionStandardLabels, setAutoProvisionStandardLabels] = useState(true);
   const [standardWaLabels, setStandardWaLabels] = useState(
@@ -418,7 +418,7 @@ export function SettingsPage({ waState, onConnectWa, onLogoutWa }: SettingsPageP
         llm_temperature: llmTemperature.trim() || "0.4",
         llm_max_tokens: llmMaxTokens.trim() || "1500",
         llm_followup_max_tokens: llmFollowUpMaxTokens.trim() || "800",
-        llm_context_messages: llmContextMessages.trim() || "14",
+        llm_context_messages: llmContextMessages.trim() || "20",
         llm_crm_context_messages: llmCrmContextMessages.trim() || "10",
         auto_provision_standard_labels: String(autoProvisionStandardLabels),
         standard_wa_labels:
@@ -789,7 +789,7 @@ export function SettingsPage({ waState, onConnectWa, onLogoutWa }: SettingsPageP
                           onChange={(e) => setLlmContextMessages(e.target.value)}
                         />
                         <p className="text-[11px] leading-relaxed text-muted-foreground">
-                          Jumlah chat terakhir yang dibaca AI sebelum membalas. Makin besar makin ingat konteks lama, tapi pemakaian token lebih banyak. Default: <strong>14</strong>.
+                          Jumlah chat terakhir yang dibaca AI sebelum membalas. Makin besar makin ingat konteks lama, tapi pemakaian token lebih banyak. Default: <strong>20</strong>.
                         </p>
                       </div>
                       <div className="space-y-1">

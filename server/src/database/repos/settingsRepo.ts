@@ -64,7 +64,7 @@ export const settingsRepo = {
     const rawTemp = Number(this.get("llm_temperature", accountId) ?? 0.4);
     const rawMax = Number(this.get("llm_max_tokens", accountId) ?? 1500);
     const rawFuMax = Number(this.get("llm_followup_max_tokens", accountId) ?? 800);
-    const rawCtx = Number(this.get("llm_context_messages", accountId) ?? 14);
+    const rawCtx = Number(this.get("llm_context_messages", accountId) ?? 20);
     const rawCrmCtx = Number(this.get("llm_crm_context_messages", accountId) ?? 10);
     return {
       temperature: Number.isFinite(rawTemp) ? Math.min(1.5, Math.max(0, rawTemp)) : 0.4,
@@ -74,7 +74,7 @@ export const settingsRepo = {
         : 800,
       contextMessages: Number.isFinite(rawCtx)
         ? Math.min(50, Math.max(4, Math.round(rawCtx)))
-        : 14,
+        : 20,
       crmContextMessages: Number.isFinite(rawCrmCtx)
         ? Math.min(30, Math.max(2, Math.round(rawCrmCtx)))
         : 10,
