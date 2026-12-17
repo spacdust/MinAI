@@ -925,7 +925,7 @@ describe("MinAI Boundary & Invariant Test Suite (BUG-001 to BUG-056)", () => {
       detectOrder: true,
     });
     assert.equal(updated.custom_name, "Arif budi mas");
-    assert.equal(updated.status, "ORDERED");
+    assert.equal(updated.status, "CLOSING");
 
     const latestOrder = orderRepo.findLatestForLead(lead.id, lead.phone, accountId);
     assert.ok(latestOrder);
@@ -1508,7 +1508,7 @@ describe("MinAI Boundary & Invariant Test Suite (BUG-001 to BUG-056)", () => {
 
   it("splits long AI replies cleanly into <=2 natural bubbles while keeping Order Forms intact & includes anti-fake-promo guardrails", async () => {
     const { splitReplyIntoNaturalBubbles } = await import("../dist/llm/deepseek.js");
-    const { buildStaticSystemPrompt } = await import("../dist/llm/promptBuilder.js");
+    const { buildDeepSeekMessages } = await import("../dist/llm/promptBuilder.js");
 
     // 1. Short reply stays 1 bubble
     assert.deepEqual(
@@ -1542,6 +1542,7 @@ describe("MinAI Boundary & Invariant Test Suite (BUG-001 to BUG-056)", () => {
     assert.equal(sentBubbles[1].includes("Rp 127.000"), true);
 
     // 5. buildStaticSystemPrompt includes strict form, concise closing, and anti-fake-promo rules when no Harga Promo
+    const { buildStaticSystemPrompt } = await import("../dist/llm/promptBuilder.js");
     const sysNoPromo = buildStaticSystemPrompt({ accountId: 1 });
     assert.equal(sysNoPromo.includes("ATURAN FORMAT FORM ORDER"), true);
     assert.equal(sysNoPromo.includes("ATURAN BALASAN SINGKAT, HALUS, & CLOSING EFEKTIF"), true);
@@ -2076,6 +2077,256 @@ describe("MinAI Boundary & Invariant Test Suite (BUG-001 to BUG-056)", () => {
     } finally {
       rt.sock = null;
       rt.state.status = "disconnected";
+    }
+  });
+
+  it("preserves CRM_NEED_HUMAN highlight status when admin replies from HP device ([BUG-071])", async () => {
+    const { orderRepo } = await import("../dist/database/repositories.js");
+    const accId = 34;
+    const phone = "628777007788";
+    const jid = `${phone}@s.whatsapp.net`;
+    const lead = leadRepo.upsertFromIncoming({
+      accountId: accId,
+      jid,
+      phone,
+      pushName: "Kopikk Highlight",
+    });
+    orderRepo.create({
+      accountId: accId,
+      leadId: lead.id,
+      customerName: "Kopikk Highlight",
+      phone,
+      address: "Jakarta Barat",
+      itemsSummary: "3 Cup COD",
+      notes: "COD",
+    });
+    leadRepo.updateStatus(lead.id, "CRM_NEED_HUMAN");
+    leadRepo.setPaused(lead.id, true);
+
+    await msgHandlerMod.handleIncomingMessages(
+      [
+        {
+          key: { id: "admin-device-reply-crm-1", remoteJid: jid, fromMe: true },
+          message: { imageMessage: { caption: "" } },
+        },
+      ],
+      { emit() {} },
+      accId
+    );
+
+    const afterReply = leadRepo.findById(lead.id);
+    assert.equal(
+      afterReply?.status,
+      "CRM_NEED_HUMAN",
+      "Admin reply from HP must NEVER downgrade CRM_NEED_HUMAN to ORDERED"
+    );
+    assert.equal(afterReply?.is_paused, 1);
+  });
+
+  it("sets CLOSING (Proses Pesan) on new order, blocks Follow-Up while order exists, and promotes to ORDERED on Order Selesai", async () => {
+    const { evaluateLeadPolicy } = await import("../dist/automation/policyGate.js");
+    const { accountRepo, labelRepo, orderRepo } = await import("../dist/database/repositories.js");
+    const { syncAssignChatLabel } = await import("../dist/whatsapp/waLabels.js");
+
+    const acc = accountRepo.create("Order Flow QA");
+    const accId = acc.id;
+    settingsRepo.set("auto_crm_require_label", "Order Selesai", accId);
+    const phone = "628777008899";
+    const jid = `${phone}@s.whatsapp.net`;
+    const lead = leadRepo.upsertFromIncoming({
+      accountId: accId,
+      jid,
+      phone,
+      pushName: "Sari Order Flow",
+    });
+    messageRepo.create({
+      accountId: accId,
+      leadId: lead.id,
+      senderType: "bot",
+      content: "Baik kak, silakan isi form ya",
+    });
+
+    // 1. New order sets CLOSING and blocks scheduled Follow-Up even while status is CLOSING
+    orderRepo.create({
+      accountId: accId,
+      leadId: lead.id,
+      customerName: "Sari Order Flow",
+      phone,
+      address: "Jl. Raya Depok No. 1",
+      itemsSummary: "2 Cup",
+      notes: "COD",
+    });
+    leadRepo.updateStatus(lead.id, "CLOSING");
+
+    const closingLead = leadRepo.findById(lead.id);
+    const closingPolicy = evaluateLeadPolicy(accId, closingLead);
+    assert.equal(closingPolicy.canSendScheduledFollowUp, false);
+    assert.equal(closingPolicy.followUpBlockReason, "has_active_order");
+    assert.equal(
+      leadRepo.listFollowUpCandidates(accId, 30, 5).some((l) => l.id === lead.id),
+      false,
+      "Lead with active order in CLOSING must be excluded from Follow-Up SQL candidates"
+    );
+
+    // 2. Attaching Order Selesai label confirms pending orders and promotes CLOSING -> ORDERED
+    const doneLabel = labelRepo.upsert({
+      accountId: accId,
+      id: "lbl-done-promo-1",
+      name: "Order Selesai",
+      color: 2,
+      deleted: false,
+    });
+    await syncAssignChatLabel(lead.jid, lead.id, doneLabel.id, true, true, accId);
+    assert.equal(leadRepo.findById(lead.id)?.status, "ORDERED");
+    assert.equal(orderRepo.findLatestForLead(lead.id, phone, accId)?.status, "CONFIRMED");
+
+    // 3. CRM_NEED_HUMAN / NEED_HUMAN / WHITELIST / HISTORY_CHAT must NEVER be overwritten by completion label
+    const escalated = leadRepo.upsertFromIncoming({
+      accountId: accId,
+      jid: "628777008800@s.whatsapp.net",
+      phone: "628777008800",
+      pushName: "Escalated Guard",
+    });
+    leadRepo.updateStatus(escalated.id, "CRM_NEED_HUMAN");
+    await syncAssignChatLabel(escalated.jid, escalated.id, doneLabel.id, true, true, accId);
+    assert.equal(leadRepo.findById(escalated.id)?.status, "CRM_NEED_HUMAN");
+  });
+
+  it("executes silent handover without AI reply on escalate_to_human when auto_escalate_silent is ON (default) and sends polite reply when OFF", async () => {
+    const http = await import("node:http");
+    const { accountRepo } = await import("../dist/database/repositories.js");
+    const { processCustomerMessage } = await import("../dist/llm/deepseek.js");
+    const { buildDeepSeekMessages } = await import("../dist/llm/promptBuilder.js");
+    const { setOutboundTestTransport } = await import("../dist/whatsapp/client.js");
+
+    const acc = accountRepo.create("Silent Escalate QA");
+    const accId = acc.id;
+
+    let llmCalls = 0;
+    const mockLlm = http.createServer((req, res) => {
+      let raw = "";
+      req.on("data", (c) => (raw += c));
+      req.on("end", () => {
+        llmCalls += 1;
+        const body = JSON.parse(raw || "{}");
+        const hasToolMsg = Array.isArray(body.messages) && body.messages.some((m) => m.role === "tool");
+        res.setHeader("Content-Type", "application/json");
+        if (!hasToolMsg) {
+          res.end(
+            JSON.stringify({
+              id: "chatcmpl-esc",
+              choices: [
+                {
+                  index: 0,
+                  finish_reason: "tool_calls",
+                  message: {
+                    role: "assistant",
+                    content: "",
+                    tool_calls: [
+                      {
+                        id: "tc-esc-1",
+                        type: "function",
+                        function: {
+                          name: "escalate_to_human",
+                          arguments: JSON.stringify({ reason: "Komplain rasa pahit" }),
+                        },
+                      },
+                    ],
+                  },
+                },
+              ],
+              usage: { total_tokens: 30 },
+            })
+          );
+        } else {
+          res.end(
+            JSON.stringify({
+              id: "chatcmpl-esc-2",
+              choices: [
+                {
+                  index: 0,
+                  finish_reason: "stop",
+                  message: { role: "assistant", content: "Sebentar ya Kak, tim admin bantu cek." },
+                },
+              ],
+              usage: { total_tokens: 20 },
+            })
+          );
+        }
+      });
+    });
+
+    await new Promise((resolve) => mockLlm.listen(0, "127.0.0.1", resolve));
+    const llmPort = mockLlm.address().port;
+    settingsRepo.set("llm_base_url", `http://127.0.0.1:${llmPort}/v1`, accId);
+    settingsRepo.set("llm_api_key", "sk-silent-test", accId);
+    settingsRepo.set("send_cooldown_enabled", "false", accId);
+    settingsRepo.set("bot_enabled", "true", accId);
+
+    const sentPayloads = [];
+    setOutboundTestTransport(async (payload) => {
+      sentPayloads.push(payload);
+      return `mock-wa-${sentPayloads.length}`;
+    });
+
+    try {
+      // 1. Default ON (auto_escalate_silent = "true")
+      const leadSilent = leadRepo.upsertFromIncoming({
+        accountId: accId,
+        jid: "628777009901@s.whatsapp.net",
+        phone: "628777009901",
+        pushName: "Kopikk Komplain",
+      });
+      messageRepo.create({
+        accountId: accId,
+        leadId: leadSilent.id,
+        senderType: "customer",
+        content: "Nggak enak, rasanya kayak pare",
+      });
+      const promptMsgsSilent = buildDeepSeekMessages(leadSilent, [], "Nggak enak, rasanya kayak pare", accId);
+      assert.equal(
+        promptMsgsSilent.some(
+          (m) => typeof m.content === "string" && m.content.includes("JANGAN mengirim balasan teks ke pelanggan")
+        ),
+        true
+      );
+
+      const emitted = [];
+      await processCustomerMessage(
+        { accountId: accId, jid: leadSilent.jid, leadId: leadSilent.id, combinedText: "Nggak enak, rasanya kayak pare", messageCount: 1 },
+        { emit: (ev, p) => emitted.push({ ev, p }) }
+      );
+      assert.equal(llmCalls, 1, "Silent escalation must skip second LLM call");
+      assert.equal(sentPayloads.length, 0, "Silent escalation must send 0 WA messages");
+      assert.equal(leadRepo.findById(leadSilent.id)?.status, "NEED_HUMAN");
+      assert.equal(leadRepo.findById(leadSilent.id)?.is_paused, 1);
+      assert.equal(emitted.some((e) => e.ev === "bot:escalation"), true);
+
+      // 2. Toggle OFF (auto_escalate_silent = "false") -> polite reply IS sent
+      llmCalls = 0;
+      settingsRepo.set("auto_escalate_silent", "false", accId);
+      const leadPolite = leadRepo.upsertFromIncoming({
+        accountId: accId,
+        jid: "628777009902@s.whatsapp.net",
+        phone: "628777009902",
+        pushName: "Customer Tanya",
+      });
+      messageRepo.create({
+        accountId: accId,
+        leadId: leadPolite.id,
+        senderType: "customer",
+        content: "Bisa kirim ke luar kota?",
+      });
+      await processCustomerMessage(
+        { accountId: accId, jid: leadPolite.jid, leadId: leadPolite.id, combinedText: "Bisa kirim ke luar kota?", messageCount: 1 },
+        { emit: () => {} }
+      );
+      assert.equal(llmCalls, 2);
+      assert.equal(sentPayloads.length, 1);
+      assert.equal(sentPayloads[0].text.includes("tim admin bantu cek"), true);
+    } finally {
+      setOutboundTestTransport(null);
+      await new Promise((resolve) => mockLlm.close(resolve));
     }
   });
 });

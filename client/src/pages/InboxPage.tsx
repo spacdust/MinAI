@@ -278,7 +278,9 @@ export function InboxPage({
       if (
         filter === "followup" &&
         (l.followup_step ?? 0) === 0 &&
-        (Boolean(l.is_paused) || !["NEW_LEAD", "ASKING", "INTERESTED", "CLOSING"].includes(l.status))
+        (Boolean(l.is_paused) ||
+          (l.order_count ?? 0) > 0 ||
+          !["NEW_LEAD", "ASKING", "INTERESTED", "CLOSING"].includes(l.status))
       ) {
         return false;
       }

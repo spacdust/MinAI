@@ -25,6 +25,15 @@ Setiap bug yang sudah diperbaiki wajib dicatat menggunakan format berikut:
 
 ## Daftar Bug Teratasi
 
+### [BUG-071] Status `CRM Butuh Admin` (`CRM_NEED_HUMAN`) Tiba-Tiba Berubah Sendiri ke `Sudah Pesan` (`ORDERED`) Saat Admin Membalas
+- **Tanggal Ditemukan / Diperbaiki**: 2026-12-17
+- **Komponen**: `server/database/repos/leadRepo`, `server/whatsapp/messageHandler`, `server/api/routes/leadsOrdersRoutes`
+- **Tingkat Keparahan**: High
+- **Gejala (Symptom)**: Pelanggan CRM yang sudah masuk highlight **`CRM Butuh Admin`** (`CRM_NEED_HUMAN`, mis. `Kopikk` saat komplain) tiba-tiba berubah otomatis menjadi **`Sudah Pesan`** (`ORDERED`) begitu admin membalas dari HP utama atau Dashboard.
+- **Akar Masalah (Root Cause)**: Fungsi `leadRepo.resolveCrmNeedHumanAfterReply()` (`server/src/database/repos/leadRepo.ts`) dipanggil setiap kali admin membalas dari HP (`messageHandler.ts:531`) maupun Dashboard (`leadsOrdersRoutes.ts:690, 1047, 1135`) dan secara otomatis menimpa `CRM_NEED_HUMAN` → `ORDERED` (bila punya order) atau `HISTORY_CHAT`.
+- **Perbaikan (Fix)**: Menghapus `resolveCrmNeedHumanAfterReply()` dan seluruh pemanggilannya di `messageHandler.ts` dan `leadsOrdersRoutes.ts` sehingga status `CRM_NEED_HUMAN` tetap terjaga dan ter-highlight seperti halnya `NEED_HUMAN` sampai admin mengubah tahap secara manual (dilengkapi unit test di `boundary-invariants.test.mjs`).
+- **Status**: Resolved / Verified
+
 ### [BUG-070] Label CRM / Auto-Label Terpasang di Aplikasi Namun Tidak Muncul di HP Utama pada Kontak `@lid` (`Kopikk`)
 - **Tanggal Ditemukan / Diperbaiki**: 2026-12-17
 - **Komponen**: `server/whatsapp/waLabels`, `server/whatsapp/client`, `server/whatsapp/crmScheduler`

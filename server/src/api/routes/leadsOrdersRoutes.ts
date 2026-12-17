@@ -687,7 +687,6 @@ export function registerLeadsOrdersRoutes(apiRouter: Router, io: SocketIOServer)
       });
 
       const pauseMinutes = settingsRepo.getAutoPauseMinutes(accountId);
-      leadRepo.resolveCrmNeedHumanAfterReply(lead.id);
       leadRepo.setUnread(lead.id, false);
       let updatedLead = leadRepo.setPaused(lead.id, true, pauseMinutes) ?? lead;
       updatedLead = await syncManualOrderAndNameFromText({
@@ -931,11 +930,13 @@ export function registerLeadsOrdersRoutes(apiRouter: Router, io: SocketIOServer)
       leadRepo.updateCustomName(lead.id, customerName);
     }
     if (lead.status !== "WHITELIST") {
-      leadRepo.updateStatus(lead.id, "ORDERED");
+      leadRepo.updateStatus(lead.id, "CLOSING");
     }
     const updatedLead = leadRepo.findById(lead.id) ?? lead;
     await applyAutoLabelRules(lead.id, "on_order");
-    await applyAutoLabelRules(lead.id, "on_status", { status: "ORDERED" });
+    if (lead.status !== "WHITELIST") {
+      await applyAutoLabelRules(lead.id, "on_status", { status: "CLOSING" });
+    }
     void maybeAutoForwardOrderToCourierGroup(accountId, order, updatedLead, io);
 
     const leadWithLabels = { ...updatedLead, labels: labelRepo.getForLead(updatedLead.id) };
@@ -1044,7 +1045,6 @@ export function registerLeadsOrdersRoutes(apiRouter: Router, io: SocketIOServer)
       });
 
       const pauseMinutes = settingsRepo.getAutoPauseMinutes(accountId);
-      leadRepo.resolveCrmNeedHumanAfterReply(lead.id);
       leadRepo.setUnread(lead.id, false);
       let updatedLead = leadRepo.setPaused(lead.id, true, pauseMinutes) ?? lead;
       if (caption) {
@@ -1132,7 +1132,6 @@ export function registerLeadsOrdersRoutes(apiRouter: Router, io: SocketIOServer)
       });
 
       const pauseMinutes = settingsRepo.getAutoPauseMinutes(accountId);
-      leadRepo.resolveCrmNeedHumanAfterReply(lead.id);
       leadRepo.setUnread(lead.id, false);
       let updatedLead = leadRepo.setPaused(lead.id, true, pauseMinutes) ?? lead;
       if (caption) {
@@ -1290,7 +1289,7 @@ export function registerLeadsOrdersRoutes(apiRouter: Router, io: SocketIOServer)
     res.send(csv);
   });
 
-  apiRouter.patch("/orders/:id", (req, res) => {
+  apiRouter.patch("/orders/:id", async (req, res) => {
     const orderId = Number(req.params.id);
     if (!Number.isInteger(orderId) || orderId <= 0) {
       res.status(400).json({ error: "ID order tidak valid" });
@@ -1378,6 +1377,15 @@ export function registerLeadsOrdersRoutes(apiRouter: Router, io: SocketIOServer)
     }
     const accountId = updated.account_id ?? 1;
     io.emit("order:updated", { accountId, order: updated });
+    const leadBeforePromo = leadRepo.findById(updated.lead_id);
+    if (
+      updated.status === "CONFIRMED" &&
+      leadBeforePromo &&
+      ["NEW_LEAD", "ASKING", "INTERESTED", "CLOSING"].includes(leadBeforePromo.status)
+    ) {
+      leadRepo.updateStatus(leadBeforePromo.id, "ORDERED");
+      await applyAutoLabelRules(leadBeforePromo.id, "on_status", { status: "ORDERED" });
+    }
     const lead = leadRepo.findById(updated.lead_id);
     if (lead) {
       io.emit("lead:updated", {

@@ -1,7 +1,6 @@
 import { getDb } from "../db.js";
 import { crmRepo } from "./crmRepo.js";
 import { leadExportHelpers } from "./leadExport.js";
-import { orderRepo } from "./orderRepo.js";
 import { settingsRepo } from "./settingsRepo.js";
 import { attachLabelsToLeads, buildDateClause, escapeCsvCell, formatCsvPhone, formatSqlTzOffset, normalizeIndoPhone, syncCrmNameFromLead } from "./shared.js";
 import type { DashboardStats, EnrichedExportLead, Lead, LeadQueryOptions, LeadStatus, LeadWithMeta, MetricsDateRange, Order } from "./types.js";
@@ -705,15 +704,6 @@ export const leadRepo = {
     getDb().prepare(`UPDATE leads SET status = ? WHERE id = ?`).run(status, id);
   },
 
-  resolveCrmNeedHumanAfterReply(id: number): LeadStatus | null {
-    const lead = this.findById(id);
-    if (!lead || lead.status !== "CRM_NEED_HUMAN") return null;
-    const hasOrders = orderRepo.countForLead(id) > 0;
-    const nextStatus: LeadStatus = hasOrders ? "ORDERED" : "HISTORY_CHAT";
-    this.updateStatus(id, nextStatus);
-    return nextStatus;
-  },
-
   updateCustomName(id: number, name: string | null): Lead | undefined {
     const clean = name?.trim() || null;
     getDb().prepare(`UPDATE leads SET custom_name = ? WHERE id = ?`).run(clean, id);
@@ -783,6 +773,7 @@ export const leadRepo = {
       `l.followup_paused = 0`,
       ...(opts?.allowWhenPaused ? [] : [`l.is_paused = 0`]),
       `l.status NOT IN ('ORDERED', 'NEED_HUMAN', 'CRM_NEED_HUMAN', 'HISTORY_CHAT', 'WHITELIST')`,
+      `NOT EXISTS (SELECT 1 FROM orders o WHERE o.lead_id = l.id AND o.status != 'CANCELLED')`,
       `l.last_message_at >= datetime('now', ?)`,
       `(
          SELECT m.sender_type

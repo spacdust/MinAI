@@ -376,7 +376,7 @@ describe("MinAI Enterprise Consistency & QA Suite", () => {
       "auto_labeling_rules",
       JSON.stringify([
         { id: "r1", enabled: true, trigger: "on_order", triggerValue: "", labelName: "QA Order", removeLabelName: "" },
-        { id: "r2", enabled: true, trigger: "on_status", triggerValue: "ORDERED", labelName: "QA Status", removeLabelName: "" },
+        { id: "r2", enabled: true, trigger: "on_status", triggerValue: "CLOSING", labelName: "QA Status", removeLabelName: "" },
       ]),
       tempAccountId
     );

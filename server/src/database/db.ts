@@ -23,6 +23,7 @@ export const DEFAULT_ACCOUNT_SETTINGS: Record<string, string> = {
   auto_escalate_unknown: "true",
   auto_escalate_non_text: "true",
   auto_escalate_location: "false",
+  auto_escalate_silent: "true",
   ai_split_long_reply: "true",
   auto_save_contact_enabled: "false",
   auto_save_contact_trigger: "on_order",

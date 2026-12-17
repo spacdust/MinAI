@@ -1,4 +1,4 @@
-import { crmRepo, leadRepo, settingsRepo } from "../database/repositories.js";
+import { crmRepo, leadRepo, orderRepo, settingsRepo } from "../database/repositories.js";
 import type { CrmContact, Lead } from "../database/repos/types.js";
 import { logActivity } from "../utils/activityLogger.js";
 import { logger } from "../utils/logger.js";
@@ -106,13 +106,14 @@ export function evaluateLeadPolicy(
     settingsRepo.get("auto_crm_escalate_on_reply", accountId) !== "false" &&
     !HUMAN_ESCALATED_STATUSES.has(lead.status);
 
-  // 3. Scheduled Follow-Up (Acquisition only — CRM contacts NEVER allowed on scheduled channel)
+  // 3. Scheduled Follow-Up (Acquisition only — CRM & leads with active orders NEVER allowed)
   let followUpBlockReason: string | null = null;
   if (isGroup) followUpBlockReason = "chat_grup";
   else if (isWhitelisted) followUpBlockReason = "status_whitelist";
   else if (isCrm) followUpBlockReason = "crm_contact_excluded";
   else if (followUpPaused) followUpBlockReason = "followup_paused";
   else if (NON_FOLLOWUP_STATUSES.has(lead.status)) followUpBlockReason = `status_${lead.status}`;
+  else if (orderRepo.countForLead(lead.id) > 0) followUpBlockReason = "has_active_order";
   else if (!allowFollowUpWhenPaused && settingsRepo.get("bot_enabled", accountId) === "false") {
     followUpBlockReason = "bot_enabled_off";
   } else if (!allowFollowUpWhenPaused && isPaused) {

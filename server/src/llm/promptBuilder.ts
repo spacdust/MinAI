@@ -272,9 +272,12 @@ export function buildDynamicLeadContext(lead: Lead, latestText: string): string 
     );
   }
 
+  const silentEscalation = settingsRepo.get("auto_escalate_silent", accountId) !== "false";
   if (settingsRepo.get("auto_escalate_unknown", accountId) !== "false") {
     lines.push(
-      `Aturan Pertanyaan di Luar Knowledge/FAQ: Jika pelanggan bertanya hal yang TIDAK ada jawabannya di Product Knowledge maupun FAQ (misal: area luar jangkauan, permintaan khusus, komplain, atau stok/harga yang tidak tercantum), JANGAN mengarang jawaban — sampaikan dengan sopan akan dibantu oleh admin lalu segera panggil tool escalate_to_human.`
+      silentEscalation
+        ? `Aturan Pertanyaan di Luar Knowledge/FAQ & Komplain: Jika pelanggan komplain, marah-marah, atau bertanya hal yang TIDAK ada jawabannya di Product Knowledge maupun FAQ (misal: area luar jangkauan, permintaan khusus, atau stok/harga yang tidak tercantum), JANGAN mengarang jawaban dan JANGAN mengirim balasan teks ke pelanggan — langsung panggil tool escalate_to_human agar admin manusia mengambil alih tanpa balasan bot.`
+        : `Aturan Pertanyaan di Luar Knowledge/FAQ: Jika pelanggan bertanya hal yang TIDAK ada jawabannya di Product Knowledge maupun FAQ (misal: area luar jangkauan, permintaan khusus, komplain, atau stok/harga yang tidak tercantum), JANGAN mengarang jawaban — sampaikan dengan sopan akan dibantu oleh admin lalu segera panggil tool escalate_to_human.`
     );
   } else {
     lines.push(

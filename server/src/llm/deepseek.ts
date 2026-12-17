@@ -690,6 +690,11 @@ export async function testKnowledgeChat(
           }),
         });
       }
+      const silentEscalation = settingsRepo.get("auto_escalate_silent", accountId) !== "false";
+      if (simulatedActions.includes("escalate_to_human") && silentEscalation) {
+        finalReply = "";
+        break;
+      }
       continue;
     }
 
@@ -740,7 +745,11 @@ export async function testKnowledgeChat(
     break;
   }
 
-  if (!finalReply && messages[messages.length - 1]?.role === "tool") {
+  const isSilentEscalation =
+    simulatedActions.includes("escalate_to_human") &&
+    settingsRepo.get("auto_escalate_silent", accountId) !== "false";
+
+  if (!isSilentEscalation && !finalReply && messages[messages.length - 1]?.role === "tool") {
     const closing = await completeTextWithGuard(
       client,
       {
@@ -786,17 +795,19 @@ export async function testKnowledgeChat(
   const formattedFinal =
     replyBubbles.length > 1 ? replyBubbles.join("\n\n---\n\n") : (replyBubbles[0] ?? finalReply);
 
-  const combinedParts = [
-    ...simulatedCaptions,
-    formattedFinal,
-    ...(simulatedActions.length > 0 && !finalReply
-      ? [`[Simulasi Tool: ${simulatedActions.join(", ")}]`]
-      : []),
-  ].filter((p) => p && p.trim().length > 0);
+  const combinedParts = isSilentEscalation
+    ? [`[Simulasi Tool: escalate_to_human — Silent Handover tanpa balasan AI]`]
+    : [
+        ...simulatedCaptions,
+        formattedFinal,
+        ...(simulatedActions.length > 0 && !finalReply
+          ? [`[Simulasi Tool: ${simulatedActions.join(", ")}]`]
+          : []),
+      ].filter((p) => p && p.trim().length > 0);
 
   return {
     reply: combinedParts.join("\n\n"),
-    bubbles: [...simulatedCaptions, ...replyBubbles],
+    bubbles: isSilentEscalation ? [] : [...simulatedCaptions, ...replyBubbles],
     tokensUsed: totalTokens,
     model,
     truncated,
@@ -837,6 +848,7 @@ export async function processCustomerMessage(
   let finalReply = "";
   let toolPausedThisTurn = false;
   let toolSavedOrderThisTurn = false;
+  let toolEscalatedThisTurn = false;
   const pendingImages: PendingProductImage[] = [];
 
   try {
@@ -870,6 +882,9 @@ export async function processCustomerMessage(
           if (tc.function.name === "save_order" || tc.function.name === "escalate_to_human") {
             toolPausedThisTurn = true;
           }
+          if (tc.function.name === "escalate_to_human") {
+            toolEscalatedThisTurn = true;
+          }
           if (tc.function.name === "save_order") {
             try {
               const parsedRes = JSON.parse(toolResult) as { ok?: boolean };
@@ -883,6 +898,13 @@ export async function processCustomerMessage(
             tool_call_id: tc.id,
             content: toolResult,
           });
+        }
+        if (toolEscalatedThisTurn && settingsRepo.get("auto_escalate_silent", accountId) !== "false") {
+          logger.info(
+            { accountId, leadId: lead.id },
+            "Silent escalation active — skipped AI reply after escalate_to_human"
+          );
+          return;
         }
         continue;
       }

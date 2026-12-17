@@ -169,6 +169,7 @@ export function KnowledgePage() {
   const [autoEscalateUnknown, setAutoEscalateUnknown] = useState(true);
   const [autoEscalateNonText, setAutoEscalateNonText] = useState(true);
   const [autoEscalateLocation, setAutoEscalateLocation] = useState(false);
+  const [autoEscalateSilent, setAutoEscalateSilent] = useState(true);
   const [aiSplitLongReply, setAiSplitLongReply] = useState(true);
   const [instructionsFreeTextMode, setInstructionsFreeTextMode] = useState(false);
   const [guidelineCards, setGuidelineCards] = useState<string[]>([]);
@@ -214,6 +215,7 @@ export function KnowledgePage() {
       setAutoEscalateUnknown(settings.auto_escalate_unknown !== "false");
       setAutoEscalateNonText(settings.auto_escalate_non_text !== "false");
       setAutoEscalateLocation(settings.auto_escalate_location === "true");
+      setAutoEscalateSilent(settings.auto_escalate_silent !== "false");
       setAiSplitLongReply(settings.ai_split_long_reply !== "false");
     };
 
@@ -1010,6 +1012,28 @@ export function KnowledgePage() {
                               title: val
                                 ? "Eskalasi pesan non-teks diaktifkan"
                                 : "Eskalasi pesan non-teks dimatikan",
+                            });
+                          });
+                        }}
+                      />
+                    </div>
+                    <div className="flex items-center justify-between gap-3 rounded-md border border-border p-3">
+                      <div>
+                        <p className="text-sm font-medium">Alihkan Eskalasi Tanpa Balasan AI (Silent Handover)</p>
+                        <p className="text-xs text-muted-foreground">
+                          Jika aktif, saat customer komplain, marah, atau butuh admin (`escalate_to_human`), bot langsung menjeda AI &amp; mengalihkan ke admin tanpa mengirim balasan &quot;diteruskan ke admin&quot;.
+                        </p>
+                      </div>
+                      <Switch
+                        checked={autoEscalateSilent}
+                        onCheckedChange={(val) => {
+                          setAutoEscalateSilent(val);
+                          void api.updateSettings({ auto_escalate_silent: String(val) }).then(() => {
+                            toast({
+                              type: "info",
+                              title: val
+                                ? "Silent handover eskalasi diaktifkan"
+                                : "Balasan sopan sebelum eskalasi diaktifkan",
                             });
                           });
                         }}

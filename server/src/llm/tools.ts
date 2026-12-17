@@ -216,10 +216,14 @@ export async function executeToolCall(
     });
 
     leadRepo.updateCustomName(ctx.lead.id, customerName);
-    leadRepo.updateStatus(ctx.lead.id, "ORDERED");
+    if (ctx.lead.status !== "WHITELIST") {
+      leadRepo.updateStatus(ctx.lead.id, "CLOSING");
+    }
     const orderCount = orderRepo.countForLead(ctx.lead.id);
     await applyAutoLabelRules(ctx.lead.id, "on_order", { orderCount });
-    await applyAutoLabelRules(ctx.lead.id, "on_status", { status: "ORDERED" });
+    if (ctx.lead.status !== "WHITELIST") {
+      await applyAutoLabelRules(ctx.lead.id, "on_status", { status: "CLOSING" });
+    }
     void maybeAutoForwardOrderToCourierGroup(accountId, order, ctx.lead, ctx.io);
     void maybeAutoSaveLeadContact(ctx.lead.id, "on_order", {
       overrideName: customerName,

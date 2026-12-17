@@ -176,7 +176,7 @@ describe("MinAI Real-Case End-to-End Flow Suite", () => {
     );
 
     const updated = leadRepo.findById(lead.id);
-    assert.equal(updated.status, "ORDERED");
+    assert.equal(updated.status, "CLOSING");
     assert.equal(updated.is_paused, 1);
     assert.equal(updated.custom_name, "Rina Realcase");
     assert.ok(labelRepo.getForLead(lead.id).some((l) => l.name === "Order baru"));

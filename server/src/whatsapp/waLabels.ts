@@ -300,6 +300,12 @@ export async function syncAssignChatLabel(
         for (const ord of confirmed) {
           ioRef?.emit("order:updated", { accountId: resolvedAccountId, order: ord });
         }
+        if (["NEW_LEAD", "ASKING", "INTERESTED", "CLOSING"].includes(leadForCrm.status)) {
+          leadRepo.updateStatus(leadId, "ORDERED");
+          if (!skipLabelRules) {
+            await applyAutoLabelRules(leadId, "on_status", { status: "ORDERED" });
+          }
+        }
       }
       if (!skipLabelRules) {
         void applyAutoLabelRules(leadId, "on_label_assigned", { labelName: addedLabel.name });

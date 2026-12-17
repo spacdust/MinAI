@@ -767,6 +767,17 @@ export async function startWhatsApp(
             crmRepo.enrollOnTriggerLabel(lead, addedLabel.name);
             io.emit("crm:updated", { accountId, phone: lead.phone });
           }
+          if (
+            addedLabel &&
+            isOrderCompletionLabel(addedLabel.name, accountId) &&
+            ["NEW_LEAD", "ASKING", "INTERESTED", "CLOSING"].includes(lead.status) &&
+            (!isResyncReplay || lead.status === "CLOSING" || orderRepo.countForLead(lead.id) > 0)
+          ) {
+            leadRepo.updateStatus(lead.id, "ORDERED");
+            if (!isResyncReplay) {
+              await applyAutoLabelRules(lead.id, "on_status", { status: "ORDERED" });
+            }
+          }
           if (addedLabel && !isResyncReplay && !hadLabelBefore) {
             if (isOrderCompletionLabel(addedLabel.name, accountId)) {
               const confirmed = orderRepo.confirmPendingForLead(lead.id);

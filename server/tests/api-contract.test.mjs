@@ -106,7 +106,7 @@ describe("MinAI HTTP API & Socket.IO Contract Suite", () => {
     const body = await okRes.json();
     assert.equal(body.ok, true);
     assert.equal(body.order.items_summary, "2 Cup (197)");
-    assert.equal(body.lead.status, "ORDERED");
+    assert.equal(body.lead.status, "CLOSING");
     assert.equal(body.lead.custom_name, "Arif Contract");
 
     const recentEvents = emittedEvents.slice(beforeLen);
@@ -480,10 +480,15 @@ describe("MinAI HTTP API & Socket.IO Contract Suite", () => {
     assert.equal(editBody.order.address, "Jl. Baru No. 99, Jakarta");
     assert.equal(editBody.order.notes, "Transfer BCA");
     assert.equal(editBody.order.status, "CONFIRMED");
-    const updEvents = emittedEvents.slice(beforeUpdLen);
+    const emittedUpd = emittedEvents.slice(beforeUpdLen);
     assert.equal(
-      updEvents.some((e) => e.event === "order:updated" && e.payload.order.id === order.id),
+      emittedUpd.some((e) => e.event === "order:updated" && e.payload.order.id === order.id),
       true
+    );
+    assert.equal(
+      leadRepo.findById(lead.id)?.status,
+      "ORDERED",
+      "Confirming order via PATCH /api/orders/:id (CONFIRMED) must promote CLOSING -> ORDERED"
     );
 
     // 200 DELETE + order:deleted Socket.IO event + automation_logs cleanup

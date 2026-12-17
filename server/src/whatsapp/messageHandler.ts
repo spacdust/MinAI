@@ -528,7 +528,6 @@ export async function handleIncomingMessages(
       });
 
       const pauseMinutes = settingsRepo.getAutoPauseMinutes(accountId);
-      leadRepo.resolveCrmNeedHumanAfterReply(lead.id);
       let updatedLead = leadRepo.setPaused(lead.id, true, pauseMinutes) ?? lead;
       if (parsed.displayText) {
         updatedLead = await syncManualOrderAndNameFromText({

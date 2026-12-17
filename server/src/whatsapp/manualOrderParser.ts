@@ -119,10 +119,10 @@ export async function syncManualOrderAndNameFromText(opts: {
     notes: parsedOrder.notes,
   });
 
-  leadRepo.updateStatus(lead.id, "ORDERED");
+  leadRepo.updateStatus(lead.id, "CLOSING");
   lead = leadRepo.findById(lead.id) ?? lead;
   await applyAutoLabelRules(lead.id, "on_order");
-  await applyAutoLabelRules(lead.id, "on_status", { status: "ORDERED" });
+  await applyAutoLabelRules(lead.id, "on_status", { status: "CLOSING" });
   void maybeAutoForwardOrderToCourierGroup(opts.accountId, order, lead, opts.io);
 
   const leadWithLabels = { ...lead, labels: labelRepo.getForLead(lead.id) };

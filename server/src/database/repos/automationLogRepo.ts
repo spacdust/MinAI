@@ -338,6 +338,7 @@ export const automationLogRepo = {
          FROM leads l
          WHERE l.account_id = ?
            AND l.status IN ('NEW_LEAD', 'ASKING', 'INTERESTED', 'CLOSING')
+           AND NOT EXISTS (SELECT 1 FROM orders o WHERE o.lead_id = l.id AND o.status != 'CANCELLED')
            AND EXISTS (SELECT 1 FROM messages m WHERE m.lead_id = l.id)
          ORDER BY l.last_message_at DESC
          LIMIT 2000`

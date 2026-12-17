@@ -188,6 +188,29 @@ describe("MinAI Exhaustive State-Matrix & Fail-Safe Policy Gate Suite", () => {
     });
     leadRepo.updateStatus(multiLidLead.id, "ORDERED");
 
+    // 11. CLOSING_WITH_ORDER (New order recorded -> CLOSING status, PENDING order, no Order Selesai label yet)
+    const closingOrderLead = leadRepo.upsertFromIncoming({
+      accountId: accId,
+      jid: `${mkPhone(11)}@s.whatsapp.net`,
+      phone: mkPhone(11),
+    });
+    orderRepo.create({
+      accountId: accId,
+      leadId: closingOrderLead.id,
+      customerName: "Closing Order",
+      phone: mkPhone(11),
+      address: "Jl Test 11",
+      itemsSummary: "2 Cup",
+    });
+    crmRepo.upsertFromOrder({
+      accountId: accId,
+      leadId: closingOrderLead.id,
+      phone: mkPhone(11),
+      name: "Closing Order",
+      respectRequireLabel: false,
+    });
+    leadRepo.updateStatus(closingOrderLead.id, "CLOSING");
+
     const archetypes = [
       { key: "NEW_LEAD", id: acqLead.id },
       { key: "ORDER_UNLABELED", id: orderUnlabeled.id },
@@ -199,6 +222,7 @@ describe("MinAI Exhaustive State-Matrix & Fail-Safe Policy Gate Suite", () => {
       { key: "WHITELIST_WITH_CRM", id: wlLead.id },
       { key: "GROUP_CHAT", id: groupLead.id },
       { key: "MULTI_LID_CRM", id: multiLidLead.id },
+      { key: "CLOSING_WITH_ORDER", id: closingOrderLead.id },
     ];
 
     let cellsChecked = 0;
@@ -231,7 +255,7 @@ describe("MinAI Exhaustive State-Matrix & Fail-Safe Policy Gate Suite", () => {
                       arch.key === "CRM_PAUSED" ||
                       arch.key === "CRM_NEED_HUMAN" ||
                       arch.key === "MULTI_LID_CRM" ||
-                      (arch.key === "ORDER_UNLABELED" && requireLabel === ""));
+                      ((arch.key === "ORDER_UNLABELED" || arch.key === "CLOSING_WITH_ORDER") && requireLabel === ""));
 
                   assert.equal(policy.isCrm, expectedIsCrm, `isCrm mismatch ${tag}`);
 
@@ -287,7 +311,7 @@ describe("MinAI Exhaustive State-Matrix & Fail-Safe Policy Gate Suite", () => {
       }
     }
 
-    assert.equal(cellsChecked, 640);
+    assert.equal(cellsChecked, 704);
   });
 
   it("Fail-Safe Outbound Gate blocks forbidden WhatsApp sends and logs policy_blocked", async () => {
