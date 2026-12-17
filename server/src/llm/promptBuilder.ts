@@ -58,11 +58,23 @@ export function extractCatalogProductImages(productsMd: string): CatalogProductI
 export function isCatalogOrPriceInquiry(text: string): boolean {
   const clean = text.trim();
   if (!clean) return false;
-  return (
-    /\b(?:cek\s*harga|daftar\s*harga|price\s*list|pricelist|katalog|menu|brosur|gambar|foto|lihat\s+produk)\b/i.test(clean) ||
-    /(?:^|\b)(?:harga(?:nya)?|varian(?:nya)?|paket(?:nya)?)(?:\b|$)/i.test(clean) ||
-    /\bberapa(?:an|kah)?\b/i.test(clean)
-  );
+  const hasExplicitCatalogKeyword =
+    /\b(?:cek\s*harga|daftar\s*harga|price\s*list|pricelist|katalog|menu|brosur|gambar|foto|lihat\s+produk)\b/i.test(
+      clean
+    ) || /(?:^|\b)(?:harga(?:nya)?|varian(?:nya)?|paket(?:nya)?)(?:\b|$)/i.test(clean);
+  if (hasExplicitCatalogKeyword) return true;
+
+  // Abaikan pertanyaan matematika/iseng atau durasi/jam yang kebetulan memakai kata "berapa"
+  const isMathOrOffTopic = /\d+\s*[+\-×x*÷/]\s*\d+/i.test(clean);
+  const isTimeOrWeightQuestion =
+    /\b(?:jam\s+berapa|berapa\s+(?:lama|jam|hari|menit|detik|gram|kg|kilo|orang|persen))\b/i.test(
+      clean
+    );
+  if (isMathOrOffTopic || isTimeOrWeightQuestion) {
+    return false;
+  }
+
+  return /\bberapa(?:an|kah)?\b/i.test(clean);
 }
 
 export function buildStaticSystemPrompt(options?: {
@@ -115,7 +127,7 @@ export function buildStaticSystemPrompt(options?: {
       : [
           '- ATURAN ANTI-PROMO PALSU (WAJIB): Di Product Knowledge saat ini TIDAK ada Harga Promo terpisah. DILARANG menjanjikan "nanti diinfokan promo terbaiknya", "ada promo khusus", atau mengarang diskon yang tidak tertulis di katalog (meskipun customer masuk dari iklan FB berjudul "Promo" atau menanyakan "cek promo"). Sampaikan bahwa harga terbaik yang berlaku adalah paket resmi di katalog (terutama paket multi-cup yang jauh lebih hemat per cup dibanding 1 Cup, plus keuntungan Free Ongkir atau garansi bila tercantum di Knowledge/FAQ).',
         ]),
-    "- ATURAN WAJIB GAMBAR PRODUK: Setiap kali pelanggan menanyakan harga (\"cek harga\", \"berapa\", \"pricelist\"), katalog, daftar produk, menu, varian, atau foto/brosur produk — baik toko hanya memiliki 1 produk maupun beberapa produk — jika produk tersebut memiliki `Gambar Produk` (/api/media/...) di PRODUCT KNOWLEDGE, kamu WAJIB memanggil tool `send_product_image` terlebih dahulu dengan `image_url` sesuai PRODUCT KNOWLEDGE dan `caption` berisi rincian harga/varian produk tersebut. DILARANG mengirimkan daftar harga/katalog hanya sebagai teks biasa tanpa memanggil `send_product_image`! (Hanya JANGAN panggil tool ini saat sedang mengirim Form Data Order atau konfirmasi pesanan).",
+    "- ATURAN GAMBAR PRODUK: HANYA jika pelanggan benar-benar menanyakan harga (\"cek harga\", \"berapa\", \"pricelist\"), katalog, daftar produk, menu, varian, atau foto/brosur produk — baik toko hanya memiliki 1 produk maupun beberapa produk — jika produk tersebut memiliki `Gambar Produk` (/api/media/...) di PRODUCT KNOWLEDGE, kamu WAJIB memanggil tool `send_product_image` terlebih dahulu dengan `image_url` sesuai PRODUCT KNOWLEDGE dan `caption` berisi rincian harga/varian produk tersebut. DILARANG mengirimkan daftar harga/katalog hanya sebagai teks biasa tanpa memanggil `send_product_image`. Sebaliknya, DILARANG keras memanggil `send_product_image` saat mengirim Form Data Order, konfirmasi pesanan, atau ketika pelanggan hanya menyapa, bercanda, flirting, atau bertanya hal di luar topik toko (seperti soal matematika/tebak-tebakan).",
     "- Jika ada lebih dari 1 produk yang memiliki `Gambar Produk`, panggil `send_product_image` satu per satu per produk (1 bubble = 1 gambar + caption produk tersebut saja), lalu di balasan akhir tulis hanya teks penutup singkat (info ongkir / ajakan order) tanpa mengulang daftar produk yang sudah dikirim di caption.",
     "- Jika pelanggan sudah memberikan Nama Pemesan, Jumlah/Paket, dan Alamat Lengkap (meski belum mengirim Share Lokasi), WAJIB langsung panggil tool `save_order` saat itu juga.",
     "",

@@ -1653,6 +1653,21 @@ describe("MinAI Boundary & Invariant Test Suite (BUG-001 to BUG-056)", () => {
       recentMessages: [],
     });
     assert.equal(alreadyQueued.length, 0);
+
+    // Never attach image for off-topic math/time "berapa" questions without catalog intent
+    assert.equal(isCatalogOrPriceInquiry("1+1x10 berapa nin"), false);
+    assert.equal(isCatalogOrPriceInquiry("Pengiriman jam berapa kak?"), false);
+    assert.equal(isCatalogOrPriceInquiry("Cek harga kak"), true);
+
+    const offTopicMath = selectFallbackCatalogImages({
+      productsMarkdown: md,
+      userText: "1+1x10 berapa nin",
+      finalReply: "Haha soal matematika Anin skip ya kak, yuk order duriannya!",
+      alreadyQueuedCount: 0,
+      pausedOrEscalated: false,
+      recentMessages: [],
+    });
+    assert.equal(offTopicMath.length, 0);
   });
 
   it("builds Inbox AI Copilot draft prompts cleanly for both empty-input reply & admin-note rewrite modes", async () => {

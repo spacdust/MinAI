@@ -590,6 +590,14 @@ export function selectFallbackCatalogImages(params: {
   if (!isCatalogOrPriceInquiry(params.userText) && !adAsksCatalog) {
     return [];
   }
+  const hasExplicitCatalogWord =
+    /\b(?:cek\s*harga|daftar\s*harga|price\s*list|pricelist|katalog|menu|brosur|gambar|foto|lihat\s+produk|harga|varian|paket)\b/i.test(
+      params.userText
+    );
+  const replyHasPriceOrCatalog = /(?:\brp\s*\d|\d+[.,]000)/i.test(params.finalReply);
+  if (!hasExplicitCatalogWord && !replyHasPriceOrCatalog) {
+    return [];
+  }
   const catalogEntries = extractCatalogProductImages(params.productsMarkdown);
   if (catalogEntries.length === 0) return [];
 

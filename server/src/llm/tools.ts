@@ -115,7 +115,7 @@ export const DEEPSEEK_TOOLS: ChatCompletionTool[] = [
     function: {
       name: "send_product_image",
       description:
-        "WAJIB panggil tool ini setiap kali pelanggan menanyakan harga, cek harga, katalog, daftar produk, menu, varian, atau foto produk yang memiliki Gambar Produk (/api/media/...) di PRODUCT KNOWLEDGE — berlaku baik toko punya 1 produk maupun beberapa produk. Bila ada lebih dari 1 produk, panggil satu per satu per produk dan isi caption khusus produk tersebut.",
+        "HANYA panggil tool ini jika pelanggan benar-benar menanyakan harga, cek harga, katalog, daftar produk, menu, varian, atau foto produk yang memiliki Gambar Produk (/api/media/...) di PRODUCT KNOWLEDGE — berlaku baik toko punya 1 produk maupun beberapa produk. Bila ada lebih dari 1 produk, panggil satu per satu per produk dan isi caption khusus produk tersebut. DILARANG keras memanggil tool ini jika pelanggan hanya menyapa santai, bercanda, atau bertanya di luar topik toko (seperti soal matematika atau tebak-tebakan).",
       parameters: {
         type: "object",
         properties: {
@@ -379,6 +379,28 @@ export async function executeToolCall(
     const rawCaption = typeof args.caption === "string" ? args.caption.trim() : "";
     const caption =
       rawCaption && !hasCorruptedLlmOutput(rawCaption) ? formatForWhatsApp(rawCaption) : "";
+    const recentCust = messageRepo
+      .getRecentForContext(ctx.lead.id, 3)
+      .filter((m) => m.sender_type === "customer");
+    const lastCustomerText = recentCust[recentCust.length - 1]?.content ?? "";
+    const hasProductAsk =
+      /\b(harga|pricelist|list|katalog|menu|varian|foto|gambar|produk|promo|diskon|paket|cup|box|ongkir|order|pesan|beli)\b/i.test(
+        lastCustomerText
+      );
+    const captionHasCatalogPrice = /(?:\brp\s*\d|\d+[.,]000|\bdaftar\s+(?:produk|harga)\b)/i.test(
+      caption
+    );
+    if (!hasProductAsk && !captionHasCatalogPrice) {
+      logger.info(
+        { leadId: ctx.lead.id },
+        "Blocked off-topic send_product_image call (no product/price ask or catalog caption)"
+      );
+      return JSON.stringify({
+        ok: false,
+        error:
+          "Pelanggan tidak sedang menanyakan harga, katalog, atau foto produk. Balas dengan teks biasa tanpa mengirim gambar.",
+      });
+    }
     const loaded = loadPendingProductImage(String(args.image_url ?? ""), caption);
     if (!loaded.image) {
       return JSON.stringify({ ok: false, error: loaded.error ?? "Gambar produk tidak tersedia" });
