@@ -42,8 +42,8 @@
 
 ### 7. Auto-Labeling Dinamis, Data Pelanggan, & Sinkronisasi Riwayat
 - Aturan pasang/lepas label WhatsApp otomatis berdasarkan kata kunci, status prospek, order ke-N (`RO 1..3`), layer Follow-Up/CRM, atau saat label tertentu dipasang, lengkap dengan preset 1-klik dan urut *drag-and-drop*.
-- Direktori **Data Pelanggan** menyimpan profil lengkap (nama, nomor WA, alamat, kota, email, link Sharelok Google Maps, catatan, riwayat order, label WA, status simpan kontak), mendukung simpan kontak ke buku alamat WA, serta ekspor CSV/JSON lengkap beserta riwayat chat dan file `.vcf`.
-- Opsi **Sinkronisasi Kontak & Riwayat Chat Penuh** saat scan QR menarik kontak (termasuk status tersimpan dari HP) dan riwayat chat lama dengan status `HISTORY_CHAT` serta mode AI dijeda otomatis agar bot tidak membalas chat lama.
+- Direktori **Data Pelanggan** menyimpan profil lengkap (nama, nomor WA, alamat, kota, email, link Sharelok Google Maps, catatan, riwayat order, label WA, status simpan kontak), mendukung **ubah Tahap/Status & pasang/lepas Label WA secara satuan maupun massal (checkbox)**, simpan kontak ke buku alamat WA, serta ekspor CSV/JSON lengkap beserta riwayat chat dan file `.vcf`.
+- Opsi **Sinkronisasi Kontak & Riwayat Chat Penuh** saat scan QR menarik kontak (termasuk status tersimpan dari HP) dan chat pra-bot dengan status **Arsip Chat** (`HISTORY_CHAT`) serta mode AI dijeda otomatis agar bot tidak membalas chat lama.
 
 ### 8. Backup & Pemulihan Data
 - **Backup Config JSON** per akun untuk menyimpan pengaturan dan knowledge base.

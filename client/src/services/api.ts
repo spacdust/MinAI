@@ -298,6 +298,22 @@ export const api = {
       method: "POST",
       body: JSON.stringify({ labelId, assign }),
     }),
+  bulkUpdateLeadStatus: (ids: number[], status: LeadStatus) =>
+    requestJson<{ ok: boolean; updated: number; leads: Lead[] }>(
+      withAccountQuery("/api/leads/bulk-status"),
+      {
+        method: "POST",
+        body: JSON.stringify({ accountId: activeAccountId, ids, status }),
+      }
+    ),
+  bulkToggleLeadLabel: (ids: number[], labelId: string, assign: boolean) =>
+    requestJson<{ ok: boolean; updated: number; failed: number; leads: Lead[] }>(
+      withAccountQuery("/api/leads/bulk-labels"),
+      {
+        method: "POST",
+        body: JSON.stringify({ accountId: activeAccountId, ids, labelId, assign }),
+      }
+    ),
   getLeadMessages: (leadId: number) =>
     requestJson<{ lead: Lead; messages: Message[] }>(`/api/leads/${leadId}/messages`),
   toggleLeadPause: (leadId: number) =>

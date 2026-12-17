@@ -1,7 +1,7 @@
 import type { LeadStatus, OrderStatus, SenderType, WaConnectionStatus } from "@/types";
 
 export const LEAD_STATUS_LABELS: Record<LeadStatus, string> = {
-  HISTORY_CHAT: "Riwayat Lama",
+  HISTORY_CHAT: "Arsip Chat",
   NEW_LEAD: "Chat Baru",
   ASKING: "Bertanya",
   INTERESTED: "Tertarik",

@@ -45,6 +45,10 @@ export interface AccountRuntime {
   inFlightLabelSync: Promise<WaLabel[]> | null;
   pendingForcedLabelResync: boolean;
   resyncSnapshotAssocs: Set<string> | null;
+  resyncSnapshotLabels: Set<string> | null;
+  resyncSnapshotActiveLabelCount: number;
+  resyncAssocEventsCount: number;
+  resyncBlockedOrFailed: boolean;
   pendingAssocPromises: Set<Promise<void>>;
   knownLidsByLeadId: Map<number, Set<string>>;
   appPendingLabelOps: Map<string, number>;
@@ -94,6 +98,10 @@ export function getRuntime(accountId = 1): AccountRuntime {
       inFlightLabelSync: null,
       pendingForcedLabelResync: false,
       resyncSnapshotAssocs: null,
+      resyncSnapshotLabels: null,
+      resyncSnapshotActiveLabelCount: 0,
+      resyncAssocEventsCount: 0,
+      resyncBlockedOrFailed: false,
       pendingAssocPromises: new Set<Promise<void>>(),
       knownLidsByLeadId: new Map<number, Set<string>>(),
       appPendingLabelOps: new Map<string, number>(),

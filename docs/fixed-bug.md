@@ -25,6 +25,23 @@ Setiap bug yang sudah diperbaiki wajib dicatat menggunakan format berikut:
 
 ## Daftar Bug Teratasi
 
+### [BUG-069] Daftar Label WA Tidak Sinkron (`Favorit` Hantu) & Label Kontak Multi-Alias `@lid` Terhapus Saat Resync
+- **Tanggal Ditemukan / Diperbaiki**: 2026-12-17
+- **Komponen**: `server/whatsapp/client`, `server/whatsapp/waLabels`, `server/whatsapp/waRuntime`, `server/database/repos/labelRepo`
+- **Tingkat Keparahan**: Critical
+- **Gejala (Symptom)**:
+  1. Daftar label di aplikasi masih menampilkan label lama (mis. `"Favorit"` ID `'2'`) yang sudah tidak ada lagi di perangkat WhatsApp utama.
+  2. Pelanggan yang jelas masih terpasang label di perangkat utama (mis. `p i k O P I K .` / `6282290547851` dengan `CRM` dan `Order selesai`, serta `Abror` dengan `CRM`) menjadi kosong labelnya (`labels: []`) atau hilang setelah `resyncWaLabels()` berjalan.
+- **Akar Masalah (Root Cause)**:
+  1. `executeWaLabelResync()` di `server/src/whatsapp/waLabels.ts` sebelumnya hanya melacak `resyncSnapshotAssocs` untuk rekonsiliasi `wa_chat_labels`, tetapi tidak melacak ID label yang dikembalikan oleh `labels.edit` (`resyncSnapshotLabels`) untuk menandai `deleted = 1` pada label usang di `wa_labels`.
+  2. `client.ts` memakai `appStateMacVerification: { patch: false, snapshot: true }` (berbeda dari default Baileys `snapshot: false`), yang rentan melewati record snapshot secara diam-diam saat validasi HMAC berbeda, serta pada event `connection === "open"` hanya menjalankan `resyncWaLabels()` bila `listActive <= 1`.
+  3. Saat replay snapshot penuh `resyncAppState(["regular"], true)`, Baileys memutar ulang seluruh mutasi tersimpan termasuk entri `labeled: false` (*tombstone* `type === "remove"`) pada alias JID saudara (mis. `add` pada `6282290547851@s.whatsapp.net` vs *tombstone* `remove` pada `169745747832846@lid`, dan `add` pada `6289665548753@s.whatsapp.net` vs *tombstone* `remove` pada `231309809033410@lid` karena `syncAssignChatLabel` sebelumnya juga menulis `removeChatLabel` ke semua alias termasuk `:0@s.whatsapp.net`). Di `client.ts` (`labels.association`), setiap `type === "remove"` langsung memanggil `removeChatLabelMapping()` & `detachFromLead()`, sehingga menghapus label aktif yang baru direkam dari alias pasangannya. Selain itu `labels.association` hanya memanggil `resolveCanonicalJidAndPhone()` (belum memetakan balik PN → `@lid` seperti `resolveLeadChatKeys()`).
+- **Perbaikan (Fix)**:
+  - Mengubah `appStateMacVerification.snapshot` menjadi `false` (sesuai default Baileys) di `server/src/whatsapp/client.ts`, menjalankan `resyncWaLabels(accountId)` setiap `open` sebelum `ensureStandardWaLabels()`, memperluas `chatKeys` di `labels.association` dengan `resolveLeadChatKeys()`, melacak `resyncSnapshotLabels` + `resyncBlockedOrFailed`, serta mengabaikan *tombstone* `type !== "add"` selama replay snapshot (`rt.resyncSnapshotAssocs !== null`) karena label yang benar-benar dilepas akan dibersihkan secara deterministik di akhir resync oleh `reconcileAccountChatLabels()`.
+  - Menambahkan `labelRepo.reconcileAccountLabels()` dan `labelRepo.countChatLabels()` di `server/src/database/repos/labelRepo.ts`, dan memanggilnya di `executeWaLabelResync()` (`waLabels.ts`) dengan guard aman (tidak pernah menghapus bila `resyncBlockedOrFailed` atau snapshot label kosong), serta memfilter suffix device `:0@` pada `removeChatLabel` di `syncAssignChatLabel()`.
+  - Menambahkan uji batas & isolasi akun di `server/tests/boundary-invariants.test.mjs`, serta terverifikasi langsung pada server lokal terhadap `6282290547851` (`CRM`, `Order selesai`) dan daftar 15 label aktif tanpa `"Favorit"`.
+- **Status**: Resolved / Verified
+
 ### [BUG-068] Guard Switch CRM Membatalkan Konfirmasi Order `save_order`, Multi-LID Label Trigger, & Sync `crm:updated`
 - **Tanggal Ditemukan / Diperbaiki**: 2026-12-17
 - **Komponen**: `server/llm/deepseek`, `server/database/repos/crmRepo`, `server/whatsapp/waLabels`, `client/inbox`

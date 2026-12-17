@@ -133,11 +133,16 @@ describe("MinAI Browser UI E2E Smoke Suite (Playwright)", () => {
     await textarea.type("Baris dua");
     assert.equal(await textarea.inputValue(), "Baris satu\nBaris dua");
 
-    // 4. Verify Data Pelanggan bulk toolbar buttons
+    // 4. Verify Data Pelanggan bulk toolbar buttons + Arsip Chat + inline stage picker
     await page.getByRole("button", { name: /Data Pelanggan/i }).click();
+    await page.getByRole("button", { name: /^Ubah Tahap$/i }).waitFor({ state: "visible" });
+    await page.getByRole("button", { name: /^Label WA$/i }).waitFor({ state: "visible" });
     await page.getByRole("button", { name: /Simpan ke WA/i }).waitFor({ state: "visible" });
     await page.getByRole("button", { name: /Unsave WA/i }).waitFor({ state: "visible" });
     await page.getByRole("button", { name: /Hapus/i }).waitFor({ state: "visible" });
+    await page.getByTitle("Klik untuk mengubah tahap kontak").first().click();
+    await page.getByRole("button", { name: /Arsip Chat/i }).click();
+    await page.getByTitle("Klik untuk mengubah tahap kontak").filter({ hasText: "Arsip Chat" }).waitFor({ state: "visible" });
 
     // 5. Verify CRM Konfigurasi renders Instruksi AI Khusus CRM section cleanly
     await page.getByRole("button", { name: /^CRM$/i }).click();

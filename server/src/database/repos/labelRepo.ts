@@ -265,6 +265,59 @@ export const labelRepo = {
     return affected.map((r) => Number(r.lead_id));
   },
 
+  countChatLabels(accountId: number): number {
+    const row = getDb()
+      .prepare(`SELECT COUNT(*) AS cnt FROM wa_chat_labels WHERE account_id = ?`)
+      .get(accountId) as { cnt?: number } | undefined;
+    return Number(row?.cnt ?? 0);
+  },
+
+  reconcileAccountLabels(
+    accountId: number,
+    snapshotLabelIds: Set<string>
+  ): {
+    removedLabels: number;
+    removedNames: string[];
+    affectedLeadIds: number[];
+  } {
+    if (snapshotLabelIds.size === 0) {
+      return { removedLabels: 0, removedNames: [], affectedLeadIds: [] };
+    }
+    const db = getDb();
+    const activeRows = db
+      .prepare(`SELECT id, name FROM wa_labels WHERE account_id = ? AND deleted = 0`)
+      .all(accountId) as Array<{ id: string; name: string }>;
+
+    const removedNames: string[] = [];
+    const affectedLeadIdSet = new Set<number>();
+    const markDeletedStmt = db.prepare(
+      `UPDATE wa_labels SET deleted = 1, updated_at = datetime('now') WHERE account_id = ? AND id = ?`
+    );
+
+    db.exec("BEGIN");
+    try {
+      for (const row of activeRows) {
+        if (snapshotLabelIds.has(row.id)) continue;
+        markDeletedStmt.run(accountId, row.id);
+        removedNames.push(row.name);
+        const affected = this.purgeLabelAssignments(accountId, row.id);
+        for (const leadId of affected) {
+          affectedLeadIdSet.add(leadId);
+        }
+      }
+      db.exec("COMMIT");
+    } catch (err) {
+      db.exec("ROLLBACK");
+      throw err;
+    }
+
+    return {
+      removedLabels: removedNames.length,
+      removedNames,
+      affectedLeadIds: Array.from(affectedLeadIdSet),
+    };
+  },
+
   sweepPendingChatLabelsForAccount(accountId: number): number[] {
     const db = getDb();
     const pendingMatches = db

@@ -229,6 +229,15 @@ function createBaileysLogger(
             ? JSON.stringify(arg)
             : "";
       if (!text) continue;
+      if (
+        rt.resyncSnapshotAssocs !== null &&
+        (text.includes("blocked on missing key") ||
+          text.includes("failed to sync regular") ||
+          text.includes("HMAC index verification failed") ||
+          text.includes("failed to find key"))
+      ) {
+        rt.resyncBlockedOrFailed = true;
+      }
       const matches = text.matchAll(/failed to find key \\?"([A-Za-z0-9+/=]+)\\?"/g);
       for (const m of matches) {
         if (m[1]) {
@@ -341,7 +350,7 @@ export async function startWhatsApp(
       shouldSyncHistoryMessage: () => syncFullHistory,
       appStateMacVerification: {
         patch: false,
-        snapshot: true,
+        snapshot: false,
       },
     });
 
@@ -399,23 +408,15 @@ export async function startWhatsApp(
           );
         }, 4000);
 
-        if (labelRepo.listActive(accountId).length <= 1) {
-          void resyncWaLabels(accountId)
-            .catch((err) => logger.warn({ err, accountId }, "Initial WA labels resync failed"))
-            .finally(() => {
-              setTimeout(() => {
-                void ensureStandardWaLabels(accountId).catch((err) =>
-                  logger.warn({ err, accountId }, "Ensure standard WA labels failed")
-                );
-              }, 3000);
-            });
-        } else {
-          setTimeout(() => {
-            void ensureStandardWaLabels(accountId).catch((err) =>
-              logger.warn({ err, accountId }, "Ensure standard WA labels failed")
-            );
-          }, 6000);
-        }
+        void resyncWaLabels(accountId)
+          .catch((err) => logger.warn({ err, accountId }, "Initial WA labels resync failed"))
+          .finally(() => {
+            setTimeout(() => {
+              void ensureStandardWaLabels(accountId).catch((err) =>
+                logger.warn({ err, accountId }, "Ensure standard WA labels failed")
+              );
+            }, 3000);
+          });
 
         // Backfill missing avatar_url for recent leads (up to 20 per connect)
         void (async () => {
@@ -655,6 +656,12 @@ export async function startWhatsApp(
 
     socket.ev.on("labels.edit", (label) => {
       if (rt.sock !== socket) return;
+      if (rt.resyncSnapshotLabels !== null) {
+        rt.resyncSnapshotLabels.add(label.id);
+        if (!label.deleted) {
+          rt.resyncSnapshotActiveLabelCount += 1;
+        }
+      }
       labelRepo.upsert({
         accountId,
         id: label.id,
@@ -681,8 +688,24 @@ export async function startWhatsApp(
     socket.ev.on("labels.association", ({ association, type }) => {
       if (rt.sock !== socket) return;
       if (association.type !== "label_jid") return;
+      if (rt.resyncSnapshotAssocs !== null) {
+        rt.resyncAssocEventsCount += 1;
+      }
+      if (rt.resyncSnapshotAssocs !== null && type !== "add") {
+        // Ignore labeled:false tombstones during full snapshot replay:
+        // a chat can hold an active `add` on PN (@s.whatsapp.net) and a stale `remove`
+        // tombstone on @lid (or vice versa). Skipping `remove` during replay prevents
+        // tombstones from wiping active sibling labels, while reconcileAccountChatLabels()
+        // still removes any chat-label pair with zero `add` entries at the end of resync.
+        return;
+      }
       const task = (async () => {
         const canonical = await resolveCanonicalJidAndPhone(association.chatId);
+        const expandedKeys = await resolveLeadChatKeys(
+          accountId,
+          canonical.jid || association.chatId,
+          canonical.phone
+        );
         const chatKeys = Array.from(
           new Set(
             [
@@ -690,6 +713,7 @@ export async function startWhatsApp(
               normalizeDeviceJid(association.chatId),
               canonical.jid,
               canonical.phone.length >= 7 ? canonical.phone : "",
+              ...expandedKeys,
             ].filter(Boolean)
           )
         );

@@ -11,6 +11,8 @@ process.env.ACTIVITY_LOGS_DIR = path.join(tmpDir, "logs");
 
 describe("MinAI HTTP API & Socket.IO Contract Suite", () => {
   let dbMod;
+  let crmRepo;
+  let labelRepo;
   let leadRepo;
   let messageRepo;
   let settingsRepo;
@@ -23,6 +25,8 @@ describe("MinAI HTTP API & Socket.IO Contract Suite", () => {
     dbMod = await import("../dist/database/db.js");
     dbMod.initDatabase();
     const repos = await import("../dist/database/repositories.js");
+    crmRepo = repos.crmRepo;
+    labelRepo = repos.labelRepo;
     leadRepo = repos.leadRepo;
     messageRepo = repos.messageRepo;
     settingsRepo = repos.settingsRepo;
@@ -309,5 +313,98 @@ describe("MinAI HTTP API & Socket.IO Contract Suite", () => {
       headers: { "Content-Type": "application/json" },
       body: JSON.stringify({ settings: { bot_enabled: "true", crm_ai_enabled: "true" } }),
     });
+  });
+
+  it("validates POST /api/leads/bulk-status & POST /api/leads/bulk-labels with account isolation & CRM sync", async () => {
+    const l1 = leadRepo.upsertFromIncoming({
+      accountId: 1,
+      jid: "628881110001@s.whatsapp.net",
+      phone: "628881110001",
+      pushName: "Bulk Test 1",
+    });
+    const l2 = leadRepo.upsertFromIncoming({
+      accountId: 1,
+      jid: "628881110002@s.whatsapp.net",
+      phone: "628881110002",
+      pushName: "Bulk Test 2",
+    });
+    const otherAccLead = leadRepo.upsertFromIncoming({
+      accountId: 2,
+      jid: "628881110003@s.whatsapp.net",
+      phone: "628881110003",
+      pushName: "Bulk Cross Acc",
+    });
+
+    // 400 checks
+    const badStatusRes = await fetch(`${baseUrl}/api/leads/bulk-status?accountId=1`, {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ ids: [l1.id], status: "INVALID_STAGE" }),
+    });
+    assert.equal(badStatusRes.status, 400);
+
+    const missingLblRes = await fetch(`${baseUrl}/api/leads/bulk-labels?accountId=1`, {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ ids: [l1.id], labelId: "does-not-exist", assign: true }),
+    });
+    assert.equal(missingLblRes.status, 404);
+
+    // 200 bulk-status -> HISTORY_CHAT (Arsip Chat), cross-account untouched
+    const statusRes = await fetch(`${baseUrl}/api/leads/bulk-status?accountId=1`, {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ ids: [l1.id, l2.id, otherAccLead.id], status: "HISTORY_CHAT" }),
+    });
+    assert.equal(statusRes.status, 200);
+    const statusBody = await statusRes.json();
+    assert.equal(statusBody.updated, 2);
+    assert.equal(leadRepo.findById(l1.id)?.status, "HISTORY_CHAT");
+    assert.equal(leadRepo.findById(l2.id)?.status, "HISTORY_CHAT");
+    assert.equal(leadRepo.findById(otherAccLead.id)?.status, "NEW_LEAD");
+
+    // 200 bulk-labels -> attach & detach CRM trigger label
+    settingsRepo.set("auto_crm_require_label", "Order Selesai", 1);
+    const lbl = labelRepo.upsert({
+      accountId: 1,
+      id: "lbl-bulk-selesai",
+      name: "Order Selesai",
+      color: 2,
+    });
+
+    const attachRes = await fetch(`${baseUrl}/api/leads/bulk-labels?accountId=1`, {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ ids: [l1.id, l2.id, otherAccLead.id], labelId: lbl.id, assign: true }),
+    });
+    assert.equal(attachRes.status, 200);
+    const attachBody = await attachRes.json();
+    assert.equal(attachBody.updated, 2);
+    assert.equal(labelRepo.getForLead(l1.id).some((x) => x.id === lbl.id), true);
+    assert.equal(labelRepo.getForLead(otherAccLead.id).length, 0);
+    assert.equal(crmRepo.isCrmLead(l1.id, l1.phone, 1), true);
+
+    const detachRes = await fetch(`${baseUrl}/api/leads/bulk-labels?accountId=1`, {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ ids: [l1.id], labelId: lbl.id, assign: false }),
+    });
+    assert.equal(detachRes.status, 200);
+    assert.equal(labelRepo.getForLead(l1.id).some((x) => x.id === lbl.id), false);
+    assert.equal(crmRepo.isCrmLead(l1.id, l1.phone, 1), false);
+
+    // WHITELIST bulk status disables active CRM row on l2 & Policy Gate blocks CRM/AI/FollowUp
+    const wlRes = await fetch(`${baseUrl}/api/leads/bulk-status?accountId=1`, {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ ids: [l2.id], status: "WHITELIST" }),
+    });
+    assert.equal(wlRes.status, 200);
+    assert.equal(crmRepo.findForLead(l2.id, l2.phone, 1)?.crm_enabled, 0);
+    const { evaluateLeadPolicy } = await import("../dist/automation/policyGate.js");
+    const wlPolicy = evaluateLeadPolicy(1, leadRepo.findById(l2.id));
+    assert.equal(wlPolicy.isCrm, false);
+    assert.equal(wlPolicy.canSendCrmLayer, false);
+    assert.equal(wlPolicy.canAutoReplyAi, false);
   });
 });

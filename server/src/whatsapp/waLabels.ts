@@ -253,7 +253,7 @@ export async function syncAssignChatLabel(
       const targetJids = Array.from(
         new Set(
           [jid, ...chatKeys].filter(
-            (k) => k.endsWith("@s.whatsapp.net") || k.endsWith("@lid")
+            (k) => (k.endsWith("@s.whatsapp.net") || k.endsWith("@lid")) && !k.includes(":")
           )
         )
       );
@@ -318,7 +318,12 @@ async function executeWaLabelResync(rt: AccountRuntime, accountId: number): Prom
     throw new Error("Sinkronisasi label sedang jeda sementara (rate-limit WhatsApp). Coba lagi 1 menit.");
   }
   try {
+    const existingActiveLabelsCount = labelRepo.listActive(accountId).length;
     rt.resyncSnapshotAssocs = new Set<string>();
+    rt.resyncSnapshotLabels = new Set<string>();
+    rt.resyncSnapshotActiveLabelCount = 0;
+    rt.resyncAssocEventsCount = 0;
+    rt.resyncBlockedOrFailed = false;
     if (rt.authKeysRef) {
       await rt.authKeysRef.set({ "app-state-sync-version": { regular: null } });
     }
@@ -328,19 +333,61 @@ async function executeWaLabelResync(rt: AccountRuntime, accountId: number): Prom
     }
     rt.hasSyncedLabelsSinceConnect = true;
 
-    const reconciled = labelRepo.reconcileAccountChatLabels(accountId, rt.resyncSnapshotAssocs);
-    if (reconciled.removedChatLabels > 0 || reconciled.detachedLeadLabels > 0) {
-      logger.info({ accountId, ...reconciled }, "Reconciled stale WA labels after resync");
-    }
-    for (const leadId of reconciled.affectedLeadIds) {
-      const lead = leadRepo.findById(leadId);
-      if (lead) {
-        const labels = labelRepo.getForLead(lead.id);
-        ioRef?.emit("lead:updated", { accountId, lead: { ...lead, labels } });
+    const snapshotLabelIds = rt.resyncSnapshotLabels;
+    const snapshotActiveLabelCount = rt.resyncSnapshotActiveLabelCount;
+    const snapshotAssocs = rt.resyncSnapshotAssocs;
+    const assocEventsCount = rt.resyncAssocEventsCount;
+    const existingChatLabelCount = labelRepo.countChatLabels(accountId);
+
+    const isSnapshotUsable =
+      !rt.resyncBlockedOrFailed &&
+      (snapshotActiveLabelCount > 0 || (existingActiveLabelsCount === 0 && snapshotLabelIds.size > 0));
+
+    if (!isSnapshotUsable) {
+      logger.warn(
+        {
+          accountId,
+          blockedOrFailed: rt.resyncBlockedOrFailed,
+          snapshotLabels: snapshotLabelIds.size,
+          snapshotActiveLabels: snapshotActiveLabelCount,
+          assocEventsCount,
+          assocKeys: snapshotAssocs.size,
+          existingActiveLabelsCount,
+          existingChatLabelCount,
+        },
+        "Skipped WA label reconciliation because regular app-state snapshot was incomplete or blocked"
+      );
+    } else {
+      const labelReconciled = labelRepo.reconcileAccountLabels(accountId, snapshotLabelIds);
+      const chatReconciled = labelRepo.reconcileAccountChatLabels(accountId, snapshotAssocs);
+
+      logger.info(
+        {
+          accountId,
+          snapshotLabels: snapshotLabelIds.size,
+          snapshotActiveLabels: snapshotActiveLabelCount,
+          assocEventsCount,
+          assocKeys: snapshotAssocs.size,
+          removedLabels: labelReconciled.removedLabels,
+          removedLabelNames: labelReconciled.removedNames,
+          ...chatReconciled,
+        },
+        "Completed WA label & chat-label resync reconciliation"
+      );
+
+      const allAffectedLeadIds = Array.from(
+        new Set([...labelReconciled.affectedLeadIds, ...chatReconciled.affectedLeadIds])
+      );
+      for (const leadId of allAffectedLeadIds) {
+        const lead = leadRepo.findById(leadId);
+        if (lead) {
+          const labels = labelRepo.getForLead(lead.id);
+          ioRef?.emit("lead:updated", { accountId, lead: { ...lead, labels } });
+        }
       }
-    }
-    if (reconciled.crmUnenrolled) {
-      ioRef?.emit("crm:updated", { accountId, source: "label_reconcile" });
+      if (chatReconciled.crmUnenrolled || labelReconciled.affectedLeadIds.length > 0) {
+        ioRef?.emit("crm:updated", { accountId, source: "label_reconcile" });
+      }
     }
 
     const newlyLabeledIds = labelRepo.sweepPendingChatLabelsForAccount(accountId);
@@ -365,6 +412,10 @@ async function executeWaLabelResync(rt: AccountRuntime, accountId: number): Prom
     throw err;
   } finally {
     rt.resyncSnapshotAssocs = null;
+    rt.resyncSnapshotLabels = null;
+    rt.resyncSnapshotActiveLabelCount = 0;
+    rt.resyncAssocEventsCount = 0;
+    rt.resyncBlockedOrFailed = false;
   }
 }
 

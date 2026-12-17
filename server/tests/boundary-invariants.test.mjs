@@ -1941,4 +1941,62 @@ describe("MinAI Boundary & Invariant Test Suite (BUG-001 to BUG-056)", () => {
     const recCandidates = leadRepo.listRecentUnansweredLeads(accId, 10, 50);
     assert.equal(recCandidates.some((l) => l.id === wlLead.id), false);
   });
+
+  it("reconciles stale wa_labels safely without deleting other accounts or wiping on empty snapshot", async () => {
+    const { labelRepo } = await import("../dist/database/repositories.js");
+    const accA = 31;
+    const accB = 32;
+
+    // Seed stale label ("Favorit") + active labels ("CRM", "Order selesai") in account A and account B
+    labelRepo.upsert({ accountId: accA, id: "2", name: "Favorit", color: 0, deleted: false });
+    labelRepo.upsert({ accountId: accA, id: "5", name: "Order selesai", color: 5, deleted: false });
+    labelRepo.upsert({ accountId: accA, id: "1796185103753", name: "CRM", color: 1, deleted: false });
+    labelRepo.upsert({ accountId: accB, id: "2", name: "Favorit", color: 0, deleted: false });
+
+    const leadA = leadRepo.upsertFromIncoming({
+      accountId: accA,
+      jid: "169745747832846@lid",
+      phone: "6282290547851",
+      pushName: "p i k O P I K .",
+    });
+    labelRepo.attachToLead(leadA.id, "2", accA);
+    labelRepo.attachToLead(leadA.id, "5", accA);
+    labelRepo.attachToLead(leadA.id, "1796185103753", accA);
+    labelRepo.upsertChatLabelMapping(accA, ["6282290547851@s.whatsapp.net", "6282290547851", "169745747832846@lid"], "2");
+    labelRepo.upsertChatLabelMapping(accA, ["6282290547851@s.whatsapp.net", "6282290547851", "169745747832846@lid"], "5");
+    labelRepo.upsertChatLabelMapping(accA, ["6282290547851@s.whatsapp.net", "6282290547851", "169745747832846@lid"], "1796185103753");
+
+    // Empty snapshot guard: must NEVER delete active labels on account A
+    const emptyRes = labelRepo.reconcileAccountLabels(accA, new Set());
+    assert.equal(emptyRes.removedLabels, 0);
+    assert.equal(labelRepo.listActive(accA).some((l) => l.id === "2"), true);
+
+    // Non-empty snapshot without "2" -> marks "Favorit" deleted=1, purges its assignments, preserves CRM + Order selesai and account B
+    const res = labelRepo.reconcileAccountLabels(accA, new Set(["5", "1796185103753"]));
+    assert.equal(res.removedLabels, 1);
+    assert.deepEqual(res.removedNames, ["Favorit"]);
+    assert.deepEqual(res.affectedLeadIds, [leadA.id]);
+    assert.equal(labelRepo.findById("2", accA)?.deleted, 1);
+    assert.equal(labelRepo.findById("2", accB)?.deleted, 0, "Reconcile must isolate accountId");
+    assert.deepEqual(
+      labelRepo.getForLead(leadA.id).map((l) => l.id).sort(),
+      ["1796185103753", "5"]
+    );
+
+    // reconcileAccountChatLabels preserves PN+LID pairs present in snapshot and removes absent pairs
+    const chatRec = labelRepo.reconcileAccountChatLabels(
+      accA,
+      new Set([
+        "6282290547851@s.whatsapp.net|5",
+        "169745747832846@lid|5",
+        "6282290547851@s.whatsapp.net|1796185103753",
+        "169745747832846@lid|1796185103753",
+      ])
+    );
+    assert.equal(chatRec.detachedLeadLabels, 0);
+    assert.deepEqual(
+      labelRepo.getForLead(leadA.id).map((l) => l.name).sort(),
+      ["CRM", "Order selesai"]
+    );
+  });
 });

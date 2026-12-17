@@ -10,6 +10,7 @@ import {
   ExternalLink,
   Eye,
   Filter,
+  Layers,
   Loader2,
   MapPin,
   MessageSquare,
@@ -17,6 +18,7 @@ import {
   RefreshCw,
   Save,
   Search,
+  Tag,
   Trash2,
   UserMinus,
   UserPlus,
@@ -35,7 +37,12 @@ import { SegmentedControl } from "@/components/ui/segmented-control";
 import { useToast } from "@/components/ui/toast";
 import { getSocket } from "@/lib/socket";
 import { api, getActiveAccountId } from "@/services/api";
-import { getLabelColorHex, LEAD_STATUS_LABELS, ORDER_STATUS_LABELS } from "@/utils/labels";
+import {
+  getLabelColorHex,
+  LEAD_STATUS_DOT_COLORS,
+  LEAD_STATUS_LABELS,
+  ORDER_STATUS_LABELS,
+} from "@/utils/labels";
 import type { Lead, LeadStatus, Order, WaLabel } from "@/types";
 
 interface LeadsOrdersPageProps {
@@ -72,6 +79,17 @@ export function LeadsOrdersPage({ onOpenInInbox }: LeadsOrdersPageProps) {
   const [bulkUnsaving, setBulkUnsaving] = useState(false);
   const [confirmBulkDeleteOpen, setConfirmBulkDeleteOpen] = useState(false);
   const [bulkDeleting, setBulkDeleting] = useState(false);
+  const [bulkStatusOpen, setBulkStatusOpen] = useState(false);
+  const [bulkStatusTarget, setBulkStatusTarget] = useState<LeadStatus>("HISTORY_CHAT");
+  const [bulkUpdatingStatus, setBulkUpdatingStatus] = useState(false);
+  const [bulkLabelOpen, setBulkLabelOpen] = useState(false);
+  const [bulkLabelMode, setBulkLabelMode] = useState<"assign" | "remove">("assign");
+  const [bulkLabelTargetId, setBulkLabelTargetId] = useState("");
+  const [bulkUpdatingLabel, setBulkUpdatingLabel] = useState(false);
+  const [inlineStatusLead, setInlineStatusLead] = useState<Lead | null>(null);
+  const [updatingSingleStatus, setUpdatingSingleStatus] = useState(false);
+  const [inlineLabelLead, setInlineLabelLead] = useState<Lead | null>(null);
+  const [togglingLabelId, setTogglingLabelId] = useState<string | null>(null);
   const [drawerLeadId, setDrawerLeadId] = useState<number | null>(null);
   const [syncingLabels, setSyncingLabels] = useState(false);
   const [exportMenuOpen, setExportMenuOpen] = useState(false);
@@ -82,13 +100,28 @@ export function LeadsOrdersPage({ onOpenInInbox }: LeadsOrdersPageProps) {
   selectedLeadIdRef.current = selectedLead?.id ?? null;
 
   useEffect(() => {
-    if (!selectedLead) return;
+    if (!selectedLead && !bulkStatusOpen && !bulkLabelOpen && !inlineStatusLead && !inlineLabelLead) return;
     const onKeyDown = (e: KeyboardEvent) => {
-      if (e.key === "Escape") setSelectedLead(null);
+      if (e.key !== "Escape") return;
+      if (inlineStatusLead && !updatingSingleStatus) setInlineStatusLead(null);
+      else if (inlineLabelLead && !togglingLabelId) setInlineLabelLead(null);
+      else if (bulkStatusOpen && !bulkUpdatingStatus) setBulkStatusOpen(false);
+      else if (bulkLabelOpen && !bulkUpdatingLabel) setBulkLabelOpen(false);
+      else if (selectedLead) setSelectedLead(null);
     };
     window.addEventListener("keydown", onKeyDown);
     return () => window.removeEventListener("keydown", onKeyDown);
-  }, [selectedLead]);
+  }, [
+    selectedLead,
+    bulkStatusOpen,
+    bulkUpdatingStatus,
+    bulkLabelOpen,
+    bulkUpdatingLabel,
+    inlineStatusLead,
+    updatingSingleStatus,
+    inlineLabelLead,
+    togglingLabelId,
+  ]);
   const [detailOrders, setDetailOrders] = useState<Order[]>([]);
   const [detailMsgCount, setDetailMsgCount] = useState(0);
   const [loadingDetail, setLoadingDetail] = useState(false);
@@ -355,6 +388,128 @@ export function LeadsOrdersPage({ onOpenInInbox }: LeadsOrdersPageProps) {
     }
   };
 
+  const bulkBusy = bulkSaving || bulkUnsaving || bulkDeleting || bulkUpdatingStatus || bulkUpdatingLabel;
+
+  const handleBulkUpdateStatus = async () => {
+    if (selectedIds.length === 0) return;
+    setBulkUpdatingStatus(true);
+    try {
+      const res = await api.bulkUpdateLeadStatus(selectedIds, bulkStatusTarget);
+      const updatedMap = new Map(res.leads.map((item) => [item.id, item]));
+      setLeads((prev) =>
+        prev.map((item) => (updatedMap.has(item.id) ? { ...item, ...updatedMap.get(item.id)! } : item))
+      );
+      setSelectedLead((prev) =>
+        prev && updatedMap.has(prev.id) ? { ...prev, ...updatedMap.get(prev.id)! } : prev
+      );
+      setBulkStatusOpen(false);
+      setSelectedIds([]);
+      toast({
+        type: "success",
+        title: `${res.updated} kontak diubah ke ${LEAD_STATUS_LABELS[bulkStatusTarget]}`,
+      });
+      void fetchData();
+    } catch (err) {
+      toast({
+        type: "error",
+        title: "Gagal mengubah tahap massal",
+        description: err instanceof Error ? err.message : undefined,
+      });
+    } finally {
+      setBulkUpdatingStatus(false);
+    }
+  };
+
+  const handleBulkUpdateLabel = async () => {
+    if (selectedIds.length === 0 || !bulkLabelTargetId) return;
+    const assign = bulkLabelMode === "assign";
+    setBulkUpdatingLabel(true);
+    try {
+      const res = await api.bulkToggleLeadLabel(selectedIds, bulkLabelTargetId, assign);
+      const updatedMap = new Map(res.leads.map((item) => [item.id, item]));
+      setLeads((prev) =>
+        prev.map((item) => (updatedMap.has(item.id) ? { ...item, ...updatedMap.get(item.id)! } : item))
+      );
+      setSelectedLead((prev) =>
+        prev && updatedMap.has(prev.id) ? { ...prev, ...updatedMap.get(prev.id)! } : prev
+      );
+      setBulkLabelOpen(false);
+      setSelectedIds([]);
+      const labelName = waLabels.find((lb) => lb.id === bulkLabelTargetId)?.name || "Label";
+      toast({
+        type: res.failed > 0 ? "info" : "success",
+        title: `${assign ? "Label dipasang" : "Label dilepas"} pada ${res.updated} kontak`,
+        description:
+          res.failed > 0
+            ? `${labelName} (${res.failed} kontak gagal disinkronkan)`
+            : `Label: ${labelName}`,
+      });
+      void fetchData();
+    } catch (err) {
+      toast({
+        type: "error",
+        title: "Gagal memperbarui label massal",
+        description: err instanceof Error ? err.message : undefined,
+      });
+    } finally {
+      setBulkUpdatingLabel(false);
+    }
+  };
+
+  const handleInlineStatusChange = async (lead: Lead, nextStatus: LeadStatus) => {
+    setUpdatingSingleStatus(true);
+    try {
+      const res = await api.updateLeadStatus(lead.id, nextStatus);
+      setLeads((prev) =>
+        prev.map((item) => (item.id === lead.id ? { ...item, ...res.lead } : item))
+      );
+      setSelectedLead((prev) =>
+        prev && prev.id === lead.id ? { ...prev, ...res.lead } : prev
+      );
+      setInlineStatusLead(null);
+      toast({
+        type: "success",
+        title: `Tahap diubah ke ${LEAD_STATUS_LABELS[nextStatus]}`,
+      });
+    } catch (err) {
+      toast({
+        type: "error",
+        title: "Gagal mengubah tahap kontak",
+        description: err instanceof Error ? err.message : undefined,
+      });
+    } finally {
+      setUpdatingSingleStatus(false);
+    }
+  };
+
+  const handleInlineToggleLabel = async (lead: Lead, labelId: string, assign: boolean) => {
+    setTogglingLabelId(labelId);
+    try {
+      const res = await api.toggleLeadLabel(lead.id, labelId, assign);
+      const updatedLead = { ...lead, labels: res.labels };
+      setLeads((prev) =>
+        prev.map((item) => (item.id === lead.id ? { ...item, labels: res.labels } : item))
+      );
+      setSelectedLead((prev) =>
+        prev && prev.id === lead.id ? { ...prev, labels: res.labels } : prev
+      );
+      setInlineLabelLead(updatedLead);
+      const labelName = waLabels.find((lb) => lb.id === labelId)?.name || "Label";
+      toast({
+        type: "success",
+        title: assign ? `Label "${labelName}" dipasang` : `Label "${labelName}" dilepas`,
+      });
+    } catch (err) {
+      toast({
+        type: "error",
+        title: "Gagal memperbarui label WA",
+        description: err instanceof Error ? err.message : undefined,
+      });
+    } finally {
+      setTogglingLabelId(null);
+    }
+  };
+
   return (
     <div className="space-y-4">
       <div className="flex flex-wrap items-center justify-between gap-3">
@@ -370,8 +525,46 @@ export function LeadsOrdersPage({ onOpenInInbox }: LeadsOrdersPageProps) {
         <div className="flex flex-wrap items-center gap-2">
           <Button
             type="button"
+            variant="outline"
             size="sm"
-            disabled={selectedIds.length === 0 || bulkSaving}
+            disabled={selectedIds.length === 0 || bulkBusy}
+            onClick={() => {
+              setBulkStatusTarget("HISTORY_CHAT");
+              setBulkStatusOpen(true);
+            }}
+          >
+            {bulkUpdatingStatus ? (
+              <Loader2 className="h-4 w-4 animate-spin" />
+            ) : (
+              <Layers className="h-4 w-4" />
+            )}
+            {selectedIds.length > 0 ? `Ubah Tahap (${selectedIds.length})` : "Ubah Tahap"}
+          </Button>
+          <Button
+            type="button"
+            variant="outline"
+            size="sm"
+            disabled={selectedIds.length === 0 || bulkBusy || waLabels.length === 0}
+            title={waLabels.length === 0 ? "Sinkronkan Label WA terlebih dahulu" : "Pasang atau lepas label WA massal"}
+            onClick={() => {
+              setBulkLabelMode("assign");
+              setBulkLabelTargetId((prev) =>
+                waLabels.some((lb) => lb.id === prev) ? prev : (waLabels[0]?.id ?? "")
+              );
+              setBulkLabelOpen(true);
+            }}
+          >
+            {bulkUpdatingLabel ? (
+              <Loader2 className="h-4 w-4 animate-spin" />
+            ) : (
+              <Tag className="h-4 w-4" />
+            )}
+            {selectedIds.length > 0 ? `Label WA (${selectedIds.length})` : "Label WA"}
+          </Button>
+          <Button
+            type="button"
+            size="sm"
+            disabled={selectedIds.length === 0 || bulkBusy}
             onClick={() => setConfirmBulkSaveOpen(true)}
           >
             {bulkSaving ? (
@@ -389,7 +582,7 @@ export function LeadsOrdersPage({ onOpenInInbox }: LeadsOrdersPageProps) {
             type="button"
             variant="outline"
             size="sm"
-            disabled={selectedIds.length === 0 || bulkUnsaving || bulkSaving || bulkDeleting}
+            disabled={selectedIds.length === 0 || bulkBusy}
             onClick={() => setConfirmBulkUnsaveOpen(true)}
             className="border-amber-500/40 text-amber-700 hover:bg-amber-500/10 dark:text-amber-400"
           >
@@ -408,7 +601,7 @@ export function LeadsOrdersPage({ onOpenInInbox }: LeadsOrdersPageProps) {
             type="button"
             variant="outline"
             size="sm"
-            disabled={selectedIds.length === 0 || bulkDeleting || bulkSaving || bulkUnsaving}
+            disabled={selectedIds.length === 0 || bulkBusy}
             onClick={() => setConfirmBulkDeleteOpen(true)}
             className="border-destructive/40 text-destructive hover:bg-destructive/10"
           >
@@ -759,29 +952,59 @@ export function LeadsOrdersPage({ onOpenInInbox }: LeadsOrdersPageProps) {
                           </div>
                         </div>
                       </td>
-                    <td className="px-4 py-3 align-middle">
-                      {(l.labels ?? []).length === 0 ? (
-                        <span className="text-xs text-muted-foreground">-</span>
-                      ) : (
-                        <div className="flex flex-wrap gap-1">
-                          {(l.labels ?? []).map((lb) => (
-                            <span
-                              key={lb.id}
-                              className="inline-flex items-center gap-1 rounded-full border border-border bg-secondary/70 px-2 py-0.5 text-[10px]"
-                            >
+                    <td
+                      className="px-4 py-3 align-middle"
+                      onClick={(e) => e.stopPropagation()}
+                    >
+                      <button
+                        type="button"
+                        onClick={() => setInlineLabelLead(l)}
+                        title="Klik untuk pasang atau lepas Label WA"
+                        className="group inline-flex max-w-[240px] flex-wrap items-center gap-1 rounded-lg p-1 text-left transition-colors hover:bg-muted/70"
+                      >
+                        {(l.labels ?? []).length === 0 ? (
+                          <span className="inline-flex items-center gap-1 rounded-full border border-dashed border-border px-2 py-0.5 text-[10px] text-muted-foreground group-hover:border-primary/50 group-hover:text-foreground">
+                            <Tag className="h-2.5 w-2.5" />
+                            Atur Label
+                          </span>
+                        ) : (
+                          <>
+                            {(l.labels ?? []).map((lb) => (
                               <span
-                                className="h-1.5 w-1.5 rounded-full"
-                                style={{ backgroundColor: getLabelColorHex(lb.color) }}
-                              />
-                              {lb.name}
+                                key={lb.id}
+                                className="inline-flex items-center gap-1 rounded-full border border-border bg-secondary/70 px-2 py-0.5 text-[10px]"
+                              >
+                                <span
+                                  className="h-1.5 w-1.5 rounded-full"
+                                  style={{ backgroundColor: getLabelColorHex(lb.color) }}
+                                />
+                                {lb.name}
+                              </span>
+                            ))}
+                            <span className="inline-flex h-4 w-4 items-center justify-center rounded-full border border-border/70 text-[10px] text-muted-foreground opacity-0 transition-opacity group-hover:opacity-100">
+                              +
                             </span>
-                          ))}
-                        </div>
-                      )}
+                          </>
+                        )}
+                      </button>
                     </td>
-                    <td className="px-4 py-3 align-middle whitespace-nowrap">
+                    <td
+                      className="px-4 py-3 align-middle whitespace-nowrap"
+                      onClick={(e) => e.stopPropagation()}
+                    >
                       <div className="flex flex-wrap items-center gap-1.5">
-                        <Badge variant="outline" className="whitespace-nowrap">{LEAD_STATUS_LABELS[l.status]}</Badge>
+                        <button
+                          type="button"
+                          onClick={() => setInlineStatusLead(l)}
+                          title="Klik untuk mengubah tahap kontak"
+                          className="inline-flex items-center gap-1.5 rounded-full border border-border bg-background px-2.5 py-0.5 text-xs font-medium text-foreground transition-colors hover:border-primary/50 hover:bg-accent"
+                        >
+                          <span
+                            className={`h-2 w-2 rounded-full ${LEAD_STATUS_DOT_COLORS[l.status]}`}
+                          />
+                          <span className="whitespace-nowrap">{LEAD_STATUS_LABELS[l.status]}</span>
+                          <ChevronDown className="h-3 w-3 text-muted-foreground" />
+                        </button>
                         {(l.order_count ?? 0) > 0 && (
                           <Badge variant="secondary" className="text-[10px]">
                             {l.order_count} order
@@ -1019,6 +1242,314 @@ export function LeadsOrdersPage({ onOpenInInbox }: LeadsOrdersPageProps) {
           }
         }}
       />
+
+      {bulkStatusOpen &&
+        createPortal(
+          <div
+            className="fixed inset-0 z-50 flex items-center justify-center bg-black/50 p-4 backdrop-blur-xs"
+            onClick={() => !bulkUpdatingStatus && setBulkStatusOpen(false)}
+          >
+            <div
+              className="w-full max-w-md rounded-2xl border border-border bg-card p-5 text-card-foreground shadow-2xl"
+              onClick={(e) => e.stopPropagation()}
+            >
+              <div className="flex items-center justify-between gap-2">
+                <div>
+                  <h3 className="text-base font-semibold">
+                    Ubah Tahap ({selectedIds.length} Kontak)
+                  </h3>
+                  <p className="text-xs text-muted-foreground">
+                    Pilih tahap baru untuk semua kontak yang dicentang.
+                  </p>
+                </div>
+                <button
+                  type="button"
+                  onClick={() => setBulkStatusOpen(false)}
+                  className="rounded-lg p-1 text-muted-foreground hover:bg-muted hover:text-foreground"
+                >
+                  <X className="h-4 w-4" />
+                </button>
+              </div>
+
+              <div className="mt-4 grid grid-cols-1 gap-1.5 sm:grid-cols-2">
+                {(Object.keys(LEAD_STATUS_LABELS) as LeadStatus[]).map((st) => {
+                  const active = bulkStatusTarget === st;
+                  return (
+                    <button
+                      key={st}
+                      type="button"
+                      onClick={() => setBulkStatusTarget(st)}
+                      className={`flex items-center gap-2 rounded-xl border px-3 py-2 text-left text-xs font-medium transition-colors ${
+                        active
+                          ? "border-primary bg-primary/10 text-primary"
+                          : "border-border bg-background/60 text-foreground hover:bg-muted/60"
+                      }`}
+                    >
+                      <span className={`h-2.5 w-2.5 shrink-0 rounded-full ${LEAD_STATUS_DOT_COLORS[st]}`} />
+                      <span className="truncate">{LEAD_STATUS_LABELS[st]}</span>
+                    </button>
+                  );
+                })}
+              </div>
+
+              {bulkStatusTarget === "WHITELIST" && (
+                <div className="mt-3 rounded-xl border border-indigo-500/30 bg-indigo-500/10 px-3 py-2 text-xs text-indigo-700 dark:text-indigo-300">
+                  Mode Whitelist akan menonaktifkan AI, Follow-Up, dan CRM otomatis untuk kontak terpilih.
+                </div>
+              )}
+              {bulkStatusTarget === "HISTORY_CHAT" && (
+                <div className="mt-3 rounded-xl border border-border bg-muted/40 px-3 py-2 text-xs text-muted-foreground">
+                  Status Arsip Chat mengecualikan kontak dari antrean Follow-Up &amp; statistik lead aktif sampai pelanggan mengirim chat baru lagi.
+                </div>
+              )}
+
+              <div className="mt-4 flex justify-end gap-2">
+                <Button
+                  type="button"
+                  variant="outline"
+                  size="sm"
+                  disabled={bulkUpdatingStatus}
+                  onClick={() => setBulkStatusOpen(false)}
+                >
+                  Batal
+                </Button>
+                <Button
+                  type="button"
+                  size="sm"
+                  disabled={bulkUpdatingStatus}
+                  onClick={() => void handleBulkUpdateStatus()}
+                >
+                  {bulkUpdatingStatus ? (
+                    <Loader2 className="h-4 w-4 animate-spin" />
+                  ) : (
+                    <Check className="h-4 w-4" />
+                  )}
+                  Terapkan ke {selectedIds.length} Kontak
+                </Button>
+              </div>
+            </div>
+          </div>,
+          document.body
+        )}
+
+      {bulkLabelOpen &&
+        createPortal(
+          <div
+            className="fixed inset-0 z-50 flex items-center justify-center bg-black/50 p-4 backdrop-blur-xs"
+            onClick={() => !bulkUpdatingLabel && setBulkLabelOpen(false)}
+          >
+            <div
+              className="w-full max-w-md rounded-2xl border border-border bg-card p-5 text-card-foreground shadow-2xl"
+              onClick={(e) => e.stopPropagation()}
+            >
+              <div className="flex items-center justify-between gap-2">
+                <div>
+                  <h3 className="text-base font-semibold">
+                    Kelola Label WA ({selectedIds.length} Kontak)
+                  </h3>
+                  <p className="text-xs text-muted-foreground">
+                    Sinkron 2 arah ke WhatsApp &amp; aturan pemicu CRM.
+                  </p>
+                </div>
+                <button
+                  type="button"
+                  onClick={() => setBulkLabelOpen(false)}
+                  className="rounded-lg p-1 text-muted-foreground hover:bg-muted hover:text-foreground"
+                >
+                  <X className="h-4 w-4" />
+                </button>
+              </div>
+
+              <div className="mt-4">
+                <SegmentedControl
+                  value={bulkLabelMode}
+                  onChange={(val) => setBulkLabelMode(val as "assign" | "remove")}
+                  options={[
+                    { value: "assign", label: "Pasang Label" },
+                    { value: "remove", label: "Lepas Label" },
+                  ]}
+                />
+              </div>
+
+              <div className="mt-3 max-h-60 space-y-1.5 overflow-y-auto pr-1">
+                {waLabels.map((lb) => {
+                  const selected = bulkLabelTargetId === lb.id;
+                  return (
+                    <button
+                      key={lb.id}
+                      type="button"
+                      onClick={() => setBulkLabelTargetId(lb.id)}
+                      className={`flex w-full items-center justify-between rounded-xl border px-3 py-2 text-xs font-medium transition-colors ${
+                        selected
+                          ? "border-primary bg-primary/10 text-primary"
+                          : "border-border bg-background/60 text-foreground hover:bg-muted/60"
+                      }`}
+                    >
+                      <span className="inline-flex items-center gap-2">
+                        <span
+                          className="h-2.5 w-2.5 rounded-full"
+                          style={{ backgroundColor: getLabelColorHex(lb.color) }}
+                        />
+                        {lb.name}
+                      </span>
+                      {selected && <Check className="h-3.5 w-3.5" />}
+                    </button>
+                  );
+                })}
+              </div>
+
+              <div className="mt-4 flex justify-end gap-2">
+                <Button
+                  type="button"
+                  variant="outline"
+                  size="sm"
+                  disabled={bulkUpdatingLabel}
+                  onClick={() => setBulkLabelOpen(false)}
+                >
+                  Batal
+                </Button>
+                <Button
+                  type="button"
+                  size="sm"
+                  disabled={bulkUpdatingLabel || !bulkLabelTargetId}
+                  onClick={() => void handleBulkUpdateLabel()}
+                >
+                  {bulkUpdatingLabel ? (
+                    <Loader2 className="h-4 w-4 animate-spin" />
+                  ) : (
+                    <Tag className="h-4 w-4" />
+                  )}
+                  {bulkLabelMode === "assign"
+                    ? `Pasang ke ${selectedIds.length} Kontak`
+                    : `Lepas dari ${selectedIds.length} Kontak`}
+                </Button>
+              </div>
+            </div>
+          </div>,
+          document.body
+        )}
+
+      {inlineStatusLead &&
+        createPortal(
+          <div
+            className="fixed inset-0 z-50 flex items-center justify-center bg-black/50 p-4 backdrop-blur-xs"
+            onClick={() => !updatingSingleStatus && setInlineStatusLead(null)}
+          >
+            <div
+              className="w-full max-w-sm rounded-2xl border border-border bg-card p-4 text-card-foreground shadow-2xl"
+              onClick={(e) => e.stopPropagation()}
+            >
+              <div className="flex items-center justify-between gap-2 border-b border-border/60 pb-2.5">
+                <div className="min-w-0">
+                  <div className="truncate text-sm font-semibold">
+                    Ubah Tahap: {inlineStatusLead.custom_name || inlineStatusLead.push_name || inlineStatusLead.phone}
+                  </div>
+                  <div className="text-[11px] text-muted-foreground">+{inlineStatusLead.phone}</div>
+                </div>
+                <button
+                  type="button"
+                  onClick={() => setInlineStatusLead(null)}
+                  className="rounded-lg p-1 text-muted-foreground hover:bg-muted"
+                >
+                  <X className="h-4 w-4" />
+                </button>
+              </div>
+              <div className="mt-3 space-y-1">
+                {(Object.keys(LEAD_STATUS_LABELS) as LeadStatus[]).map((st) => {
+                  const isCurrent = inlineStatusLead.status === st;
+                  return (
+                    <button
+                      key={st}
+                      type="button"
+                      disabled={updatingSingleStatus}
+                      onClick={() => void handleInlineStatusChange(inlineStatusLead, st)}
+                      className={`flex w-full items-center justify-between rounded-xl px-3 py-2 text-xs font-medium transition-colors ${
+                        isCurrent
+                          ? "bg-primary/10 text-primary"
+                          : "hover:bg-muted/70 text-foreground"
+                      }`}
+                    >
+                      <span className="inline-flex items-center gap-2">
+                        <span className={`h-2.5 w-2.5 rounded-full ${LEAD_STATUS_DOT_COLORS[st]}`} />
+                        {LEAD_STATUS_LABELS[st]}
+                      </span>
+                      {isCurrent && <Check className="h-3.5 w-3.5" />}
+                    </button>
+                  );
+                })}
+              </div>
+            </div>
+          </div>,
+          document.body
+        )}
+
+      {inlineLabelLead &&
+        createPortal(
+          <div
+            className="fixed inset-0 z-50 flex items-center justify-center bg-black/50 p-4 backdrop-blur-xs"
+            onClick={() => !togglingLabelId && setInlineLabelLead(null)}
+          >
+            <div
+              className="w-full max-w-sm rounded-2xl border border-border bg-card p-4 text-card-foreground shadow-2xl"
+              onClick={(e) => e.stopPropagation()}
+            >
+              <div className="flex items-center justify-between gap-2 border-b border-border/60 pb-2.5">
+                <div className="min-w-0">
+                  <div className="truncate text-sm font-semibold">
+                    Label WA: {inlineLabelLead.custom_name || inlineLabelLead.push_name || inlineLabelLead.phone}
+                  </div>
+                  <div className="text-[11px] text-muted-foreground">+{inlineLabelLead.phone}</div>
+                </div>
+                <button
+                  type="button"
+                  onClick={() => setInlineLabelLead(null)}
+                  className="rounded-lg p-1 text-muted-foreground hover:bg-muted"
+                >
+                  <X className="h-4 w-4" />
+                </button>
+              </div>
+              <div className="mt-3 max-h-64 space-y-1 overflow-y-auto">
+                {waLabels.length === 0 ? (
+                  <p className="py-4 text-center text-xs text-muted-foreground">
+                    Belum ada label WA aktif. Klik "Sinkron Label WA" terlebih dahulu.
+                  </p>
+                ) : (
+                  waLabels.map((lb) => {
+                    const hasLabel = (inlineLabelLead.labels ?? []).some((x) => x.id === lb.id);
+                    const loadingThis = togglingLabelId === lb.id;
+                    return (
+                      <button
+                        key={lb.id}
+                        type="button"
+                        disabled={Boolean(togglingLabelId)}
+                        onClick={() => void handleInlineToggleLabel(inlineLabelLead, lb.id, !hasLabel)}
+                        className={`flex w-full items-center justify-between rounded-xl px-3 py-2 text-xs font-medium transition-colors ${
+                          hasLabel
+                            ? "bg-primary/10 text-primary"
+                            : "hover:bg-muted/70 text-foreground"
+                        }`}
+                      >
+                        <span className="inline-flex items-center gap-2">
+                          <span
+                            className="h-2.5 w-2.5 rounded-full"
+                            style={{ backgroundColor: getLabelColorHex(lb.color) }}
+                          />
+                          {lb.name}
+                        </span>
+                        {loadingThis ? (
+                          <Loader2 className="h-3.5 w-3.5 animate-spin" />
+                        ) : hasLabel ? (
+                          <Check className="h-3.5 w-3.5" />
+                        ) : null}
+                      </button>
+                    );
+                  })
+                )}
+              </div>
+            </div>
+          </div>,
+          document.body
+        )}
     </div>
   );
 }

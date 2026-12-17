@@ -150,21 +150,50 @@ export function registerLeadsOrdersRoutes(apiRouter: Router, io: SocketIOServer)
     res.send(vcards);
   });
 
-  apiRouter.patch("/leads/:id/status", (req, res) => {
+  const ALLOWED_LEAD_STATUSES: LeadStatus[] = [
+    "HISTORY_CHAT",
+    "NEW_LEAD",
+    "ASKING",
+    "INTERESTED",
+    "CLOSING",
+    "ORDERED",
+    "NEED_HUMAN",
+    "CRM_NEED_HUMAN",
+    "WHITELIST",
+  ];
+
+  async function applyLeadStatusChange(
+    lead: NonNullable<ReturnType<typeof leadRepo.findById>>,
+    status: LeadStatus,
+    skipSingleLog = false
+  ) {
+    const accountId = lead.account_id ?? 1;
+    leadRepo.updateStatus(lead.id, status);
+    if (status === "WHITELIST") {
+      crmRepo.disableForLead(accountId, lead.id, lead.phone);
+      io.emit("crm:updated", { accountId, phone: lead.phone });
+    }
+    await applyAutoLabelRules(lead.id, "on_status", { status });
+    const updated = leadRepo.findById(lead.id) ?? lead;
+    const leadWithLabels = { ...updated, labels: labelRepo.getForLead(updated.id) };
+    io.emit("lead:updated", { accountId, lead: leadWithLabels });
+    if (!skipSingleLog) {
+      logActivity({
+        accountId,
+        actor: "admin",
+        category: "chat",
+        action: "update_lead_status",
+        summary: `Admin mengubah status ${updated.custom_name || updated.push_name || updated.phone} ke ${status}`,
+        target: updated.phone,
+      });
+    }
+    return leadWithLabels;
+  }
+
+  apiRouter.patch("/leads/:id/status", async (req, res) => {
     const leadId = Number(req.params.id);
     const { status } = req.body as { status?: LeadStatus };
-    const allowed: LeadStatus[] = [
-      "HISTORY_CHAT",
-      "NEW_LEAD",
-      "ASKING",
-      "INTERESTED",
-      "CLOSING",
-      "ORDERED",
-      "NEED_HUMAN",
-      "CRM_NEED_HUMAN",
-      "WHITELIST",
-    ];
-    if (!status || !allowed.includes(status)) {
+    if (!status || !ALLOWED_LEAD_STATUSES.includes(status)) {
       res.status(400).json({ error: "Status funnel tidak valid" });
       return;
     }
@@ -173,27 +202,46 @@ export function registerLeadsOrdersRoutes(apiRouter: Router, io: SocketIOServer)
       res.status(404).json({ error: "Lead tidak ditemukan" });
       return;
     }
-    leadRepo.updateStatus(leadId, status);
-    if (status === "WHITELIST") {
-      crmRepo.disableForLead(lead.account_id ?? 1, lead.id, lead.phone);
-    }
-    void applyAutoLabelRules(leadId, "on_status", { status });
-    const updated = leadRepo.findById(leadId);
-    if (updated) {
-      const leadWithLabels = { ...updated, labels: labelRepo.getForLead(updated.id) };
-      io.emit("lead:updated", { accountId: updated.account_id, lead: leadWithLabels });
-      logActivity({
-        accountId: updated.account_id,
-        actor: "admin",
-        category: "chat",
-        action: "update_lead_status",
-        summary: `Admin mengubah status ${updated.custom_name || updated.push_name || updated.phone} ke ${status}`,
-        target: updated.phone,
-      });
-      res.json({ lead: leadWithLabels });
+    const leadWithLabels = await applyLeadStatusChange(lead, status);
+    res.json({ lead: leadWithLabels });
+  });
+
+  apiRouter.post("/leads/bulk-status", async (req, res) => {
+    const accountId = parseAccountId(req);
+    const { ids, status } = req.body as { ids?: unknown; status?: LeadStatus };
+    if (!Array.isArray(ids) || ids.length === 0) {
+      res.status(400).json({ error: "Pilih minimal 1 kontak" });
       return;
     }
-    res.json({ lead: updated });
+    if (!status || !ALLOWED_LEAD_STATUSES.includes(status)) {
+      res.status(400).json({ error: "Status funnel tidak valid" });
+      return;
+    }
+    const cleanIds = Array.from(
+      new Set(ids.map((v) => Number(v)).filter((n) => Number.isInteger(n) && n > 0))
+    );
+    if (cleanIds.length === 0) {
+      res.status(400).json({ error: "Daftar ID kontak tidak valid" });
+      return;
+    }
+
+    const updatedLeads = [];
+    for (const leadId of cleanIds) {
+      const lead = leadRepo.findById(leadId);
+      if (!lead || (lead.account_id ?? 1) !== accountId) continue;
+      updatedLeads.push(await applyLeadStatusChange(lead, status, true));
+    }
+
+    if (updatedLeads.length > 0) {
+      logActivity({
+        accountId,
+        actor: "admin",
+        category: "chat",
+        action: "bulk_update_lead_status",
+        summary: `Admin mengubah status ${updatedLeads.length} kontak menjadi ${status}`,
+      });
+    }
+    res.json({ ok: true, updated: updatedLeads.length, leads: updatedLeads });
   });
 
   apiRouter.patch("/leads/:id/name", (req, res) => {
@@ -450,6 +498,75 @@ export function registerLeadsOrdersRoutes(apiRouter: Router, io: SocketIOServer)
         error: err instanceof Error ? err.message : "Gagal menghapus daftar WA",
       });
     }
+  });
+
+  apiRouter.post("/leads/bulk-labels", async (req, res) => {
+    const accountId = parseAccountId(req);
+    const { ids, labelId, assign } = req.body as {
+      ids?: unknown;
+      labelId?: string;
+      assign?: boolean;
+    };
+    if (!Array.isArray(ids) || ids.length === 0) {
+      res.status(400).json({ error: "Pilih minimal 1 kontak" });
+      return;
+    }
+    const cleanLabelId = String(labelId ?? "").trim();
+    if (!cleanLabelId) {
+      res.status(400).json({ error: "Label WA wajib dipilih" });
+      return;
+    }
+    const targetLabel = labelRepo.findById(cleanLabelId, accountId);
+    if (!targetLabel || targetLabel.deleted) {
+      res.status(404).json({ error: "Label WA tidak ditemukan" });
+      return;
+    }
+    const cleanIds = Array.from(
+      new Set(ids.map((v) => Number(v)).filter((n) => Number.isInteger(n) && n > 0))
+    );
+    if (cleanIds.length === 0) {
+      res.status(400).json({ error: "Daftar ID kontak tidak valid" });
+      return;
+    }
+
+    const shouldAssign = Boolean(assign);
+    const updatedLeads = [];
+    let failed = 0;
+
+    for (const leadId of cleanIds) {
+      const lead = leadRepo.findById(leadId);
+      if (!lead || (lead.account_id ?? 1) !== accountId) continue;
+      try {
+        const labels = await syncAssignChatLabel(
+          lead.jid,
+          lead.id,
+          cleanLabelId,
+          shouldAssign,
+          false,
+          accountId
+        );
+        const latest = leadRepo.findById(lead.id) ?? lead;
+        const leadWithLabels = { ...latest, labels };
+        io.emit("lead:updated", { accountId, lead: leadWithLabels });
+        updatedLeads.push(leadWithLabels);
+      } catch {
+        failed += 1;
+      }
+    }
+
+    if (updatedLeads.length > 0) {
+      io.emit("crm:updated", { accountId, source: "bulk_labels" });
+      logActivity({
+        accountId,
+        actor: "admin",
+        category: "label",
+        action: shouldAssign ? "bulk_attach_lead_label" : "bulk_detach_lead_label",
+        summary: `Admin ${shouldAssign ? "memasang" : "melepas"} label "${targetLabel.name}" pada ${updatedLeads.length} kontak`,
+        target: targetLabel.name,
+      });
+    }
+
+    res.json({ ok: true, updated: updatedLeads.length, failed, leads: updatedLeads });
   });
 
   apiRouter.post("/leads/:id/labels", async (req, res) => {
