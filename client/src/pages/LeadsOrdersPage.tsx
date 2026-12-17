@@ -210,6 +210,7 @@ export function LeadsOrdersPage({ onOpenInInbox }: LeadsOrdersPageProps) {
     socket.on("lead:deleted", scheduleRefresh);
     socket.on("order:created", scheduleRefresh);
     socket.on("order:updated", scheduleRefresh);
+    socket.on("order:deleted", scheduleRefresh);
     socket.on("chat:message", scheduleRefresh);
     socket.on("labels:updated", onLabelsUpdated);
     socket.on("history:synced", scheduleRefresh);
@@ -222,6 +223,7 @@ export function LeadsOrdersPage({ onOpenInInbox }: LeadsOrdersPageProps) {
       socket.off("lead:deleted", scheduleRefresh);
       socket.off("order:created", scheduleRefresh);
       socket.off("order:updated", scheduleRefresh);
+      socket.off("order:deleted", scheduleRefresh);
       socket.off("chat:message", scheduleRefresh);
       socket.off("labels:updated", onLabelsUpdated);
       socket.off("history:synced", scheduleRefresh);
@@ -1149,6 +1151,14 @@ export function LeadsOrdersPage({ onOpenInInbox }: LeadsOrdersPageProps) {
           setLeads((prev) =>
             prev.map((item) => (item.id === updatedLead.id ? { ...item, ...updatedLead } : item))
           );
+          void fetchData();
+        }}
+        onOrderUpdated={(updatedOrder) => {
+          setDetailOrders((prev) => prev.map((o) => (o.id === updatedOrder.id ? updatedOrder : o)));
+          void fetchData();
+        }}
+        onOrderDeleted={(deletedOrderId) => {
+          setDetailOrders((prev) => prev.filter((o) => o.id !== deletedOrderId));
           void fetchData();
         }}
       />

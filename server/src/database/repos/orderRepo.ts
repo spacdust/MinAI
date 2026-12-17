@@ -174,9 +174,84 @@ export const orderRepo = {
     return "\uFEFF" + [header.join(","), ...rows].join("\r\n");
   },
 
+  findById(id: number): Order | undefined {
+    return getDb()
+      .prepare(`SELECT * FROM orders WHERE id = ?`)
+      .get(id) as unknown as Order | undefined;
+  },
+
   updateStatus(id: number, status: OrderStatus): Order | undefined {
     const db = getDb();
     db.prepare(`UPDATE orders SET status = ? WHERE id = ?`).run(status, id);
-    return db.prepare(`SELECT * FROM orders WHERE id = ?`).get(id) as Order | undefined;
+    return this.findById(id);
+  },
+
+  update(
+    id: number,
+    input: {
+      customerName?: string;
+      phone?: string;
+      address?: string;
+      itemsSummary?: string;
+      notes?: string;
+      status?: OrderStatus;
+    }
+  ): Order | undefined {
+    const existing = this.findById(id);
+    if (!existing) return undefined;
+
+    const sets: string[] = [];
+    const params: Array<string | number> = [];
+
+    if (input.customerName !== undefined) {
+      sets.push(`customer_name = ?`);
+      params.push(input.customerName);
+    }
+    if (input.phone !== undefined) {
+      sets.push(`phone = ?`);
+      params.push(input.phone);
+    }
+    if (input.address !== undefined) {
+      sets.push(`address = ?`);
+      params.push(input.address);
+    }
+    if (input.itemsSummary !== undefined) {
+      sets.push(`items_summary = ?`);
+      params.push(input.itemsSummary);
+    }
+    if (input.notes !== undefined) {
+      sets.push(`notes = ?`);
+      params.push(input.notes);
+    }
+    if (input.status !== undefined) {
+      sets.push(`status = ?`);
+      params.push(input.status);
+    }
+
+    if (sets.length === 0) return existing;
+
+    params.push(id);
+    getDb()
+      .prepare(`UPDATE orders SET ${sets.join(", ")} WHERE id = ?`)
+      .run(...params);
+    return this.findById(id);
+  },
+
+  delete(id: number): Order | undefined {
+    const existing = this.findById(id);
+    if (!existing) return undefined;
+    const db = getDb();
+    db.exec("BEGIN");
+    try {
+      db.prepare(`UPDATE automation_logs SET converted_order_id = NULL WHERE converted_order_id = ?`).run(
+        id
+      );
+      db.prepare(`DELETE FROM orders WHERE id = ?`).run(id);
+      db.exec("COMMIT");
+    } catch (err) {
+      db.exec("ROLLBACK");
+      throw err;
+    }
+    return existing;
   },
 };

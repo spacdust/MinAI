@@ -407,4 +407,106 @@ describe("MinAI HTTP API & Socket.IO Contract Suite", () => {
     assert.equal(wlPolicy.canSendCrmLayer, false);
     assert.equal(wlPolicy.canAutoReplyAi, false);
   });
+
+  it("validates PATCH /api/orders/:id (edit details) and DELETE /api/orders/:id with account isolation & events", async () => {
+    const { orderRepo, automationLogRepo } = await import("../dist/database/repositories.js");
+    const { getDb } = await import("../dist/database/db.js");
+
+    const lead = leadRepo.upsertFromIncoming({
+      accountId: 1,
+      jid: "628882220001@s.whatsapp.net",
+      phone: "628882220001",
+      pushName: "Order Edit Lead",
+    });
+    const order = orderRepo.create({
+      accountId: 1,
+      leadId: lead.id,
+      customerName: "Order Edit Lead",
+      phone: "628882220001",
+      address: "Jl. Lama No. 1",
+      itemsSummary: "1 Cup Montong",
+      notes: "COD",
+    });
+    const logId = automationLogRepo.recordSent({
+      accountId: 1,
+      channel: "followup",
+      leadId: lead.id,
+      phone: lead.phone,
+      layer: 1,
+      mode: "manual",
+    });
+    assert.ok(logId);
+    automationLogRepo.markConvertedForLead(lead.id, lead.phone, order.id, 1);
+
+    // 400 checks on PATCH
+    const badPatch = await fetch(`${baseUrl}/api/orders/${order.id}?accountId=1`, {
+      method: "PATCH",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ itemsSummary: "   " }),
+    });
+    assert.equal(badPatch.status, 400);
+
+    // 404 cross-account check on PATCH & DELETE
+    const crossPatch = await fetch(`${baseUrl}/api/orders/${order.id}?accountId=2`, {
+      method: "PATCH",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ itemsSummary: "2 Cup" }),
+    });
+    assert.equal(crossPatch.status, 404);
+
+    const crossDel = await fetch(`${baseUrl}/api/orders/${order.id}?accountId=2`, {
+      method: "DELETE",
+    });
+    assert.equal(crossDel.status, 404);
+
+    // 200 PATCH full order edit + order:updated Socket.IO event
+    const beforeUpdLen = emittedEvents.length;
+    const editRes = await fetch(`${baseUrl}/api/orders/${order.id}?accountId=1`, {
+      method: "PATCH",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({
+        customerName: "Budi Revisi",
+        phone: "628882220099",
+        itemsSummary: "3 Cup Montong Super",
+        address: "Jl. Baru No. 99, Jakarta",
+        notes: "Transfer BCA",
+        status: "CONFIRMED",
+      }),
+    });
+    assert.equal(editRes.status, 200);
+    const editBody = await editRes.json();
+    assert.equal(editBody.order.customer_name, "Budi Revisi");
+    assert.equal(editBody.order.items_summary, "3 Cup Montong Super");
+    assert.equal(editBody.order.address, "Jl. Baru No. 99, Jakarta");
+    assert.equal(editBody.order.notes, "Transfer BCA");
+    assert.equal(editBody.order.status, "CONFIRMED");
+    const updEvents = emittedEvents.slice(beforeUpdLen);
+    assert.equal(
+      updEvents.some((e) => e.event === "order:updated" && e.payload.order.id === order.id),
+      true
+    );
+
+    // 200 DELETE + order:deleted Socket.IO event + automation_logs cleanup
+    const beforeDelLen = emittedEvents.length;
+    const delRes = await fetch(`${baseUrl}/api/orders/${order.id}?accountId=1`, {
+      method: "DELETE",
+    });
+    assert.equal(delRes.status, 200);
+    const delEvents = emittedEvents.slice(beforeDelLen);
+    assert.equal(
+      delEvents.some((e) => e.event === "order:deleted" && e.payload.orderId === order.id),
+      true
+    );
+    assert.equal(orderRepo.findById(order.id), undefined);
+    const logRow = getDb()
+      .prepare(`SELECT converted_order_id FROM automation_logs WHERE id = ?`)
+      .get(logId);
+    assert.equal(logRow?.converted_order_id, null);
+
+    // Deleting non-existent order returns 404
+    const delMissing = await fetch(`${baseUrl}/api/orders/${order.id}?accountId=1`, {
+      method: "DELETE",
+    });
+    assert.equal(delMissing.status, 404);
+  });
 });

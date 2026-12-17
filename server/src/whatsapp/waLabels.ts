@@ -136,6 +136,9 @@ export async function syncCreateOrUpdateWaLabel(
   const color = Math.max(0, Math.min(19, Number(input.color) || 0));
 
   const rt = getRuntime(accountId);
+  if (rt.inFlightLabelSync) {
+    await rt.inFlightLabelSync.catch(() => {});
+  }
   if (rt.sock && rt.state.status === "connected") {
     const selfJid = rt.sock.user?.id ?? "";
     await rt.sock.addLabel(selfJid, {
@@ -154,6 +157,9 @@ export async function syncCreateOrUpdateWaLabel(
 export async function syncDeleteWaLabel(label: WaLabel, accountId?: number): Promise<void> {
   const targetAccountId = accountId ?? label.account_id ?? 1;
   const rt = getRuntime(targetAccountId);
+  if (rt.inFlightLabelSync) {
+    await rt.inFlightLabelSync.catch(() => {});
+  }
   if (rt.sock && rt.state.status === "connected") {
     const selfJid = rt.sock.user?.id ?? "";
     await rt.sock.addLabel(selfJid, {
@@ -242,34 +248,41 @@ export async function syncAssignChatLabel(
     }
   }
   const chatKeys = Array.from(chatKeysSet);
+  const targetJids = Array.from(
+    new Set(
+      [
+        jid.replace(/:\d+@/, "@"),
+        leadInitial?.jid?.replace(/:\d+@/, "@") ?? "",
+        ...chatKeys,
+      ].filter(
+        (k) => (k.endsWith("@s.whatsapp.net") || k.endsWith("@lid")) && !k.includes(":")
+      )
+    )
+  );
   rt.appPendingLabelOps.set(`${leadId}|${labelId}`, Date.now() + 8_000);
 
   if (rt.sock && rt.state.status === "connected") {
-    if (assign) {
-      const preferredAssignJid =
-        cleanPhone.length >= 7 ? `${cleanPhone}@s.whatsapp.net` : jid;
-      await rt.sock.addChatLabel(preferredAssignJid, labelId);
-    } else {
-      const targetJids = Array.from(
-        new Set(
-          [jid, ...chatKeys].filter(
-            (k) => (k.endsWith("@s.whatsapp.net") || k.endsWith("@lid")) && !k.includes(":")
-          )
-        )
-      );
-      let removedAny = false;
-      let lastRemoveErr: unknown = null;
-      for (const targetJid of targetJids) {
-        try {
-          await rt.sock.removeChatLabel(targetJid, labelId);
-          removedAny = true;
-        } catch (err) {
-          lastRemoveErr = err;
+    if (rt.inFlightLabelSync) {
+      await rt.inFlightLabelSync.catch(() => {});
+    }
+    const sock = rt.sock;
+    const jidsToPatch = targetJids.length > 0 ? targetJids : [jid];
+    let syncedAny = false;
+    let lastSyncErr: unknown = null;
+    for (const targetJid of jidsToPatch) {
+      try {
+        if (assign) {
+          await sock.addChatLabel(targetJid, labelId);
+        } else {
+          await sock.removeChatLabel(targetJid, labelId);
         }
+        syncedAny = true;
+      } catch (err) {
+        lastSyncErr = err;
       }
-      if (!removedAny && lastRemoveErr) {
-        throw lastRemoveErr;
-      }
+    }
+    if (!syncedAny && lastSyncErr) {
+      throw lastSyncErr;
     }
   }
 

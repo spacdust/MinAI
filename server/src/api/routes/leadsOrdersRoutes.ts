@@ -1292,26 +1292,164 @@ export function registerLeadsOrdersRoutes(apiRouter: Router, io: SocketIOServer)
 
   apiRouter.patch("/orders/:id", (req, res) => {
     const orderId = Number(req.params.id);
-    const { status } = req.body as { status?: OrderStatus };
-    if (!status || !["PENDING", "CONFIRMED", "CANCELLED"].includes(status)) {
+    if (!Number.isInteger(orderId) || orderId <= 0) {
+      res.status(400).json({ error: "ID order tidak valid" });
+      return;
+    }
+    const existing = orderRepo.findById(orderId);
+    if (!existing) {
+      res.status(404).json({ error: "Order tidak ditemukan" });
+      return;
+    }
+    if (req.query.accountId !== undefined && Number(req.query.accountId) !== (existing.account_id ?? 1)) {
+      res.status(404).json({ error: "Order tidak ditemukan" });
+      return;
+    }
+
+    const body = (req.body ?? {}) as {
+      status?: OrderStatus;
+      customerName?: string;
+      phone?: string;
+      address?: string;
+      itemsSummary?: string;
+      notes?: string;
+    };
+
+    if (body.status !== undefined && !["PENDING", "CONFIRMED", "CANCELLED"].includes(body.status)) {
       res.status(400).json({ error: "Status order tidak valid" });
       return;
     }
-    const updated = orderRepo.updateStatus(orderId, status);
+
+    const patch: {
+      status?: OrderStatus;
+      customerName?: string;
+      phone?: string;
+      address?: string;
+      itemsSummary?: string;
+      notes?: string;
+    } = {};
+
+    if (body.status !== undefined) patch.status = body.status;
+    if (body.customerName !== undefined) {
+      const cleanName = String(body.customerName).trim();
+      if (!cleanName) {
+        res.status(400).json({ error: "Nama pemesan tidak boleh kosong" });
+        return;
+      }
+      patch.customerName = cleanName;
+    }
+    if (body.phone !== undefined) {
+      const cleanPhone = String(body.phone).trim().replace(/\D/g, "");
+      if (cleanPhone.length < 7) {
+        res.status(400).json({ error: "Nomor WhatsApp tidak valid" });
+        return;
+      }
+      patch.phone = cleanPhone;
+    }
+    if (body.itemsSummary !== undefined) {
+      const cleanItems = String(body.itemsSummary).trim();
+      if (!cleanItems) {
+        res.status(400).json({ error: "Ringkasan pesanan wajib diisi" });
+        return;
+      }
+      patch.itemsSummary = cleanItems;
+    }
+    if (body.address !== undefined) {
+      const cleanAddr = String(body.address).trim();
+      if (!cleanAddr) {
+        res.status(400).json({ error: "Alamat pengiriman wajib diisi" });
+        return;
+      }
+      patch.address = cleanAddr;
+    }
+    if (body.notes !== undefined) {
+      patch.notes = String(body.notes).trim();
+    }
+
+    if (Object.keys(patch).length === 0) {
+      res.status(400).json({ error: "Tidak ada perubahan data order" });
+      return;
+    }
+
+    const updated = orderRepo.update(orderId, patch);
     if (!updated) {
       res.status(404).json({ error: "Order tidak ditemukan" });
       return;
     }
-    io.emit("order:updated", { accountId: updated.account_id, order: updated });
+    const accountId = updated.account_id ?? 1;
+    io.emit("order:updated", { accountId, order: updated });
+    const lead = leadRepo.findById(updated.lead_id);
+    if (lead) {
+      io.emit("lead:updated", {
+        accountId,
+        lead: {
+          ...lead,
+          labels: labelRepo.getForLead(lead.id),
+          order_count: orderRepo.countForLead(lead.id),
+        },
+      });
+    }
+    const isStatusOnly = Object.keys(patch).length === 1 && patch.status !== undefined;
     logActivity({
-      accountId: updated.account_id,
+      accountId,
       actor: "admin",
       category: "order",
-      action: "update_order_status",
-      summary: `Admin mengubah status Order #${updated.id} (${updated.customer_name}) menjadi ${status}`,
+      action: isStatusOnly ? "update_order_status" : "update_order",
+      summary: isStatusOnly
+        ? `Admin mengubah status Order #${updated.id} (${updated.customer_name}) menjadi ${updated.status}`
+        : `Admin memperbarui detail Order #${updated.id} (${updated.customer_name} — ${updated.items_summary})`,
       target: updated.phone,
     });
-    res.json({ order: updated });
+    res.json({ ok: true, order: updated });
+  });
+
+  apiRouter.delete("/orders/:id", (req, res) => {
+    const orderId = Number(req.params.id);
+    if (!Number.isInteger(orderId) || orderId <= 0) {
+      res.status(400).json({ error: "ID order tidak valid" });
+      return;
+    }
+    const existing = orderRepo.findById(orderId);
+    if (!existing) {
+      res.status(404).json({ error: "Order tidak ditemukan" });
+      return;
+    }
+    if (req.query.accountId !== undefined && Number(req.query.accountId) !== (existing.account_id ?? 1)) {
+      res.status(404).json({ error: "Order tidak ditemukan" });
+      return;
+    }
+
+    const deleted = orderRepo.delete(orderId);
+    if (!deleted) {
+      res.status(404).json({ error: "Order tidak ditemukan" });
+      return;
+    }
+    const accountId = deleted.account_id ?? 1;
+    io.emit("order:deleted", {
+      accountId,
+      orderId: deleted.id,
+      leadId: deleted.lead_id,
+    });
+    const lead = leadRepo.findById(deleted.lead_id);
+    if (lead) {
+      io.emit("lead:updated", {
+        accountId,
+        lead: {
+          ...lead,
+          labels: labelRepo.getForLead(lead.id),
+          order_count: orderRepo.countForLead(lead.id),
+        },
+      });
+    }
+    logActivity({
+      accountId,
+      actor: "admin",
+      category: "order",
+      action: "delete_order",
+      summary: `Admin menghapus Order #${deleted.id} (${deleted.customer_name} — ${deleted.items_summary})`,
+      target: deleted.phone,
+    });
+    res.json({ ok: true, deleted });
   });
 
 }

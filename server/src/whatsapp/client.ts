@@ -758,6 +758,7 @@ export async function startWhatsApp(
           .getForLead(lead.id)
           .some((l) => l.id === association.labelId);
         const isResyncReplay = rt.resyncSnapshotAssocs !== null;
+        let siblingJidsToClear: string[] = [];
 
         if (type === "add") {
           labelRepo.attachToLead(lead.id, association.labelId, accountId);
@@ -791,6 +792,13 @@ export async function startWhatsApp(
               ].filter(Boolean)
             )
           );
+          const normalizedSourceJid = normalizeDeviceJid(association.chatId);
+          siblingJidsToClear = removeKeys.filter(
+            (k) =>
+              (k.endsWith("@s.whatsapp.net") || k.endsWith("@lid")) &&
+              !k.includes(":") &&
+              k !== normalizedSourceJid
+          );
           labelRepo.removeChatLabelMapping(accountId, removeKeys, association.labelId);
           labelRepo.detachFromLead(lead.id, association.labelId, accountId);
           const removedLabel = labelRepo.findById(association.labelId, accountId);
@@ -803,6 +811,21 @@ export async function startWhatsApp(
         const labelActuallyChanged = type === "add" ? !hadLabelBefore : hadLabelBefore;
         const isAppInitiated = (rt.appPendingLabelOps.get(`${lead.id}|${association.labelId}`) ?? 0) > Date.now();
         if (!isResyncReplay && labelActuallyChanged && !isAppInitiated) {
+          if (type === "remove" && siblingJidsToClear.length > 0 && rt.sock === socket) {
+            // Propagate manual device unlabel across @lid / PN aliases so WA app-state
+            // does not resurrect the label on the next resync.
+            rt.appPendingLabelOps.set(`${lead.id}|${association.labelId}`, Date.now() + 8_000);
+            void (async () => {
+              for (const siblingJid of siblingJidsToClear) {
+                if (rt.sock !== socket || rt.state.status !== "connected") break;
+                try {
+                  await socket.removeChatLabel(siblingJid, association.labelId);
+                } catch {
+                  // ignore individual alias failure
+                }
+              }
+            })();
+          }
           const changedLabel = labelRepo.findById(association.labelId, accountId);
           logActivity({
             accountId,

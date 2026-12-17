@@ -25,6 +25,15 @@ Setiap bug yang sudah diperbaiki wajib dicatat menggunakan format berikut:
 
 ## Daftar Bug Teratasi
 
+### [BUG-070] Label CRM / Auto-Label Terpasang di Aplikasi Namun Tidak Muncul di HP Utama pada Kontak `@lid` (`Kopikk`)
+- **Tanggal Ditemukan / Diperbaiki**: 2026-12-17
+- **Komponen**: `server/whatsapp/waLabels`, `server/whatsapp/client`, `server/whatsapp/crmScheduler`
+- **Tingkat Keparahan**: High
+- **Gejala (Symptom)**: Saat CRM Layer #1 terkirim ke kontak ber-JID `@lid` (mis. `Kopikk`, `jid: 169745747832846@lid`, `phone: 6282290547851`), label `CRM` muncul di dashboard aplikasi namun tidak tampil di WhatsApp HP utama (hanya tampil `ORDER BARU` & `ORDER SELESAI`).
+- **Akar Masalah (Root Cause)**: Di `syncAssignChatLabel()` (`server/src/whatsapp/waLabels.ts`), cabang `assign === true` sebelumnya memaksa `preferredAssignJid = cleanPhone >= 7 ? "${cleanPhone}@s.whatsapp.net" : jid`, sehingga hanya mengirim `addChatLabel("6282290547851@s.whatsapp.net", labelId)` dan mengabaikan JID `@lid` tempat chat tersebut tersimpan di perangkat WhatsApp Business Android (`169745747832846@lid`). Selain itu, `syncAssignChatLabel()` / `syncCreateOrUpdateWaLabel()` / `syncDeleteWaLabel()` belum menunggu `rt.inFlightLabelSync` bila resync sedang berjalan, dan unlabel manual dari HP utama pada salah satu alias belum membersihkan alias pasangannya secara real-time di WA app-state.
+- **Perbaikan (Fix)**: Mengubah `syncAssignChatLabel()` di `waLabels.ts` agar mengirim `addChatLabel` maupun `removeChatLabel` secara simetris ke seluruh alias JID non-device milik lead (`lead.jid` `@lid` + `${cleanPhone}@s.whatsapp.net` + mapping LID), menunggu `rt.inFlightLabelSync` sebelum mengirim app patch, serta menambahkan propagasi `removeChatLabel` real-time ke alias saudara di `client.ts` (`labels.association`) saat HP utama melepas label, dilengkapi unit test di `boundary-invariants.test.mjs`.
+- **Status**: Resolved / Verified
+
 ### [BUG-069] Daftar Label WA Tidak Sinkron (`Favorit` Hantu) & Label Kontak Multi-Alias `@lid` Terhapus Saat Resync
 - **Tanggal Ditemukan / Diperbaiki**: 2026-12-17
 - **Komponen**: `server/whatsapp/client`, `server/whatsapp/waLabels`, `server/whatsapp/waRuntime`, `server/database/repos/labelRepo`

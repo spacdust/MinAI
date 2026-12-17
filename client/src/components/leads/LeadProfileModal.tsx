@@ -1,14 +1,15 @@
-import { useState, type FormEvent } from "react";
+import { useEffect, useState, type FormEvent } from "react";
 import { createPortal } from "react-dom";
-import { Check, ExternalLink, Forward, Loader2, MapPin, Package, Plus, Save, UserCheck, UserPlus, X } from "lucide-react";
+import { Check, ExternalLink, Forward, Loader2, Package, Pencil, Plus, Save, Trash2, UserPlus, X } from "lucide-react";
 import { LeadAvatar } from "@/components/LeadAvatar";
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
+import { ConfirmDialog } from "@/components/ui/confirm-dialog";
 import { Input } from "@/components/ui/input";
 import { Textarea } from "@/components/ui/textarea";
 import { useToast } from "@/components/ui/toast";
 import { api } from "@/services/api";
-import type { Lead, Order } from "@/types";
+import type { Lead, Order, OrderStatus } from "@/types";
 import { LEAD_STATUS_LABELS, ORDER_STATUS_LABELS } from "@/utils/labels";
 
 interface LeadProfileModalProps {
@@ -43,6 +44,8 @@ interface LeadProfileModalProps {
   selectedIds: number[];
   handleBulkSaveContacts: () => Promise<void>;
   onManualOrderCreated?: (order: Order, updatedLead: Lead) => void;
+  onOrderUpdated?: (order: Order) => void;
+  onOrderDeleted?: (orderId: number) => void;
 }
 
 export function LeadProfileModal({
@@ -77,6 +80,8 @@ export function LeadProfileModal({
   selectedIds,
   handleBulkSaveContacts,
   onManualOrderCreated,
+  onOrderUpdated,
+  onOrderDeleted,
 }: LeadProfileModalProps) {
   const { toast } = useToast();
   const [showOrderForm, setShowOrderForm] = useState(false);
@@ -84,6 +89,41 @@ export function LeadProfileModal({
   const [orderAddress, setOrderAddress] = useState("");
   const [orderNotes, setOrderNotes] = useState("");
   const [creatingOrder, setCreatingOrder] = useState(false);
+
+  const [editingOrderId, setEditingOrderId] = useState<number | null>(null);
+  const [editOrderName, setEditOrderName] = useState("");
+  const [editOrderPhone, setEditOrderPhone] = useState("");
+  const [editOrderItems, setEditOrderItems] = useState("");
+  const [editOrderAddress, setEditOrderAddress] = useState("");
+  const [editOrderNotes, setEditOrderNotes] = useState("");
+  const [editOrderStatus, setEditOrderStatus] = useState<OrderStatus>("PENDING");
+  const [confirmSaveOrder, setConfirmSaveOrder] = useState<Order | null>(null);
+  const [savingOrderEdit, setSavingOrderEdit] = useState(false);
+  const [confirmDeleteOrder, setConfirmDeleteOrder] = useState<Order | null>(null);
+  const [deletingOrder, setDeletingOrder] = useState(false);
+
+  const openEditOrder = (ord: Order) => {
+    setShowOrderForm(false);
+    setEditingOrderId(ord.id);
+    setEditOrderName(ord.customer_name || "");
+    setEditOrderPhone(ord.phone || "");
+    setEditOrderItems(ord.items_summary || "");
+    setEditOrderAddress(ord.address || "");
+    setEditOrderNotes(ord.notes || "");
+    setEditOrderStatus(ord.status);
+  };
+
+  const resetEditOrder = () => {
+    setEditingOrderId(null);
+    setConfirmSaveOrder(null);
+  };
+
+  useEffect(() => {
+    setShowOrderForm(false);
+    setEditingOrderId(null);
+    setConfirmSaveOrder(null);
+    setConfirmDeleteOrder(null);
+  }, [selectedLead?.id]);
   return (
     <>
       {/* Modal Detail Profil Lengkap Customer */}
@@ -380,36 +420,170 @@ export function LeadProfileModal({
                 </p>
               ) : (
                 <div className="space-y-2">
-                  {detailOrders.map((ord) => (
-                    <div
-                      key={ord.id}
-                      className="rounded-lg border border-border bg-secondary/20 p-2.5 text-xs"
-                    >
-                      <div className="flex items-center justify-between gap-2">
-                        <span className="font-medium">{ord.items_summary}</span>
-                        <Badge
-                          variant={ord.status === "CONFIRMED" ? "default" : "outline"}
-                          className={
-                            ord.status === "CONFIRMED"
-                              ? "bg-emerald-600 text-[10px] text-white"
-                              : ord.status === "CANCELLED"
-                                ? "border-rose-300 bg-rose-50 text-[10px] text-rose-700 dark:border-rose-800 dark:bg-rose-950/40 dark:text-rose-300"
-                                : "border-amber-300 bg-amber-50 text-[10px] text-amber-700 dark:border-amber-800 dark:bg-amber-950/40 dark:text-amber-300"
-                          }
-                        >
-                          {ORDER_STATUS_LABELS[ord.status] ?? ord.status}
-                        </Badge>
+                  {detailOrders.map((ord) => {
+                    const isEditing = editingOrderId === ord.id;
+                    return (
+                      <div
+                        key={ord.id}
+                        className="rounded-lg border border-border bg-secondary/20 p-2.5 text-xs"
+                      >
+                        {isEditing ? (
+                          <form
+                            className="space-y-2"
+                            onSubmit={(e) => {
+                              e.preventDefault();
+                              if (!editOrderName.trim() || !editOrderItems.trim() || !editOrderAddress.trim()) {
+                                toast({
+                                  type: "error",
+                                  title: "Nama, pesanan, dan alamat wajib diisi",
+                                });
+                                return;
+                              }
+                              setConfirmSaveOrder(ord);
+                            }}
+                          >
+                            <div className="flex items-center justify-between gap-2">
+                              <span className="text-[11px] font-semibold text-foreground">
+                                Edit Order #{ord.id}
+                              </span>
+                              <select
+                                aria-label="Status order"
+                                value={editOrderStatus}
+                                onChange={(e) => setEditOrderStatus(e.target.value as OrderStatus)}
+                                className="h-7 rounded-md border border-input bg-background px-2 text-[11px] text-foreground focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring"
+                              >
+                                <option value="PENDING">{ORDER_STATUS_LABELS.PENDING}</option>
+                                <option value="CONFIRMED">{ORDER_STATUS_LABELS.CONFIRMED}</option>
+                                <option value="CANCELLED">{ORDER_STATUS_LABELS.CANCELLED}</option>
+                              </select>
+                            </div>
+                            <div className="grid gap-2 sm:grid-cols-2">
+                              <Input
+                                value={editOrderName}
+                                onChange={(e) => setEditOrderName(e.target.value)}
+                                placeholder="Nama pemesan"
+                                className="h-8 text-xs"
+                                required
+                              />
+                              <Input
+                                value={editOrderPhone}
+                                onChange={(e) => setEditOrderPhone(e.target.value)}
+                                placeholder="No. WhatsApp"
+                                className="h-8 font-mono text-xs"
+                                required
+                              />
+                            </div>
+                            <Input
+                              value={editOrderItems}
+                              onChange={(e) => setEditOrderItems(e.target.value)}
+                              placeholder="Pesanan & Jumlah"
+                              className="h-8 text-xs"
+                              required
+                            />
+                            <Textarea
+                              rows={2}
+                              value={editOrderAddress}
+                              onChange={(e) => setEditOrderAddress(e.target.value)}
+                              placeholder="Alamat lengkap pengiriman..."
+                              className="text-xs"
+                              required
+                            />
+                            <Input
+                              value={editOrderNotes}
+                              onChange={(e) => setEditOrderNotes(e.target.value)}
+                              placeholder="Catatan / Pembayaran (mis. COD)"
+                              className="h-8 text-xs"
+                            />
+                            <div className="flex justify-end gap-1.5">
+                              <Button
+                                type="button"
+                                size="sm"
+                                variant="ghost"
+                                className="h-7 text-xs"
+                                disabled={savingOrderEdit}
+                                onClick={resetEditOrder}
+                              >
+                                Batal
+                              </Button>
+                              <Button
+                                type="submit"
+                                size="sm"
+                                className="h-7 text-xs"
+                                disabled={savingOrderEdit}
+                              >
+                                <Save className="h-3.5 w-3.5" />
+                                Simpan Perubahan
+                              </Button>
+                            </div>
+                          </form>
+                        ) : (
+                          <>
+                            <div className="flex items-start justify-between gap-2">
+                              <div className="min-w-0 flex-1">
+                                <div className="flex flex-wrap items-center gap-1.5">
+                                  <span className="font-medium text-foreground">{ord.items_summary}</span>
+                                  <span className="text-[10px] text-muted-foreground">#{ord.id}</span>
+                                </div>
+                                {(ord.customer_name || ord.phone) && (
+                                  <p className="mt-0.5 text-[11px] text-muted-foreground">
+                                    {ord.customer_name}
+                                    {ord.phone ? ` (${ord.phone})` : ""}
+                                  </p>
+                                )}
+                              </div>
+                              <div className="flex shrink-0 items-center gap-1">
+                                <Badge
+                                  variant={ord.status === "CONFIRMED" ? "default" : "outline"}
+                                  className={
+                                    ord.status === "CONFIRMED"
+                                      ? "bg-emerald-600 text-[10px] text-white"
+                                      : ord.status === "CANCELLED"
+                                        ? "border-rose-300 bg-rose-50 text-[10px] text-rose-700 dark:border-rose-800 dark:bg-rose-950/40 dark:text-rose-300"
+                                        : "border-amber-300 bg-amber-50 text-[10px] text-amber-700 dark:border-amber-800 dark:bg-amber-950/40 dark:text-amber-300"
+                                  }
+                                >
+                                  {ORDER_STATUS_LABELS[ord.status] ?? ord.status}
+                                </Badge>
+                                <Button
+                                  type="button"
+                                  size="icon"
+                                  variant="ghost"
+                                  title={`Edit Order #${ord.id}`}
+                                  aria-label={`Edit Order #${ord.id}`}
+                                  className="h-6 w-6 text-muted-foreground hover:text-foreground"
+                                  onClick={() => openEditOrder(ord)}
+                                >
+                                  <Pencil className="h-3 w-3" />
+                                </Button>
+                                <Button
+                                  type="button"
+                                  size="icon"
+                                  variant="ghost"
+                                  title={`Hapus Order #${ord.id}`}
+                                  aria-label={`Hapus Order #${ord.id}`}
+                                  className="h-6 w-6 text-muted-foreground hover:text-rose-600 dark:hover:text-rose-400"
+                                  onClick={() => setConfirmDeleteOrder(ord)}
+                                >
+                                  <Trash2 className="h-3 w-3" />
+                                </Button>
+                              </div>
+                            </div>
+                            <p className="mt-1 text-[11px] text-muted-foreground">{ord.address}</p>
+                            {ord.notes?.trim() && (
+                              <p className="mt-0.5 text-[11px] text-muted-foreground">
+                                Catatan: {ord.notes}
+                              </p>
+                            )}
+                            <p className="mt-0.5 text-[10px] text-muted-foreground">
+                              {new Date(
+                                ord.created_at.includes("T") ? ord.created_at : `${ord.created_at}Z`
+                              ).toLocaleString("id-ID")}
+                            </p>
+                          </>
+                        )}
                       </div>
-                      <p className="mt-1 text-[11px] text-muted-foreground">
-                        {ord.address}
-                      </p>
-                      <p className="mt-0.5 text-[10px] text-muted-foreground">
-                        {new Date(
-                          ord.created_at.includes("T") ? ord.created_at : `${ord.created_at}Z`
-                        ).toLocaleString("id-ID")}
-                      </p>
-                    </div>
-                  ))}
+                    );
+                  })}
                 </div>
               )}
             </div>
@@ -526,6 +700,82 @@ export function LeadProfileModal({
           </div>,
           document.body
         )}
+      <ConfirmDialog
+        open={confirmSaveOrder !== null}
+        variant="default"
+        title="Simpan Perubahan Order?"
+        description={
+          confirmSaveOrder
+            ? `Perubahan pada Order #${confirmSaveOrder.id} (${editOrderItems.trim() || confirmSaveOrder.items_summary}) untuk ${editOrderName.trim() || confirmSaveOrder.customer_name} akan disimpan ke database.`
+            : ""
+        }
+        confirmLabel="Ya, Simpan Order"
+        loading={savingOrderEdit}
+        onCancel={() => {
+          if (!savingOrderEdit) setConfirmSaveOrder(null);
+        }}
+        onConfirm={async () => {
+          if (!confirmSaveOrder || savingOrderEdit) return;
+          setSavingOrderEdit(true);
+          try {
+            const res = await api.updateOrder(confirmSaveOrder.id, {
+              customerName: editOrderName.trim(),
+              phone: editOrderPhone.trim(),
+              itemsSummary: editOrderItems.trim(),
+              address: editOrderAddress.trim(),
+              notes: editOrderNotes.trim(),
+              status: editOrderStatus,
+            });
+            onOrderUpdated?.(res.order);
+            resetEditOrder();
+            toast({ type: "success", title: `Order #${res.order.id} diperbarui` });
+          } catch (err) {
+            toast({
+              type: "error",
+              title: "Gagal memperbarui order",
+              description: err instanceof Error ? err.message : undefined,
+            });
+          } finally {
+            setSavingOrderEdit(false);
+          }
+        }}
+      />
+
+      <ConfirmDialog
+        open={confirmDeleteOrder !== null}
+        variant="danger"
+        title="Hapus Data Order?"
+        description={
+          confirmDeleteOrder
+            ? `Order #${confirmDeleteOrder.id} (${confirmDeleteOrder.items_summary}) atas nama ${confirmDeleteOrder.customer_name} akan dihapus permanen dan tidak dapat dikembalikan.`
+            : ""
+        }
+        confirmLabel="Ya, Hapus Order"
+        loading={deletingOrder}
+        onCancel={() => {
+          if (!deletingOrder) setConfirmDeleteOrder(null);
+        }}
+        onConfirm={async () => {
+          if (!confirmDeleteOrder || deletingOrder) return;
+          setDeletingOrder(true);
+          try {
+            const targetId = confirmDeleteOrder.id;
+            await api.deleteOrder(targetId);
+            if (editingOrderId === targetId) resetEditOrder();
+            setConfirmDeleteOrder(null);
+            onOrderDeleted?.(targetId);
+            toast({ type: "info", title: `Order #${targetId} dihapus` });
+          } catch (err) {
+            toast({
+              type: "error",
+              title: "Gagal menghapus order",
+              description: err instanceof Error ? err.message : undefined,
+            });
+          } finally {
+            setDeletingOrder(false);
+          }
+        }}
+      />
     </>
   );
 }

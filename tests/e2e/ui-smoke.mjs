@@ -18,6 +18,7 @@ describe("MinAI Browser UI E2E Smoke Suite (Playwright)", () => {
   let server;
   let browser;
   let baseUrl;
+  let seededLeadId;
 
   before(async () => {
     const clientDist = path.join(rootDir, "client", "dist");
@@ -33,6 +34,7 @@ describe("MinAI Browser UI E2E Smoke Suite (Playwright)", () => {
       phone: "628555000111",
       pushName: "Budi E2E",
     });
+    seededLeadId = lead.id;
     const srcMsg = messageRepo.create({
       accountId: 1,
       leadId: lead.id,
@@ -143,6 +145,36 @@ describe("MinAI Browser UI E2E Smoke Suite (Playwright)", () => {
     await page.getByTitle("Klik untuk mengubah tahap kontak").first().click();
     await page.getByRole("button", { name: /Arsip Chat/i }).click();
     await page.getByTitle("Klik untuk mengubah tahap kontak").filter({ hasText: "Arsip Chat" }).waitFor({ state: "visible" });
+
+    // 4b. Seed manual order, open Detail Profil modal, edit order with confirmation, then delete with confirmation
+    const createdOrderRes = await fetch(`${baseUrl}/api/leads/${seededLeadId}/orders`, {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({
+        customerName: "Siti Uji",
+        phone: "628111222333",
+        itemsSummary: "2 Cup Montong",
+        address: "Jl. Mawar No. 1",
+        notes: "COD",
+      }),
+    });
+    assert.equal(createdOrderRes.status, 200);
+    const { order: createdOrder } = await createdOrderRes.json();
+
+    await page.getByTitle("Lihat Detail Pelanggan").first().click();
+    await page.getByText("2 Cup Montong", { exact: true }).waitFor({ state: "visible" });
+    await page.getByRole("button", { name: new RegExp(`Edit Order #${createdOrder.id}`) }).click();
+    await page.getByPlaceholder("Pesanan & Jumlah").fill("3 Cup Montong Promo");
+    await page.getByRole("button", { name: /Simpan Perubahan/i }).click();
+    await page.getByText(/Simpan Perubahan Order\?/i).waitFor({ state: "visible" });
+    await page.getByRole("button", { name: /Ya, Simpan Order/i }).click();
+    await page.getByText("3 Cup Montong Promo", { exact: true }).waitFor({ state: "visible" });
+
+    await page.getByRole("button", { name: new RegExp(`Hapus Order #${createdOrder.id}`) }).click();
+    await page.getByText(/Hapus Data Order\?/i).waitFor({ state: "visible" });
+    await page.getByRole("button", { name: /Ya, Hapus Order/i }).click();
+    await page.getByText("Belum ada pesanan tercatat untuk customer ini.").waitFor({ state: "visible" });
+    await page.getByRole("button", { name: "Tutup modal" }).click();
 
     // 5. Verify CRM Konfigurasi renders Instruksi AI Khusus CRM section cleanly
     await page.getByRole("button", { name: /^CRM$/i }).click();

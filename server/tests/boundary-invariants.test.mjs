@@ -1999,4 +1999,83 @@ describe("MinAI Boundary & Invariant Test Suite (BUG-001 to BUG-056)", () => {
       ["CRM", "Order selesai"]
     );
   });
+
+  it("syncAssignChatLabel dispatches addChatLabel & removeChatLabel across both @lid and PN aliases ([BUG-070])", async () => {
+    const { labelRepo } = await import("../dist/database/repositories.js");
+    const { getRuntime } = await import("../dist/whatsapp/waRuntime.js");
+    const { syncAssignChatLabel } = await import("../dist/whatsapp/waLabels.js");
+
+    const accId = 33;
+    const crmLabel = labelRepo.upsert({
+      accountId: accId,
+      id: "lbl-crm-lid-test",
+      name: "CRM",
+      color: 4,
+      deleted: false,
+    });
+
+    // Case 1: LID-primary lead (like Kopikk: 169745747832846@lid / 6282290547851)
+    const kopikk = leadRepo.upsertFromIncoming({
+      accountId: accId,
+      jid: "169745747832846@lid",
+      phone: "6282290547851",
+      pushName: "Kopikk",
+    });
+
+    // Case 2: PN-primary lead with mapped @lid (like Abror)
+    const abror = leadRepo.upsertFromIncoming({
+      accountId: accId,
+      jid: "6289665548753@s.whatsapp.net",
+      phone: "6289665548753",
+      pushName: "Abror",
+    });
+
+    const addedCalls = [];
+    const removedCalls = [];
+    const rt = getRuntime(accId);
+    rt.state.status = "connected";
+    rt.sock = {
+      signalRepository: {
+        lidMapping: {
+          getLIDForPN: async (pn) => (pn.includes("6289665548753") ? "231309809033410@lid" : null),
+          getPNForLID: async (lid) => (lid.includes("169745747832846") ? "6282290547851@s.whatsapp.net" : null),
+        },
+      },
+      addChatLabel: async (targetJid, labelId) => {
+        addedCalls.push({ targetJid, labelId });
+      },
+      removeChatLabel: async (targetJid, labelId) => {
+        removedCalls.push({ targetJid, labelId });
+      },
+    };
+
+    try {
+      await syncAssignChatLabel(kopikk.jid, kopikk.id, crmLabel.id, true, true, accId);
+      assert.deepEqual(
+        addedCalls.map((c) => c.targetJid).sort(),
+        ["169745747832846@lid", "6282290547851@s.whatsapp.net"]
+      );
+      assert.equal(
+        addedCalls.every((c) => !c.targetJid.includes(":")),
+        true,
+        "Must never send device-suffixed :0@ JID"
+      );
+
+      addedCalls.length = 0;
+      await syncAssignChatLabel(abror.jid, abror.id, crmLabel.id, true, true, accId);
+      assert.deepEqual(
+        addedCalls.map((c) => c.targetJid).sort(),
+        ["231309809033410@lid", "6289665548753@s.whatsapp.net"]
+      );
+
+      await syncAssignChatLabel(kopikk.jid, kopikk.id, crmLabel.id, false, true, accId);
+      assert.deepEqual(
+        removedCalls.map((c) => c.targetJid).sort(),
+        ["169745747832846@lid", "6282290547851@s.whatsapp.net"]
+      );
+    } finally {
+      rt.sock = null;
+      rt.state.status = "disconnected";
+    }
+  });
 });

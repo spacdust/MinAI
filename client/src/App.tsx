@@ -385,6 +385,12 @@ function DashboardShell() {
       refreshStats();
     };
 
+    const onOrderDeleted = ({ accountId, orderId }: { accountId?: number; orderId: number }) => {
+      if ((accountId ?? activeAccountId) !== activeAccountId) return;
+      setOrders((prev) => prev.filter((o) => o.id !== orderId));
+      refreshStats();
+    };
+
     const onSettingsUpdated = ({
       accountId,
       settings,
@@ -501,6 +507,7 @@ function DashboardShell() {
     socket.on("chat:message", onChatMessage);
     socket.on("order:created", onOrderCreated);
     socket.on("order:updated", onOrderUpdated);
+    socket.on("order:deleted", onOrderDeleted);
     socket.on("settings:updated", onSettingsUpdated);
     socket.on("history:synced", onHistorySynced);
     socket.on("data:cleared", onDataCleared);
@@ -523,6 +530,7 @@ function DashboardShell() {
       socket.off("chat:message", onChatMessage);
       socket.off("order:created", onOrderCreated);
       socket.off("order:updated", onOrderUpdated);
+      socket.off("order:deleted", onOrderDeleted);
       socket.off("settings:updated", onSettingsUpdated);
       socket.off("history:synced", onHistorySynced);
       socket.off("data:cleared", onDataCleared);

@@ -417,9 +417,28 @@ export const api = {
     }>(`/api/orders?${q}`);
   },
   updateOrderStatus: (orderId: number, status: OrderStatus) =>
-    requestJson<{ order: Order }>(`/api/orders/${orderId}`, {
+    requestJson<{ order: Order }>(withAccountQuery(`/api/orders/${orderId}`), {
       method: "PATCH",
       body: JSON.stringify({ status }),
+    }),
+  updateOrder: (
+    orderId: number,
+    payload: {
+      customerName?: string;
+      phone?: string;
+      address?: string;
+      itemsSummary?: string;
+      notes?: string;
+      status?: OrderStatus;
+    }
+  ) =>
+    requestJson<{ ok: boolean; order: Order }>(withAccountQuery(`/api/orders/${orderId}`), {
+      method: "PATCH",
+      body: JSON.stringify(payload),
+    }),
+  deleteOrder: (orderId: number) =>
+    requestJson<{ ok: boolean; deleted: Order }>(withAccountQuery(`/api/orders/${orderId}`), {
+      method: "DELETE",
     }),
 
   getKnowledge: () =>
