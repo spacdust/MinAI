@@ -710,7 +710,11 @@ function DashboardShell() {
   const crmNeedHumanCount =
     stats?.crmNeedHumanCount ?? leads.filter((l) => l.status === "CRM_NEED_HUMAN").length;
   const unreadCount = leads.filter(
-    (l) => Boolean(l.is_unread) && l.status !== "HISTORY_CHAT"
+    (l) =>
+      Boolean(l.is_unread) &&
+      l.status !== "HISTORY_CHAT" &&
+      l.status !== "WHITELIST" &&
+      !l.jid.endsWith("@g.us")
   ).length;
 
   return (
