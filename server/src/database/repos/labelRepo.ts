@@ -211,6 +211,25 @@ export const labelRepo = {
     return rows.map((r) => r.lid);
   },
 
+  findLeadByLid(
+    accountId: number,
+    lid: string
+  ): { id: number; jid: string; phone: string } | undefined {
+    const clean = lid.trim();
+    if (!clean.endsWith("@lid")) return undefined;
+    return getDb()
+      .prepare(
+        `SELECT l.id, l.jid, l.phone
+         FROM lead_lids ll
+         JOIN leads l ON l.id = ll.lead_id
+         WHERE ll.account_id = ? AND ll.lid = ? AND l.account_id = ?
+         LIMIT 1`
+      )
+      .get(accountId, clean, accountId) as
+      | { id: number; jid: string; phone: string }
+      | undefined;
+  },
+
   syncLabelsForLead(accountId: number, leadId: number, chatKeys: string[]): void {
     const cleanKeys = Array.from(new Set(chatKeys.map((k) => k.trim()).filter(Boolean)));
     if (cleanKeys.length === 0) return;

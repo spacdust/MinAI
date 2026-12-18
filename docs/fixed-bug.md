@@ -25,6 +25,18 @@ Setiap bug yang sudah diperbaiki wajib dicatat menggunakan format berikut:
 
 ## Daftar Bug Teratasi
 
+### [BUG-073] Tarik Ulang Chat / Catch-Up History (`fetchMessageHistory`) Gagal Mengambil Pesan Hilang pada Kontak `@lid` / Anchor Bot
+- **Tanggal Ditemukan / Diperbaiki**: 2026-12-18
+- **Komponen**: `server/whatsapp/client`, `server/database/repos/labelRepo`, `server/database/repos/historySyncRepo`
+- **Tingkat Keparahan**: High
+- **Gejala (Symptom)**: Saat admin menekan **Tarik Ulang Chat dari HP** (`POST /api/leads/:id/sync-history`) atau **Sinkron 24 Jam**, HP utama merespons chunk `ON_DEMAND` (`syncType: "6"`) dengan `totalMessages: 0`, sehingga pesan pelanggan yang terlewat (seperti pada `BAHTIAR YAMAHA` / `Mey Ching`) tetap tidak muncul di Inbox.
+- **Akar Masalah (Root Cause)**:
+  1. `syncLeadHistoryFromWa()` dan `catchUpRecentLeadsHistory()` di `server/src/whatsapp/client.ts` hanya mengirim `fetchMessageHistory()` ke `lead.jid` tunggal (misalnya `@s.whatsapp.net`), padahal banyak chat di HP utama tersimpan di bawah JID `@lid` (atau sebaliknya).
+  2. Pemilihan anchor di `syncLeadHistoryFromWa()` memakai pesan terbaru apa pun (`[...recent].reverse().find(...)`) yang sering berupa pesan `bot` (`3EB0...`) alih-alih pesan yang berasal dari pelanggan/HP (`customer`/`admin`).
+  3. `resolveCanonicalJidAndPhone()` (`client.ts`) dan `historySyncRepo.ingestChunk()` (`historySyncRepo.ts`) belum melakukan fallback lookup ke tabel `lead_lids` ketika pesan `ON_DEMAND` datang membawa `@lid` tanpa `remoteJidAlt`.
+- **Perbaikan (Fix)**: Menambahkan `resolveCandidateHistoryJids()` & `selectHistoryAnchorMessages()` di `server/src/whatsapp/client.ts` untuk menyinkronkan ke semua alias JID (`lead.jid`, `@s.whatsapp.net`, `lead_lids`, dan `lidMapping`) dengan prioritas anchor pesan non-bot, menambahkan `labelRepo.findLeadByLid()` (`labelRepo.ts`), menambahkan fallback `lead_lids` pada `resolveCanonicalJidAndPhone()` (`client.ts`) dan `findLeadStmt` (`historySyncRepo.ts`), serta uji regresi di `server/tests/boundary-invariants.test.mjs`.
+- **Status**: Resolved / Verified
+
 ### [BUG-072] Pesan Masuk Pelanggan Baru Tidak Tersimpan di Inbox (`messages.update` Retry / Batch Abort / Tipe Pesan Katalog)
 - **Tanggal Ditemukan / Diperbaiki**: 2026-12-18
 - **Komponen**: `server/whatsapp/client`, `server/whatsapp/messageHandler`

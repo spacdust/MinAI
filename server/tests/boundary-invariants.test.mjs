@@ -2729,4 +2729,48 @@ describe("MinAI Boundary & Invariant Test Suite (BUG-001 to BUG-056)", () => {
     assert.equal(statsToday.campaigns.length, 1);
     assert.equal(statsToday.campaigns[0].lead_count, 1);
   });
+
+  it("attaches ON_DEMAND / history-sync @lid messages to existing @s.whatsapp.net lead via lead_lids without creating duplicate lead", async () => {
+    const acc = accountRepo.create("Test LID History Sync");
+    const phone = "6282136630919";
+    const pnJid = `${phone}@s.whatsapp.net`;
+    const lidJid = "280092198621999@lid";
+
+    const lead = leadRepo.upsertFromIncoming({
+      accountId: acc.id,
+      jid: pnJid,
+      phone,
+      pushName: "BAHTIAR YAMAHA",
+    });
+    labelRepo.recordLeadLid(acc.id, lead.id, lidJid);
+
+    const resolved = labelRepo.findLeadByLid(acc.id, lidJid);
+    assert.ok(resolved);
+    assert.equal(resolved.id, lead.id);
+    assert.equal(resolved.phone, phone);
+
+    const res = historySyncRepoMod.ingestChunk(
+      {
+        contacts: [],
+        messages: [
+          {
+            jid: lidJid,
+            phone: "280092198621999",
+            waMessageId: "ondemand-lid-msg-1",
+            senderType: "customer",
+            messageType: "text",
+            content: "Halo kak mau tanya durian montong",
+            createdAt: "2026-12-18 04:41:48",
+          },
+        ],
+      },
+      acc.id
+    );
+
+    assert.equal(res.messagesInserted, 1);
+    const leadsInAcc = leadRepo.listAll(50, acc.id);
+    assert.equal(leadsInAcc.length, 1, "Must NOT create a duplicate HISTORY_CHAT lead for known @lid");
+    const msgs = messageRepo.listByLeadId(lead.id, 20);
+    assert.equal(msgs.some((m) => m.wa_message_id === "ondemand-lid-msg-1"), true);
+  });
 });

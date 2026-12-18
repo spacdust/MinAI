@@ -652,6 +652,15 @@ export async function startWhatsApp(
             // fallback below
           }
         }
+        const lidLead = labelRepo.findLeadByLid(accountId, jid);
+        if (lidLead && lidLead.phone && lidLead.phone.length >= 7 && lidLead.phone.length <= 14) {
+          return {
+            jid: lidLead.jid.endsWith("@s.whatsapp.net")
+              ? lidLead.jid
+              : `${lidLead.phone}@s.whatsapp.net`,
+            phone: lidLead.phone,
+          };
+        }
       }
       return { jid, phone: extractPhoneFromJid(jid) };
     };
@@ -1466,6 +1475,81 @@ export async function removeWhatsAppContact(
   return true;
 }
 
+async function resolveCandidateHistoryJids(
+  accountId: number,
+  socket: WASocket,
+  lead: { id: number; jid: string; phone: string }
+): Promise<string[]> {
+  const candidates = new Set<string>();
+  if (lead.jid) candidates.add(lead.jid);
+  const cleanPhone = (lead.phone || "").replace(/\D/g, "");
+  if (cleanPhone.length >= 7 && cleanPhone.length <= 14) {
+    candidates.add(`${cleanPhone}@s.whatsapp.net`);
+  }
+  for (const lid of labelRepo.getLeadLids(accountId, lead.id)) {
+    if (lid) candidates.add(lid);
+  }
+  const lidMap = socket.signalRepository?.lidMapping;
+  if (lidMap) {
+    const pnTarget =
+      lead.jid.endsWith("@s.whatsapp.net")
+        ? normalizeDeviceJid(lead.jid)
+        : cleanPhone.length >= 7 && cleanPhone.length <= 14
+          ? `${cleanPhone}@s.whatsapp.net`
+          : null;
+    if (pnTarget) {
+      try {
+        const mappedLid = await lidMap.getLIDForPN(pnTarget);
+        if (mappedLid && mappedLid.endsWith("@lid")) candidates.add(mappedLid);
+      } catch {
+        // ignore
+      }
+    }
+    if (lead.jid.endsWith("@lid")) {
+      try {
+        const mappedPn = await lidMap.getPNForLID(lead.jid);
+        if (mappedPn) {
+          const digits = extractPhoneFromJid(mappedPn);
+          if (digits.length >= 7) candidates.add(`${digits}@s.whatsapp.net`);
+        }
+      } catch {
+        // ignore
+      }
+    }
+  }
+  return Array.from(candidates).slice(0, 3);
+}
+
+function selectHistoryAnchorMessages(
+  leadId: number,
+  includeSecondaryNewest: boolean
+): Array<{ wa_message_id: string; sender_type: string; created_at: string }> {
+  const recent = messageRepo.listByLeadId(leadId, 30);
+  const reversed = [...recent].reverse().filter((m) => Boolean(m.wa_message_id));
+  if (reversed.length === 0) return [];
+  const preferredNonBot = reversed.find((m) => m.sender_type !== "bot");
+  const newestOverall = reversed[0];
+  const anchors: Array<{ wa_message_id: string; sender_type: string; created_at: string }> = [];
+  if (preferredNonBot?.wa_message_id) {
+    anchors.push({
+      wa_message_id: preferredNonBot.wa_message_id,
+      sender_type: preferredNonBot.sender_type,
+      created_at: preferredNonBot.created_at,
+    });
+  }
+  if (
+    newestOverall?.wa_message_id &&
+    (!preferredNonBot || (includeSecondaryNewest && newestOverall.id !== preferredNonBot.id))
+  ) {
+    anchors.push({
+      wa_message_id: newestOverall.wa_message_id,
+      sender_type: newestOverall.sender_type,
+      created_at: newestOverall.created_at,
+    });
+  }
+  return anchors;
+}
+
 export async function syncLeadHistoryFromWa(
   accountId: number,
   leadId: number,
@@ -1479,25 +1563,51 @@ export async function syncLeadHistoryFromWa(
   if (!lead || (lead.account_id ?? 1) !== accountId) {
     throw new Error("Kontak tidak ditemukan");
   }
-  const recent = messageRepo.listByLeadId(lead.id, 15);
-  const anchorMsg = [...recent].reverse().find((m) => Boolean(m.wa_message_id));
-  const anchorKey = anchorMsg?.wa_message_id
-    ? {
-        remoteJid: lead.jid,
-        fromMe: anchorMsg.sender_type !== "customer",
-        id: anchorMsg.wa_message_id,
-      }
-    : {
-        remoteJid: lead.jid,
-        fromMe: false,
-        id: "0",
-      };
-  const anchorTsMs = anchorMsg?.created_at
-    ? Date.parse(`${anchorMsg.created_at.replace(" ", "T")}Z`)
-    : Date.now();
-  const safeAnchorTsMs = Number.isFinite(anchorTsMs) ? anchorTsMs : Date.now();
+  const candidateJids = await resolveCandidateHistoryJids(accountId, rt.sock, lead);
+  const anchors = selectHistoryAnchorMessages(lead.id, true);
   const safeCount = Math.min(50, Math.max(5, Math.floor(count)));
-  await rt.sock.fetchMessageHistory(safeCount, anchorKey, safeAnchorTsMs);
+
+  let requested = false;
+  let lastError: unknown = null;
+  for (const remoteJid of candidateJids) {
+    if (anchors.length === 0) {
+      try {
+        await rt.sock.fetchMessageHistory(
+          safeCount,
+          { remoteJid, fromMe: false, id: "0" },
+          Date.now()
+        );
+        requested = true;
+      } catch (err) {
+        lastError = err;
+      }
+      continue;
+    }
+    for (const anchorMsg of anchors) {
+      const anchorTsMs = anchorMsg.created_at
+        ? Date.parse(`${anchorMsg.created_at.replace(" ", "T")}Z`)
+        : Date.now();
+      const safeAnchorTsMs = Number.isFinite(anchorTsMs) ? anchorTsMs : Date.now();
+      try {
+        await rt.sock.fetchMessageHistory(
+          safeCount,
+          {
+            remoteJid,
+            fromMe: anchorMsg.sender_type !== "customer",
+            id: anchorMsg.wa_message_id,
+          },
+          safeAnchorTsMs
+        );
+        requested = true;
+      } catch (err) {
+        lastError = err;
+      }
+      await new Promise((r) => setTimeout(r, 150));
+    }
+  }
+  if (!requested && lastError) {
+    throw lastError;
+  }
   logActivity({
     accountId,
     actor: "admin",
@@ -1552,30 +1662,36 @@ async function catchUpRecentLeadsHistory(
   let requestedCount = 0;
   for (const l of recentLeads) {
     if (rt.sock !== socket || rt.state.status !== "connected") break;
-    const msgs = messageRepo.listByLeadId(l.id, 10);
-    const anchor = [...msgs].reverse().find((m) => Boolean(m.wa_message_id));
-    const anchorKey = anchor?.wa_message_id
-      ? {
-          remoteJid: l.jid,
-          fromMe: anchor.sender_type !== "customer",
-          id: anchor.wa_message_id,
-        }
-      : {
-          remoteJid: l.jid,
-          fromMe: false,
-          id: "0",
-        };
-    const anchorTsMs = anchor?.created_at
-      ? Date.parse(`${anchor.created_at.replace(" ", "T")}Z`)
+    const candidateJids = await resolveCandidateHistoryJids(accountId, socket, l);
+    const anchors = selectHistoryAnchorMessages(l.id, false);
+    const primaryAnchor = anchors[0];
+    const anchorTsMs = primaryAnchor?.created_at
+      ? Date.parse(`${primaryAnchor.created_at.replace(" ", "T")}Z`)
       : Date.now();
     const safeAnchorTsMs = Number.isFinite(anchorTsMs) ? anchorTsMs : Date.now();
-    try {
-      await socket.fetchMessageHistory(15, anchorKey, safeAnchorTsMs);
-      requestedCount += 1;
-    } catch {
-      // ignore per-lead catch-up error
+    let leadRequested = false;
+    for (const remoteJid of candidateJids) {
+      const anchorKey = primaryAnchor
+        ? {
+            remoteJid,
+            fromMe: primaryAnchor.sender_type !== "customer",
+            id: primaryAnchor.wa_message_id,
+          }
+        : {
+            remoteJid,
+            fromMe: false,
+            id: "0",
+          };
+      try {
+        await socket.fetchMessageHistory(15, anchorKey, safeAnchorTsMs);
+        leadRequested = true;
+      } catch {
+        // ignore per-jid catch-up error
+      }
+      await new Promise((r) => setTimeout(r, 150));
     }
-    await new Promise((r) => setTimeout(r, 300));
+    if (leadRequested) requestedCount += 1;
+    await new Promise((r) => setTimeout(r, 200));
   }
   return requestedCount;
 }

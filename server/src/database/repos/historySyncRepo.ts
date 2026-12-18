@@ -16,7 +16,12 @@ export const historySyncRepo = {
     const findLeadStmt = db.prepare(
       `SELECT id, jid, phone, push_name, custom_name, contact_saved_at, last_message_at
        FROM leads
-       WHERE account_id = ? AND (jid = ? OR (? != '' AND phone = ?))
+       WHERE account_id = ?
+         AND (
+           jid = ?
+           OR (? != '' AND phone = ?)
+           OR id IN (SELECT lead_id FROM lead_lids WHERE account_id = ? AND lid = ?)
+         )
        ORDER BY CASE WHEN jid = ? THEN 0 ELSE 1 END
        LIMIT 1`
     );
@@ -62,7 +67,7 @@ export const historySyncRepo = {
     try {
       for (const c of input.contacts) {
         if (!c.jid || !c.phone) continue;
-        const existing = findLeadStmt.get(accountId, c.jid, c.phone, c.phone, c.jid) as
+        const existing = findLeadStmt.get(accountId, c.jid, c.phone, c.phone, accountId, c.jid, c.jid) as
           | { id: number }
           | undefined;
         const cleanCustom = c.customName?.trim() || null;
@@ -105,7 +110,7 @@ export const historySyncRepo = {
         if (!m.jid || !m.phone || !m.waMessageId) continue;
         if (checkMsgStmt.get(accountId, m.waMessageId)) continue;
 
-        let lead = findLeadStmt.get(accountId, m.jid, m.phone, m.phone, m.jid) as
+        let lead = findLeadStmt.get(accountId, m.jid, m.phone, m.phone, accountId, m.jid, m.jid) as
           | { id: number }
           | undefined;
 
