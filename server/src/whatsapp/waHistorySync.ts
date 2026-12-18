@@ -16,6 +16,8 @@ import { extractQuotedContext, parseIncomingMessage, recoverRecentUnansweredLead
 import { resyncWaLabels } from "./waLabels.js";
 import { type AccountRuntime, normalizeDeviceJid, resetHistorySyncState } from "./waRuntime.js";
 
+const lastChatSyncFetchMs = new Map<string, number>();
+
 export interface WaHistorySyncDeps {
   toSqliteUtc: (ts: unknown) => string | null;
   resolveCanonicalJidAndPhone: (
@@ -92,8 +94,7 @@ export function registerWaHistorySyncHandlers(
     socket.ev.on("chats.upsert", async (chats) => {
       try {
         const resolved: HistorySyncContactInput[] = [];
-        const liveCutoffMs = Date.now() - 10 * 60_000;
-        const lastChatSyncFetchMs = new Map<number, number>();
+        const liveCutoffMs = Date.now() - 30_000;
         const chatEmbeddedMessages: HistorySyncMessageInput[] = [];
         for (const chat of chats) {
           if (!chat.id || !isPrivateUserJid(chat.id)) continue;
@@ -105,7 +106,7 @@ export function registerWaHistorySyncHandlers(
           const existingLead =
             leadRepo.findByJid(canonical.jid, accountId) ??
             leadRepo.findByPhone(canonical.phone, accountId);
-          // Skip pre-creating HISTORY_CHAT for brand-new live chats (< 2 min) so messages.upsert creates them as NEW_LEAD
+          // Skip pre-creating HISTORY_CHAT only for brand-new live chats (< 30s) so live messages.upsert creates them as NEW_LEAD
           if (!existingLead && Number.isFinite(lastMsgMs) && lastMsgMs >= liveCutoffMs) {
             continue;
           }
@@ -149,9 +150,10 @@ export function registerWaHistorySyncHandlers(
             const dbLastMs = existingLead.last_message_at
               ? Date.parse(`${existingLead.last_message_at.replace(" ", "T")}Z`)
               : 0;
-            const lastFetched = lastChatSyncFetchMs.get(existingLead.id) ?? 0;
+            const fetchKey = `${accountId}:${existingLead.id}`;
+            const lastFetched = lastChatSyncFetchMs.get(fetchKey) ?? 0;
             if (lastMsgMs - dbLastMs > 5_000 && Date.now() - lastFetched > 120_000) {
-              lastChatSyncFetchMs.set(existingLead.id, Date.now());
+              lastChatSyncFetchMs.set(fetchKey, Date.now());
               const recent = messageRepo.listByLeadId(existingLead.id, 5);
               const dbAnchor = [...recent].reverse().find((m) => Boolean(m.wa_message_id));
               const anchorKey = newestEmbeddedAnchor

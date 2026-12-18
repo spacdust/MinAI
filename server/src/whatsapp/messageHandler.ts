@@ -634,7 +634,7 @@ export async function handleIncomingMessages(
         quotedWaMessageId: adminQuoted.quotedWaMessageId,
         quotedSender: adminQuoted.quotedSender,
         quotedContent: adminQuoted.quotedContent,
-        createdAt: upsertType === "append" ? msgCreatedAt : null,
+        createdAt: msgCreatedAt ?? null,
       });
 
       const pauseMinutes = settingsRepo.getAutoPauseMinutes(accountId);
@@ -765,7 +765,7 @@ export async function handleIncomingMessages(
       quotedWaMessageId: custQuoted.quotedWaMessageId,
       quotedSender: custQuoted.quotedSender,
       quotedContent: custQuoted.quotedContent,
-      createdAt: upsertType === "append" ? msgCreatedAt : null,
+      createdAt: msgCreatedAt ?? null,
     });
 
     const freshLead = leadRepo.findById(lead.id) ?? lead;
