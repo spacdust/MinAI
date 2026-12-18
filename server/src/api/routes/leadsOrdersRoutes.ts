@@ -711,6 +711,7 @@ export function registerLeadsOrdersRoutes(apiRouter: Router, io: SocketIOServer)
     return {
       waMessageId: target.wa_message_id,
       fromMe: target.sender_type !== "customer",
+      senderType: target.sender_type,
       quotedSender: target.sender_type === "customer" ? customerLabel : "Anda",
       content: target.content,
     };
@@ -819,6 +820,7 @@ export function registerLeadsOrdersRoutes(apiRouter: Router, io: SocketIOServer)
       const result = await generateInboxReplyDraft(lead, {
         instructionDraft: typeof draftInstruction === "string" ? draftInstruction : undefined,
         quotedContent: quotedTarget?.content,
+        quotedSenderType: quotedTarget?.senderType,
       });
       logActivity({
         accountId,

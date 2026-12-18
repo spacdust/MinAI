@@ -2899,4 +2899,69 @@ describe("MinAI Boundary & Invariant Test Suite (BUG-001 to BUG-056)", () => {
     assert.equal(lids.includes(lidJid), true);
     assert.equal(msgHandlerMod.hasInFlightIncomingMessages(), false);
   });
+
+  it("builds dynamic AI reply draft prompts distinguishing full context, customer quote, and admin/bot quote", async () => {
+    const acc = accountRepo.create("Test Draft Reply Quote Distinction");
+    const phone = "628990384264";
+    const lead = leadRepo.upsertFromIncoming({
+      accountId: acc.id,
+      jid: `${phone}@s.whatsapp.net`,
+      phone,
+      pushName: "Mey Ching",
+    });
+
+    const mCust = messageRepo.create({
+      accountId: acc.id,
+      leadId: lead.id,
+      waMessageId: "draft-q-cust-1",
+      senderType: "customer",
+      content: "Makasih klo dpt Dis mau",
+    });
+    const mAdmin = messageRepo.create({
+      accountId: acc.id,
+      leadId: lead.id,
+      waMessageId: "draft-q-admin-1",
+      senderType: "admin",
+      content: "Gak masalah sama sekali Kak",
+    });
+
+    const dsMod = await import("../dist/llm/deepseek.js");
+
+    // 1. No quote + last message customer
+    const noQuoteCust = dsMod.buildInboxReplyDraftMessages({
+      lead,
+      recentMessages: [mCust],
+    });
+    const sys1 = String(noQuoteCust.messages[noQuoteCust.messages.length - 1].content);
+    assert.ok(sys1.includes("seluruh alur percakapan"));
+
+    // 2. No quote + last message admin
+    const noQuoteAdmin = dsMod.buildInboxReplyDraftMessages({
+      lead,
+      recentMessages: [mCust, mAdmin],
+    });
+    const sys2 = String(noQuoteAdmin.messages[noQuoteAdmin.messages.length - 1].content);
+    assert.ok(sys2.includes("pesan terakhir di chat adalah dari kita (Admin/Bot)"));
+
+    // 3. Quote customer message
+    const quoteCust = dsMod.buildInboxReplyDraftMessages({
+      lead,
+      recentMessages: [mCust, mAdmin],
+      quotedContent: mCust.content,
+      quotedSenderType: "customer",
+    });
+    const sys3 = String(quoteCust.messages[quoteCust.messages.length - 1].content);
+    assert.ok(sys3.includes("quote) pesan PELANGGAN"));
+
+    // 4. Quote admin message
+    const quoteAdmin = dsMod.buildInboxReplyDraftMessages({
+      lead,
+      recentMessages: [mCust, mAdmin],
+      quotedContent: mAdmin.content,
+      quotedSenderType: "admin",
+    });
+    const sys4 = String(quoteAdmin.messages[quoteAdmin.messages.length - 1].content);
+    assert.ok(sys4.includes("ADMIN/BOT SENDIRI"));
+    assert.ok(sys4.includes("BUKAN ucapan pelanggan"));
+  });
 });

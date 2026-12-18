@@ -1345,6 +1345,7 @@ export function buildInboxReplyDraftMessages(params: {
   recentMessages: Message[];
   instructionDraft?: string;
   quotedContent?: string;
+  quotedSenderType?: "customer" | "admin" | "bot";
 }): { messages: ChatCompletionMessageParam[]; mode: "reply" | "rewrite" } {
   const cleanInstruction = (params.instructionDraft ?? "").trim();
   const cleanQuoted = (params.quotedContent ?? "").trim();
@@ -1352,6 +1353,7 @@ export function buildInboxReplyDraftMessages(params: {
     cleanInstruction && cleanInstruction !== "/" ? "rewrite" : "reply";
 
   const baseMessages = buildDeepSeekMessages(params.lead, params.recentMessages, "");
+  const lastMsg = params.recentMessages[params.recentMessages.length - 1];
   const taskLines = [
     "=== TUGAS ASISTEN ADMIN: DRAFT BALASAN CHAT KOTAK MASUK ===",
     "Kamu sedang membuat DRAFT balasan yang akan masuk ke kolom ketik admin (TIDAK langsung dikirim ke pelanggan dan TIDAK memanggil tool).",
@@ -1360,17 +1362,35 @@ export function buildInboxReplyDraftMessages(params: {
   ];
 
   if (cleanQuoted) {
-    taskLines.push(`Admin sedang membalas pesan spesifik ini: "${cleanQuoted}".`);
+    if (params.quotedSenderType === "admin" || params.quotedSenderType === "bot") {
+      taskLines.push(
+        `Admin sedang me-reply (quote) pesan ADMIN/BOT SENDIRI sebelumnya: "${cleanQuoted}".`,
+        "PERHATIAN: Pesan yang di-quote ini BUKAN ucapan pelanggan, melainkan pesan yang sebelumnya kita kirim. Buat balasan lanjutan untuk pelanggan yang merujuk, menindaklanjuti, atau memperjelas pesan kita tersebut sesuai konteks percakapan terbaru."
+      );
+    } else {
+      taskLines.push(
+        `Admin sedang me-reply (quote) pesan PELANGGAN ini: "${cleanQuoted}".`,
+        "Fokus utama balasan adalah menanggapi pesan pelanggan yang di-quote tersebut secara tepat sambil tetap menyambung dengan konteks percakapan."
+      );
+    }
   }
 
   if (mode === "rewrite") {
     taskLines.push(
       `Admin menulis poin/catatan kasar di kolom ketik: "${cleanInstruction}".`,
-      "Rapikan dan susun poin dari admin tersebut menjadi 1 balasan CS WhatsApp yang lembut, sopan, nyambung dengan konteks chat terakhir, dan tetap patuh pada fakta harga/garansi di Knowledge (tanpa mengarang promo)."
+      "Rapikan dan susun poin dari admin tersebut menjadi 1 balasan CS WhatsApp yang lembut, sopan, nyambung dengan konteks chat (serta pesan yang di-quote bila ada), dan tetap patuh pada fakta harga/garansi di Knowledge (tanpa mengarang promo)."
+    );
+  } else if (cleanQuoted) {
+    taskLines.push(
+      "Kolom ketik admin masih kosong. Buatkan 1 saran balasan yang paling pas menanggapi/menindaklanjuti pesan yang sedang di-quote di atas sesuai Knowledge/FAQ."
+    );
+  } else if (lastMsg && lastMsg.sender_type !== "customer") {
+    taskLines.push(
+      "Kolom ketik admin masih kosong dan pesan terakhir di chat adalah dari kita (Admin/Bot). Baca seluruh riwayat chat dari awal hingga akhir, lalu buatkan 1 saran pesan lanjutan/follow-up yang natural, ramah, dan relevan untuk melanjutkan percakapan dengan pelanggan."
     );
   } else {
     taskLines.push(
-      "Kolom ketik admin masih kosong. Buatkan 1 saran balasan yang paling pas menanggapi pesan terakhir pelanggan di riwayat chat di atas sesuai Knowledge/FAQ."
+      "Kolom ketik admin masih kosong. Baca seluruh alur percakapan dari awal hingga akhir, lalu buatkan 1 saran balasan yang paling pas menanggapi pesan terakhir pelanggan dan konteks keseluruhan sesuai Knowledge/FAQ."
     );
   }
 
@@ -1382,7 +1402,11 @@ export function buildInboxReplyDraftMessages(params: {
 
 export async function generateInboxReplyDraft(
   lead: Lead,
-  options?: { instructionDraft?: string; quotedContent?: string }
+  options?: {
+    instructionDraft?: string;
+    quotedContent?: string;
+    quotedSenderType?: "customer" | "admin" | "bot";
+  }
 ): Promise<{ draft: string; tokensUsed: number; mode: "reply" | "rewrite" }> {
   const accountId = lead.account_id ?? 1;
   const { apiKey, baseURL, model } = resolveLlmConfig(undefined, accountId);
@@ -1398,6 +1422,7 @@ export async function generateInboxReplyDraft(
     recentMessages,
     instructionDraft: options?.instructionDraft,
     quotedContent: options?.quotedContent,
+    quotedSenderType: options?.quotedSenderType,
   });
 
   const result = await completeTextWithGuard(
