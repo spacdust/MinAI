@@ -11,7 +11,15 @@ import {
   type OutboundGuardContext,
 } from "../automation/policyGate.js";
 import { env } from "../config/env.js";
-import { crmRepo, leadRepo, messageRepo, settingsRepo, type Lead, type Message } from "../database/repositories.js";
+import {
+  crmRepo,
+  labelRepo,
+  leadRepo,
+  messageRepo,
+  settingsRepo,
+  type Lead,
+  type Message,
+} from "../database/repositories.js";
 import { getKnowledge } from "../knowledge/loader.js";
 import { logActivity } from "../utils/activityLogger.js";
 import { logger } from "../utils/logger.js";
@@ -947,7 +955,14 @@ async function processCustomerMessageImpl(
           });
         }
         if (toolEscalatedThisTurn && settingsRepo.get("auto_escalate_silent", accountId) !== "false") {
-          logger.info(
+          const freshAfterReply = leadRepo.findById(lead.id);
+    if (freshAfterReply) {
+      io.emit("lead:updated", {
+        accountId,
+        lead: { ...freshAfterReply, labels: labelRepo.getForLead(lead.id) },
+      });
+    }
+    logger.info(
             { accountId, leadId: lead.id },
             "Silent escalation active — skipped AI reply after escalate_to_human"
           );
@@ -1030,7 +1045,14 @@ async function processCustomerMessageImpl(
         })
       : null;
     if (!latestLead || !postTurnDecision?.allowed) {
-      logger.info(
+      const freshAfterReply = leadRepo.findById(lead.id);
+    if (freshAfterReply) {
+      io.emit("lead:updated", {
+        accountId,
+        lead: { ...freshAfterReply, labels: labelRepo.getForLead(lead.id) },
+      });
+    }
+    logger.info(
         { accountId, leadId: lead.id, reason: postTurnDecision?.reason ?? "lead_missing" },
         "Aborted AI reply because admin paused/took over or bot was disabled during generation"
       );
@@ -1194,6 +1216,13 @@ async function processCustomerMessageImpl(
         });
         io.emit("chat:message", { accountId, leadId: lead.id, message: savedReply });
       }
+    }
+    const freshAfterReply = leadRepo.findById(lead.id);
+    if (freshAfterReply) {
+      io.emit("lead:updated", {
+        accountId,
+        lead: { ...freshAfterReply, labels: labelRepo.getForLead(lead.id) },
+      });
     }
     logger.info(
       { leadId: lead.id, model, tokensUsed: totalTokens },

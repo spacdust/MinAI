@@ -57,19 +57,23 @@ export const messageRepo = {
           `UPDATE leads
            SET last_message_at = datetime('now'),
                followup_step = 0,
-               last_followup_at = NULL
+               last_followup_at = NULL,
+               is_unread = CASE WHEN ? = 'admin' THEN 0 ELSE is_unread END
            WHERE id = ?`
-        ).run(input.leadId);
+        ).run(input.senderType, input.leadId);
       } else {
-        db.prepare(`UPDATE leads SET last_message_at = datetime('now') WHERE id = ?`).run(
-          input.leadId
-        );
+        db.prepare(
+          `UPDATE leads
+           SET last_message_at = datetime('now'),
+               is_unread = CASE WHEN ? = 'admin' THEN 0 ELSE is_unread END
+           WHERE id = ?`
+        ).run(input.senderType, input.leadId);
       }
       if (input.senderType === "customer") {
         automationLogRepo.markRepliedForLead(input.leadId);
       }
     } else {
-      db.prepare(`UPDATE leads SET last_message_at = datetime('now') WHERE id = ?`).run(
+      db.prepare(`UPDATE leads SET last_message_at = datetime('now'), is_unread = 0 WHERE id = ?`).run(
         input.leadId
       );
     }

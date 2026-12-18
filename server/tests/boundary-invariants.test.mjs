@@ -2964,4 +2964,26 @@ describe("MinAI Boundary & Invariant Test Suite (BUG-001 to BUG-056)", () => {
     assert.ok(sys4.includes("ADMIN/BOT SENDIRI"));
     assert.ok(sys4.includes("BUKAN ucapan pelanggan"));
   });
+
+  it("clears is_unread to 0 automatically when Bot AI or Admin sends a reply via messageRepo.create", () => {
+    const acc = accountRepo.create("Test Unread Clear On Bot Reply");
+    const phone = "6289517760443";
+    const lead = leadRepo.upsertFromIncoming({
+      accountId: acc.id,
+      jid: `${phone}@s.whatsapp.net`,
+      phone,
+      pushName: "Piaa",
+      markUnread: true,
+    });
+    assert.equal(leadRepo.findById(lead.id)?.is_unread, 1);
+
+    messageRepo.create({
+      accountId: acc.id,
+      leadId: lead.id,
+      waMessageId: "bot-clear-unread-1",
+      senderType: "bot",
+      content: "Ini katalognya ya Kak",
+    });
+    assert.equal(leadRepo.findById(lead.id)?.is_unread, 0, "Bot reply must clear is_unread");
+  });
 });

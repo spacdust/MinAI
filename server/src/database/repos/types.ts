@@ -233,6 +233,9 @@ export interface HistorySyncMessageInput {
   senderType: SenderType;
   messageType: MessageType;
   content: string;
+  mediaUrl?: string | null;
+  mediaMime?: string | null;
+  mediaName?: string | null;
   quotedWaMessageId?: string | null;
   quotedSender?: string | null;
   quotedContent?: string | null;

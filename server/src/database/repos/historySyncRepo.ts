@@ -51,8 +51,8 @@ export const historySyncRepo = {
       `SELECT 1 FROM messages WHERE account_id = ? AND wa_message_id = ? LIMIT 1`
     );
     const insertMsgStmt = db.prepare(
-      `INSERT INTO messages (account_id, lead_id, wa_message_id, sender_type, message_type, content, tokens_used, quoted_wa_message_id, quoted_sender, quoted_content, created_at)
-       VALUES (?, ?, ?, ?, ?, ?, 0, ?, ?, ?, ?)`
+      `INSERT INTO messages (account_id, lead_id, wa_message_id, sender_type, message_type, content, media_url, media_mime, media_name, tokens_used, quoted_wa_message_id, quoted_sender, quoted_content, created_at)
+       VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, 0, ?, ?, ?, ?)`
     );
     const updateLeadLastMsgStmt = db.prepare(
       `UPDATE leads
@@ -126,6 +126,9 @@ export const historySyncRepo = {
           m.senderType,
           m.messageType,
           m.content,
+          m.mediaUrl ?? null,
+          m.mediaMime ?? null,
+          m.mediaName ?? null,
           m.quotedWaMessageId ?? null,
           m.quotedSender ?? null,
           m.quotedContent ?? null,

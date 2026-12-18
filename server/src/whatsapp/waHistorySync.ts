@@ -12,6 +12,7 @@ import {
 import { logActivity } from "../utils/activityLogger.js";
 import { logger } from "../utils/logger.js";
 import { extractPhoneFromJid, isPrivateUserJid } from "../utils/phone.js";
+import { saveIncomingMedia } from "./media.js";
 import { extractQuotedContext, parseIncomingMessage, recoverRecentUnansweredLeads } from "./messageHandler.js";
 import { resyncWaLabels } from "./waLabels.js";
 import { type AccountRuntime, normalizeDeviceJid, resetHistorySyncState } from "./waRuntime.js";
@@ -275,6 +276,18 @@ export function registerWaHistorySyncHandlers(
             msg.pushName?.trim() || canonical.phone
           );
 
+          let mediaUrl: string | null = null;
+          if (Number(syncType) === 6 && parsed.hasMedia && parsed.messageType === "image") {
+            try {
+              mediaUrl = await Promise.race<string | null>([
+                saveIncomingMedia(msg, socket, parsed.mimeType, parsed.fileName),
+                new Promise<null>((resolve) => setTimeout(() => resolve(null), 10_000)),
+              ]);
+            } catch {
+              mediaUrl = null;
+            }
+          }
+
           resolvedMessages.push({
             jid: canonical.jid,
             phone: canonical.phone,
@@ -282,6 +295,9 @@ export function registerWaHistorySyncHandlers(
             senderType: msg.key?.fromMe ? "admin" : "customer",
             messageType: parsed.messageType,
             content: parsed.displayText,
+            mediaUrl,
+            mediaMime: parsed.mimeType ?? null,
+            mediaName: parsed.fileName ?? null,
             quotedWaMessageId: quoted.quotedWaMessageId,
             quotedSender: quoted.quotedSender,
             quotedContent: quoted.quotedContent,
