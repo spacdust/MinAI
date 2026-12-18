@@ -24,6 +24,9 @@ function stripShippingPaymentSection(productsMd: string): string {
 export interface CatalogProductImageEntry {
   name: string;
   imageUrl: string;
+  catalogImageUrl?: string;
+  realImageUrl?: string;
+  realImageUrls: string[];
   summary: string;
 }
 
@@ -37,27 +40,63 @@ export function extractCatalogProductImages(productsMd: string): CatalogProductI
     if (!headerMatch) continue;
     const stockMatch = block.match(/\*\*Status Stok\*\*:\s*(.+)/i);
     if (stockMatch && /\bhabis\b/i.test(stockMatch[1])) continue;
-    const imageMatch = block.match(/\*\*Gambar Produk\*\*:\s*(\/api\/media\/[^\s)\n]+)/i);
-    if (!imageMatch) continue;
+    const catalogMatch = block.match(
+      /\*\*(?:Gambar Produk|Gambar Katalog)\*\*:\s*(\/api\/media\/[^\s)\n]+)/i
+    );
+    const realMatches = Array.from(
+      block.matchAll(/\*\*(?:Foto Produk Asli|Gambar Produk Asli)\*\*:\s*([^\n]+)/gi)
+    );
+    const realImageUrls: string[] = [];
+    for (const m of realMatches) {
+      const urls = m[1].match(/\/api\/media\/[^\s),]+/gi) ?? [];
+      for (const u of urls) {
+        const clean = u.trim();
+        if (clean && !realImageUrls.includes(clean)) {
+          realImageUrls.push(clean);
+        }
+      }
+    }
+    const catalogImageUrl = catalogMatch?.[1]?.trim();
+    const realImageUrl = realImageUrls[0];
+    const imageUrl = catalogImageUrl || realImageUrl;
+    if (!imageUrl) continue;
 
     const name = headerMatch[1].trim();
-    const imageUrl = imageMatch[1].trim();
     const lines = block
       .split("\n")
       .slice(1)
-      .filter((line) => !/\*\*Gambar Produk\*\*:/i.test(line) && !/\*\*Status Stok\*\*:/i.test(line))
+      .filter(
+        (line) =>
+          !/\*\*(?:Gambar Produk|Gambar Katalog|Foto Produk Asli|Gambar Produk Asli)\*\*:/i.test(line) &&
+          !/\*\*Status Stok\*\*:/i.test(line)
+      )
       .map((line) => line.replace(/^\s*-\s*\*\*Varian\*\*\s*:/i, "").trimEnd())
       .filter((line) => line.trim().length > 0);
     const summary = [`*${name}*`, ...lines].join("\n");
-    items.push({ name, imageUrl, summary });
+    items.push({ name, imageUrl, catalogImageUrl, realImageUrl, realImageUrls, summary });
   }
 
   return items;
 }
 
+export function isRealProductPhotoInquiry(text: string): boolean {
+  const clean = text.trim();
+  if (!clean) return false;
+  if (/\b(?:katalog(?:nya)?|pricelist(?:nya)?|price\s*list(?:nya)?|daftar\s*harga|brosur(?:nya)?)\b/i.test(clean)) {
+    return false;
+  }
+  return (
+    /\b(?:foto|gambar)\s*(?:asli|produk|barang|real|isinya|cup|durian)?\b/i.test(clean) ||
+    /\b(?:ada\s+foto|minta\s+foto|kirim\s+foto|lihat\s+(?:foto|gambar|produk|barang|isi)|liat\s+(?:foto|gambar|produk|barang|isi)|penampakan(?:nya)?|real\s*pic(?:t)?|bentuknya|isi\s*(?:nya|cup)|spil+\s*foto)\b/i.test(
+      clean
+    )
+  );
+}
+
 export function isCatalogOrPriceInquiry(text: string): boolean {
   const clean = text.trim();
   if (!clean) return false;
+  if (isRealProductPhotoInquiry(clean)) return true;
   const hasExplicitCatalogKeyword =
     /\b(?:cek\s*harga|daftar\s*harga|price\s*list|pricelist|katalog|menu|brosur|gambar|foto|lihat\s+produk)\b/i.test(
       clean
@@ -127,7 +166,10 @@ export function buildStaticSystemPrompt(options?: {
       : [
           '- ATURAN ANTI-PROMO PALSU (WAJIB): Di Product Knowledge saat ini TIDAK ada Harga Promo terpisah. DILARANG menjanjikan "nanti diinfokan promo terbaiknya", "ada promo khusus", atau mengarang diskon yang tidak tertulis di katalog (meskipun customer masuk dari iklan FB berjudul "Promo" atau menanyakan "cek promo"). Sampaikan bahwa harga terbaik yang berlaku adalah paket resmi di katalog (terutama paket multi-cup yang jauh lebih hemat per cup dibanding 1 Cup, plus keuntungan Free Ongkir atau garansi bila tercantum di Knowledge/FAQ).',
         ]),
-    "- ATURAN GAMBAR PRODUK: HANYA jika pelanggan benar-benar menanyakan harga (\"cek harga\", \"berapa\", \"pricelist\"), katalog, daftar produk, menu, varian, atau foto/brosur produk — baik toko hanya memiliki 1 produk maupun beberapa produk — jika produk tersebut memiliki `Gambar Produk` (/api/media/...) di PRODUCT KNOWLEDGE, kamu WAJIB memanggil tool `send_product_image` terlebih dahulu dengan `image_url` sesuai PRODUCT KNOWLEDGE dan `caption` berisi rincian harga/varian produk tersebut. DILARANG mengirimkan daftar harga/katalog hanya sebagai teks biasa tanpa memanggil `send_product_image`. Sebaliknya, DILARANG keras memanggil `send_product_image` saat mengirim Form Data Order, konfirmasi pesanan, atau ketika pelanggan hanya menyapa, bercanda, flirting, atau bertanya hal di luar topik toko (seperti soal matematika/tebak-tebakan).",
+    "- ATURAN GAMBAR PRODUK & KATALOG: HANYA jika pelanggan benar-benar menanyakan harga (\"cek harga\", \"berapa\", \"pricelist\"), katalog, daftar produk, menu, varian, atau foto/gambar produk — baik toko hanya memiliki 1 produk maupun beberapa produk — jika produk tersebut memiliki path gambar (/api/media/...) di PRODUCT KNOWLEDGE, kamu WAJIB memanggil tool `send_product_image` terlebih dahulu dengan `image_url` sesuai PRODUCT KNOWLEDGE:\n" +
+      "  1) Jika pelanggan meminta **foto produk asli / penampakan / lihat barangnya / ada foto** (dan `Foto Produk Asli` tersedia di PRODUCT KNOWLEDGE), WAJIB gunakan path **`Foto Produk Asli`** (bukan poster katalog). Jika produk punya lebih dari 1 `Foto Produk Asli`, kirimkan semuanya satu per satu lewat `send_product_image` dengan caption singkat yang natural.\n" +
+      "  2) Jika pelanggan menanyakan **harga, cek harga, pricelist, katalog, daftar varian/menu**, gunakan path **`Gambar Produk`** (gambar katalog/poster) dengan caption berisi rincian harga/varian produk tersebut (jika `Gambar Produk` tidak ada, gunakan `Foto Produk Asli`).\n" +
+      "  DILARANG mengirimkan daftar harga/katalog hanya sebagai teks biasa tanpa memanggil `send_product_image`. Sebaliknya, DILARANG keras memanggil `send_product_image` saat mengirim Form Data Order, konfirmasi pesanan, atau ketika pelanggan hanya menyapa, bercanda, flirting, atau bertanya hal di luar topik toko (seperti soal matematika/tebak-tebakan).",
     "- Jika ada lebih dari 1 produk yang memiliki `Gambar Produk`, panggil `send_product_image` satu per satu per produk (1 bubble = 1 gambar + caption produk tersebut saja), lalu di balasan akhir tulis hanya teks penutup singkat (info ongkir / ajakan order) tanpa mengulang daftar produk yang sudah dikirim di caption.",
     "- Jika pelanggan sudah memberikan Nama Pemesan, Jumlah/Paket, dan Alamat Lengkap (meski belum mengirim Share Lokasi), WAJIB langsung panggil tool `save_order` saat itu juga.",
     "",
@@ -223,9 +265,16 @@ export function buildDynamicLeadContext(lead: Lead, latestText: string): string 
       (c.keyword && latestText.toLowerCase().includes(c.keyword.toLowerCase()))
   );
 
+  const allowWaProfileName = settingsRepo.get("ai_greet_with_wa_name", accountId) === "true";
+  const latestOrderForName = orderRepo.findLatestForLead(lead.id, lead.phone, accountId);
+  const confirmedName =
+    lead.custom_name?.trim() || latestOrderForName?.customer_name?.trim() || "";
+  const effectiveCustomerName =
+    confirmedName || (allowWaProfileName ? lead.push_name?.trim() || "" : "");
+
   const lines = [
     "=== KONTEKS CUSTOMER SAAT INI ===",
-    `Nama Customer: ${lead.custom_name ?? lead.push_name ?? "Belum diketahui"}`,
+    `Nama Customer: ${effectiveCustomerName || 'Belum diketahui (cukup panggil "Kak" tanpa nama)'}`,
     `Nomor WA: ${lead.phone}`,
     `Status Funnel: ${lead.status}`,
   ];
@@ -243,9 +292,9 @@ export function buildDynamicLeadContext(lead: Lead, latestText: string): string 
   }
 
   if (crmRepo.isCrmLead(lead.id, lead.phone, accountId)) {
-    const latestOrder = orderRepo.findLatestForLead(lead.id, lead.phone, accountId);
+    const latestOrder = latestOrderForName ?? orderRepo.findLatestForLead(lead.id, lead.phone, accountId);
     const repeatMode = settingsRepo.get("auto_crm_repeat_order_mode", accountId) || "confirm_existing";
-    const savedName = lead.custom_name?.trim() || latestOrder?.customer_name?.trim() || lead.push_name?.trim() || "Belum ada";
+    const savedName = effectiveCustomerName || "Belum ada";
     const savedAddress = lead.address?.trim() || latestOrder?.address?.trim() || "Belum ada";
     const savedCity = lead.city?.trim();
     const savedShareloc = lead.shareloc_url?.trim();
@@ -270,6 +319,12 @@ export function buildDynamicLeadContext(lead: Lead, latestText: string): string 
         `Aturan Repeat Order CRM: Data pelanggan di atas sudah tersimpan — HANYA kirim ulang ringkasan data penerima/alamat/pembayaran untuk dikonfirmasi APABILA pelanggan secara eksplisit meminta repeat order (mis. "mau pesan lagi", "order 2 cup", "kirim lagi"), lalu panggil save_order setelah dikonfirmasi. Jika pelanggan hanya merespons puas/testimoni/ucapan terima kasih (mis. "Alhamdulillah puas", "makasih"), DILARANG mencetak ringkasan data lama dan DILARANG bertanya "mau pesan berapa cup kali ini?".`
       );
     }
+  }
+
+  if (!allowWaProfileName && !confirmedName) {
+    lines.push(
+      `Aturan Panggilan Nama (WAJIB): Pelanggan BELUM menyebutkan namanya sendiri di chat. DILARANG memanggil atau menebak nama dari profil WhatsApp — cukup sapa "Kak" saja tanpa nama sampai pelanggan menyebutkan namanya sendiri.`
+    );
   }
 
   if (settingsRepo.get("auto_use_customer_phone", accountId) !== "false") {

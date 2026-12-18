@@ -14,6 +14,8 @@ export interface ProductItem {
   stockStatus: "Tersedia" | "Habis";
   description: string;
   imageUrl?: string;
+  realImageUrl?: string;
+  realImageUrls?: string[];
   variants: ProductVariant[];
 }
 
@@ -66,7 +68,20 @@ export function parseProductsMarkdown(md: string): ProductsData {
     const normalMatch = block.match(/\*\*Harga(?:\s+Normal)?\*\*:\s*(.+)/i);
     const promoMatch = block.match(/\*\*Harga Promo[^*]*\*\*:\s*(.+)/i);
     const stockMatch = block.match(/\*\*Status Stok\*\*:\s*(.+)/i);
-    const imageMatch = block.match(/\*\*Gambar Produk\*\*:\s*(.+)/i);
+    const imageMatch = block.match(/\*\*(?:Gambar Produk|Gambar Katalog)\*\*:\s*(.+)/i);
+    const realMatches = Array.from(
+      block.matchAll(/\*\*(?:Foto Produk Asli|Gambar Produk Asli)\*\*:\s*(.+)/gi)
+    );
+    const realImageUrls: string[] = [];
+    for (const m of realMatches) {
+      const parts = m[1]
+        .split(/[\s,]+/)
+        .map((s) => s.trim())
+        .filter((s) => s.length > 0);
+      for (const u of parts) {
+        if (!realImageUrls.includes(u)) realImageUrls.push(u);
+      }
+    }
     const descMatch = block.match(/\*\*Deskripsi\*\*:\s*(.+)/i);
 
     const variants: ProductVariant[] = [];
@@ -113,7 +128,7 @@ export function parseProductsMarkdown(md: string): ProductsData {
         if (
           !/\*\*Harga/i.test(trimmed) &&
           !/\*\*Status Stok/i.test(trimmed) &&
-          !/\*\*Gambar Produk/i.test(trimmed) &&
+          !/\*\*(?:Gambar Produk|Gambar Katalog|Foto Produk Asli|Gambar Produk Asli)/i.test(trimmed) &&
           !/\*\*Deskripsi/i.test(trimmed)
         ) {
           extraLines.push(trimmed.replace(/^\s*-\s*/, "").trim());
@@ -132,6 +147,8 @@ export function parseProductsMarkdown(md: string): ProductsData {
       stockStatus: stockRaw.includes("habis") ? "Habis" : "Tersedia",
       description,
       imageUrl: imageMatch?.[1]?.trim() ?? "",
+      realImageUrl: realImageUrls[0] ?? "",
+      realImageUrls,
       variants,
     });
   }
@@ -163,6 +180,18 @@ export function serializeProductsMarkdown(data: ProductsData): string {
     if (!hasVariants && p.promoPrice) lines.push(`- **Harga Promo Iklan FB**: ${p.promoPrice}`);
     lines.push(`- **Status Stok**: ${p.stockStatus}`);
     if (p.imageUrl?.trim()) lines.push(`- **Gambar Produk**: ${p.imageUrl.trim()}`);
+    const realUrls = (
+      p.realImageUrls && p.realImageUrls.length > 0
+        ? p.realImageUrls
+        : p.realImageUrl?.trim()
+          ? [p.realImageUrl.trim()]
+          : []
+    )
+      .map((u) => u.trim())
+      .filter((u, i, arr) => u.length > 0 && arr.indexOf(u) === i);
+    for (const url of realUrls) {
+      lines.push(`- **Foto Produk Asli**: ${url}`);
+    }
     if (p.description) lines.push(`- **Deskripsi**: ${p.description}`);
     if (p.variants && p.variants.length > 0) {
       lines.push(`- **Varian**:`);

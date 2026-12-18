@@ -2344,4 +2344,188 @@ describe("MinAI Boundary & Invariant Test Suite (BUG-001 to BUG-056)", () => {
       await new Promise((resolve) => mockLlm.close(resolve));
     }
   });
+
+  it("hides WA push_name from AI/Follow-Up/CRM greetings when ai_greet_with_wa_name is OFF (default) and uses it only when ON or confirmed in chat", async () => {
+    const { buildDeepSeekMessages } = await import("../dist/llm/promptBuilder.js");
+    const { renderCustomerGreetingTemplate } = await import("../dist/database/repos/shared.js");
+    const { sendFollowUpToLead } = await import("../dist/whatsapp/followUpScheduler.js");
+    const { setOutboundTestTransport } = await import("../dist/whatsapp/client.js");
+    const { accountRepo } = await import("../dist/database/repositories.js");
+
+    const acc = accountRepo.create("Greet Name Policy Test");
+    const accId = acc.id;
+
+    // Template rendering without "Kak Kak" duplication
+    assert.equal(
+      renderCustomerGreetingTemplate("Halo Kak {nama} 😊 Ada yang bisa dibantu?", ""),
+      "Halo Kak 😊 Ada yang bisa dibantu?"
+    );
+    assert.equal(
+      renderCustomerGreetingTemplate("Halo {nama}, stok ready hari ini!", ""),
+      "Halo Kak, stok ready hari ini!"
+    );
+    assert.equal(
+      renderCustomerGreetingTemplate("Halo Kak {nama} 😊 Ada yang bisa dibantu?", "Budi"),
+      "Halo Kak Budi 😊 Ada yang bisa dibantu?"
+    );
+
+    const leadNoCustom = leadRepo.upsertFromIncoming({
+      accountId: accId,
+      jid: "628777009955@s.whatsapp.net",
+      phone: "628777009955",
+      pushName: "Toko Berkah Jaya 99",
+    });
+
+    // 1. Default OFF: push_name must NOT appear in prompt context, and rule instructs "Kak" only
+    assert.equal(settingsRepo.get("ai_greet_with_wa_name", accId), "false");
+    const msgsOff = buildDeepSeekMessages(leadNoCustom, [], "Halo kak");
+    const sysOff = msgsOff.map((m) => String(m.content || "")).join("\n");
+    assert.equal(sysOff.includes("Toko Berkah Jaya 99"), false);
+    assert.equal(sysOff.includes("Aturan Panggilan Nama (WAJIB)"), true);
+
+    // 2. Follow-Up manual template with OFF -> "Halo Kak 😊" without push_name or "Kak Kak"
+    const sent = [];
+    setOutboundTestTransport(async (m) => {
+      sent.push(m);
+      return `fu-name-${sent.length}`;
+    });
+    try {
+      await sendFollowUpToLead(
+        leadNoCustom,
+        0,
+        { id: "fu1", delayMinutes: 30, mode: "manual", message: "Halo Kak {nama} 😊 Masih ready kak!" },
+        { emit: () => {} },
+        { manual: true }
+      );
+      assert.equal(sent.length, 1);
+      assert.equal(sent[0].text, "Halo Kak 😊 Masih ready kak!");
+
+      // 3. When customer gives their real name (custom_name), it IS used even when toggle is OFF
+      leadRepo.updateProfile(leadNoCustom.id, { custom_name: "Andi" });
+      const leadWithCustom = leadRepo.findById(leadNoCustom.id);
+      const msgsConfirmed = buildDeepSeekMessages(leadWithCustom, [], "Halo");
+      const sysConfirmed = msgsConfirmed.map((m) => String(m.content || "")).join("\n");
+      assert.equal(sysConfirmed.includes("Nama Customer: Andi"), true);
+      assert.equal(sysConfirmed.includes("Aturan Panggilan Nama (WAJIB)"), false);
+
+      // 4. Toggle ON (ai_greet_with_wa_name = "true") -> push_name IS allowed when custom_name is absent
+      settingsRepo.set("ai_greet_with_wa_name", "true", accId);
+      const leadPushOnly = leadRepo.upsertFromIncoming({
+        accountId: accId,
+        jid: "628777009956@s.whatsapp.net",
+        phone: "628777009956",
+        pushName: "Siti Aminah",
+      });
+      const msgsOn = buildDeepSeekMessages(leadPushOnly, [], "Halo");
+      const sysOn = msgsOn.map((m) => String(m.content || "")).join("\n");
+      assert.equal(sysOn.includes("Nama Customer: Siti Aminah"), true);
+
+      await sendFollowUpToLead(
+        leadPushOnly,
+        0,
+        { id: "fu1", delayMinutes: 30, mode: "manual", message: "Halo Kak {nama} 😊 Masih ready kak!" },
+        { emit: () => {} },
+        { manual: true }
+      );
+      assert.equal(sent.length, 2);
+      assert.equal(sent[1].text, "Halo Kak Siti Aminah 😊 Masih ready kak!");
+    } finally {
+      setOutboundTestTransport(null);
+    }
+  });
+
+  it("differentiates catalog banner image vs real product photo (Foto Produk Asli) across extraction, intent detection, and fallback", async () => {
+    const { extractCatalogProductImages, isRealProductPhotoInquiry } = await import(
+      "../dist/llm/promptBuilder.js"
+    );
+    const { selectFallbackCatalogImages } = await import("../dist/llm/deepseek.js");
+
+    assert.equal(isRealProductPhotoInquiry("Ada foto"), true);
+    assert.equal(isRealProductPhotoInquiry("Minta foto asli produknya dong"), true);
+    assert.equal(isRealProductPhotoInquiry("Penampakannya kayak apa kak?"), true);
+    assert.equal(isRealProductPhotoInquiry("Cek harga kak"), false);
+    assert.equal(isRealProductPhotoInquiry("Minta foto katalognya"), false);
+
+    const mdDual = [
+      "# Pengetahuan Produk",
+      "### 1. Durian Kupas Super Montong",
+      "- **Status Stok**: Tersedia",
+      "- **Gambar Produk**: /api/media/katalog-banner.png",
+      "- **Foto Produk Asli**: /api/media/durian-asli-1.jpg",
+      "- **Foto Produk Asli**: /api/media/durian-asli-2.jpg",
+      "- **Varian**:",
+      "  - Paket 1 Cup | Harga Normal: Rp 127.000 | Stok: Tersedia",
+    ].join("\n");
+
+    const entries = extractCatalogProductImages(mdDual);
+    assert.equal(entries.length, 1);
+    assert.equal(entries[0].catalogImageUrl, "/api/media/katalog-banner.png");
+    assert.deepEqual(entries[0].realImageUrls, [
+      "/api/media/durian-asli-1.jpg",
+      "/api/media/durian-asli-2.jpg",
+    ]);
+
+    // 1. Price/catalog inquiry -> catalog banner (1 image)
+    const priceRes = selectFallbackCatalogImages({
+      productsMarkdown: mdDual,
+      userText: "Cek harga kak",
+      finalReply: "Ini harga paketnya Kak: Paket 1 Cup Rp 127.000",
+      alreadyQueuedCount: 0,
+      pausedOrEscalated: false,
+      recentMessages: [],
+    });
+    assert.equal(priceRes.length, 1);
+    assert.equal(priceRes[0].imageUrl, "/api/media/katalog-banner.png");
+
+    // 2. Real photo inquiry even AFTER catalog banner was already sent -> all real product photos
+    const realPhotoRes = selectFallbackCatalogImages({
+      productsMarkdown: mdDual,
+      userText: "Ada foto",
+      finalReply: "Ini foto produk aslinya ya Kak",
+      alreadyQueuedCount: 0,
+      pausedOrEscalated: false,
+      recentMessages: [
+        {
+          id: 1,
+          account_id: 1,
+          lead_id: 1,
+          wa_message_id: null,
+          sender_type: "bot",
+          content: "Ini harga paketnya",
+          media_type: "image",
+          media_url: "/api/media/katalog-banner.png",
+          media_mime: "image/png",
+          wa_ack: 0,
+          reaction: null,
+          quoted_wa_message_id: null,
+          quoted_sender: null,
+          quoted_content: null,
+          is_edited: 0,
+          is_deleted: 0,
+          created_at: "2026-12-18 09:00:00",
+        },
+      ],
+    });
+    assert.deepEqual(
+      realPhotoRes.map((r) => r.imageUrl),
+      ["/api/media/durian-asli-1.jpg", "/api/media/durian-asli-2.jpg"]
+    );
+
+    // 3. Backward-compat: product without Foto Produk Asli falls back to Gambar Produk (catalog)
+    const mdCatalogOnly = [
+      "### 1. Durian Kupas",
+      "- **Status Stok**: Tersedia",
+      "- **Gambar Produk**: /api/media/katalog-only.png",
+    ].join("\n");
+    const fallbackRes = selectFallbackCatalogImages({
+      productsMarkdown: mdCatalogOnly,
+      userText: "Ada foto",
+      finalReply: "Ini foto produknya Kak",
+      alreadyQueuedCount: 0,
+      pausedOrEscalated: false,
+      recentMessages: [],
+    });
+    assert.equal(fallbackRes.length, 1);
+    assert.equal(fallbackRes[0].imageUrl, "/api/media/katalog-only.png");
+  });
 });

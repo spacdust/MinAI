@@ -23,6 +23,7 @@ import {
   buildStaticSystemPrompt,
   extractCatalogProductImages,
   isCatalogOrPriceInquiry,
+  isRealProductPhotoInquiry,
   resolveCrmCatalogPromptOptions,
   type CatalogProductImageEntry,
 } from "./promptBuilder.js";
@@ -591,6 +592,7 @@ export function selectFallbackCatalogImages(params: {
     return [];
   }
   const hasExplicitCatalogWord =
+    isRealProductPhotoInquiry(params.userText) ||
     /\b(?:cek\s*harga|daftar\s*harga|price\s*list|pricelist|katalog|menu|brosur|gambar|foto|lihat\s+produk|harga|varian|paket)\b/i.test(
       params.userText
     );
@@ -598,7 +600,21 @@ export function selectFallbackCatalogImages(params: {
   if (!hasExplicitCatalogWord && !replyHasPriceOrCatalog) {
     return [];
   }
-  const catalogEntries = extractCatalogProductImages(params.productsMarkdown);
+  const wantsRealPhoto = isRealProductPhotoInquiry(params.userText);
+  const rawCatalogEntries = extractCatalogProductImages(params.productsMarkdown);
+  const catalogEntries: CatalogProductImageEntry[] = [];
+  for (const entry of rawCatalogEntries) {
+    if (wantsRealPhoto && entry.realImageUrls.length > 0) {
+      for (const realUrl of entry.realImageUrls) {
+        catalogEntries.push({ ...entry, imageUrl: realUrl });
+      }
+    } else {
+      catalogEntries.push({
+        ...entry,
+        imageUrl: entry.catalogImageUrl || entry.imageUrl,
+      });
+    }
+  }
   if (catalogEntries.length === 0) return [];
 
   const sentUrls = new Set(
@@ -1026,8 +1042,9 @@ export async function processCustomerMessage(
         pausedOrEscalated: toolPausedThisTurn,
         recentMessages,
       });
+      const distinctFallbackProducts = new Set(fallbackEntries.map((e) => e.name)).size;
       for (const entry of fallbackEntries) {
-        const useEntryCaption = fallbackEntries.length > 1 ? entry.summary : undefined;
+        const useEntryCaption = distinctFallbackProducts > 1 ? entry.summary : undefined;
         const loaded = loadPendingProductImage(entry.imageUrl, useEntryCaption);
         if (loaded.image) {
           pendingImages.push(loaded.image);
@@ -1273,7 +1290,7 @@ export async function generateCrmMessage(
       role: "system",
       content: [
         `=== TUGAS FOLLOW-UP CRM PASCA-ORDER (HARI KE-${dayNumber}) ===`,
-        `Nama Customer: ${contactName || "Kak"} (${phone})`,
+        `Nama Customer: ${contactName.trim() ? contactName.trim() : 'Belum diketahui (cukup sapa "Kak" tanpa nama)'} (${phone})`,
         `Ini adalah pesan CRM berkala hari ke-${dayNumber} setelah pembelian/interaksi terakhir.`,
         "Buat 1 pesan WhatsApp yang hangat, personal, singkat (1-3 kalimat), tidak terasa seperti spam robot/memaksa beli, dan ikuti arahan tahap ini.",
         guideline?.trim()

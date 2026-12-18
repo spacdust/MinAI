@@ -3,7 +3,18 @@ import path from "node:path";
 import type { Server as SocketIOServer } from "socket.io";
 import { evaluateLeadPolicy } from "../automation/policyGate.js";
 import { env } from "../config/env.js";
-import { accountRepo, automationLogRepo, crmRepo, labelRepo, leadRepo, messageRepo, settingsRepo, type Lead } from "../database/repositories.js";
+import {
+  accountRepo,
+  automationLogRepo,
+  crmRepo,
+  labelRepo,
+  leadRepo,
+  messageRepo,
+  orderRepo,
+  settingsRepo,
+  type Lead,
+} from "../database/repositories.js";
+import { renderCustomerGreetingTemplate } from "../database/repos/shared.js";
 import { generateFollowUpMessage } from "../llm/deepseek.js";
 import { logActivity } from "../utils/activityLogger.js";
 import { logger } from "../utils/logger.js";
@@ -113,8 +124,13 @@ export async function sendFollowUpToLead(
 ): Promise<Lead> {
   const accountId = freshLead.account_id ?? 1;
   const initialLastMsgAt = freshLead.last_message_at;
-  const customerName =
-    freshLead.custom_name?.trim() || freshLead.push_name?.trim() || "Kak";
+  const allowWaProfileName = settingsRepo.get("ai_greet_with_wa_name", accountId) === "true";
+  const latestOrder = orderRepo.findLatestForLead(freshLead.id, freshLead.phone, accountId);
+  const greetingName =
+    freshLead.custom_name?.trim() ||
+    latestOrder?.customer_name?.trim() ||
+    (allowWaProfileName ? freshLead.push_name?.trim() : "") ||
+    "";
   let text = "";
   let tokensUsed = 0;
 
@@ -129,15 +145,14 @@ export async function sendFollowUpToLead(
         "AI follow-up failed, using fallback"
       );
       const fallbackTpl = settingsRepo.get("followup_ai_fallback_message", accountId);
-      text = (
+      text = renderCustomerGreetingTemplate(
         fallbackTpl ||
-        "Halo Kak {nama} 😊 Ada yang masih ingin ditanyakan atau mau lanjut pesan?"
-      )
-        .replace(/\{nama\}/gi, customerName)
-        .trim();
+          "Halo Kak {nama} 😊 Ada yang masih ingin ditanyakan atau mau lanjut pesan?",
+        greetingName
+      );
     }
   } else {
-    text = rule.message.replace(/\{nama\}/gi, customerName).trim();
+    text = renderCustomerGreetingTemplate(rule.message, greetingName);
   }
 
   const imgUrl = rule.imageUrl?.trim();

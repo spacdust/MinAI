@@ -571,50 +571,136 @@ export function CrmCatalogPanel({
                     ))}
                   </div>
 
-                  {/* Product Image */}
-                  <div className="flex flex-wrap items-center gap-3">
-                    {prod.imageUrl ? (
-                      <div className="flex items-center gap-2">
-                        <img
-                          src={prod.imageUrl}
-                          alt={prod.name}
-                          className="h-12 w-12 rounded-lg border object-cover"
-                        />
-                        <Button
-                          type="button"
-                          size="sm"
-                          variant="ghost"
-                          className="h-7 px-2 text-xs text-destructive"
-                          onClick={() => updateProduct(prod.id, { imageUrl: undefined })}
-                        >
-                          <X className="h-3.5 w-3.5" /> Hapus Foto
-                        </Button>
-                      </div>
-                    ) : (
+                  {/* Product & Catalog Images */}
+                  <div className="flex flex-wrap items-center gap-4">
+                    <div className="flex items-center gap-2">
+                      {prod.imageUrl ? (
+                        <div className="flex items-center gap-2">
+                          <img
+                            src={prod.imageUrl}
+                            alt={`${prod.name} (Katalog)`}
+                            className="h-12 w-12 rounded-lg border object-cover"
+                          />
+                          <Button
+                            type="button"
+                            size="sm"
+                            variant="ghost"
+                            className="h-7 px-2 text-xs text-destructive"
+                            onClick={() => updateProduct(prod.id, { imageUrl: undefined })}
+                          >
+                            <X className="h-3.5 w-3.5" /> Hapus Katalog
+                          </Button>
+                        </div>
+                      ) : (
+                        <label className="inline-flex h-8 cursor-pointer items-center gap-1.5 rounded-lg border border-dashed border-input bg-background px-3 text-xs font-medium text-muted-foreground hover:bg-secondary/40 hover:text-foreground">
+                          {uploadingProductId === `${prod.id}:imageUrl` ? (
+                            <Loader2 className="h-3.5 w-3.5 animate-spin" />
+                          ) : (
+                            <ImagePlus className="h-3.5 w-3.5" />
+                          )}
+                          Unggah Gambar Katalog
+                          <input
+                            type="file"
+                            accept="image/*"
+                            className="hidden"
+                            onChange={async (e) => {
+                              const file = e.target.files?.[0];
+                              e.target.value = "";
+                              if (!file) return;
+                              setUploadingProductId(`${prod.id}:imageUrl`);
+                              try {
+                                const res = await api.uploadKnowledgeImage(file);
+                                updateProduct(prod.id, { imageUrl: res.imageUrl });
+                                toast({ type: "success", title: "Gambar katalog diunggah" });
+                              } catch (err) {
+                                toast({
+                                  type: "error",
+                                  title: "Gagal unggah gambar katalog",
+                                  description: err instanceof Error ? err.message : undefined,
+                                });
+                              } finally {
+                                setUploadingProductId(null);
+                              }
+                            }}
+                          />
+                        </label>
+                      )}
+                    </div>
+
+                    <div className="flex flex-wrap items-center gap-2">
+                      {(prod.realImageUrls && prod.realImageUrls.length > 0
+                        ? prod.realImageUrls
+                        : prod.realImageUrl
+                          ? [prod.realImageUrl]
+                          : []
+                      ).map((url, idx) => (
+                        <div key={`${prod.id}-crm-real-${idx}`} className="relative h-12 w-12">
+                          <img
+                            src={url}
+                            alt={`${prod.name} (Foto ${idx + 1})`}
+                            className="h-12 w-12 rounded-lg border object-cover"
+                          />
+                          <button
+                            type="button"
+                            title="Hapus foto ini"
+                            onClick={() => {
+                              const cur =
+                                prod.realImageUrls ??
+                                (prod.realImageUrl ? [prod.realImageUrl] : []);
+                              const next = cur.filter((u) => u !== url);
+                              updateProduct(prod.id, {
+                                realImageUrls: next,
+                                realImageUrl: next[0],
+                              });
+                            }}
+                            className="absolute -right-1 -top-1 rounded-full bg-black/75 p-0.5 text-white hover:bg-black"
+                          >
+                            <X className="h-3 w-3" />
+                          </button>
+                        </div>
+                      ))}
                       <label className="inline-flex h-8 cursor-pointer items-center gap-1.5 rounded-lg border border-dashed border-input bg-background px-3 text-xs font-medium text-muted-foreground hover:bg-secondary/40 hover:text-foreground">
-                        {uploadingProductId === prod.id ? (
+                        {uploadingProductId === `${prod.id}:realImageUrl` ? (
                           <Loader2 className="h-3.5 w-3.5 animate-spin" />
                         ) : (
                           <ImagePlus className="h-3.5 w-3.5" />
                         )}
-                        Unggah Foto Produk
+                        Tambah Foto Produk Asli
                         <input
                           type="file"
                           accept="image/*"
+                          multiple
                           className="hidden"
                           onChange={async (e) => {
-                            const file = e.target.files?.[0];
+                            const files = Array.from(e.target.files ?? []);
                             e.target.value = "";
-                            if (!file) return;
-                            setUploadingProductId(prod.id);
+                            if (files.length === 0) return;
+                            setUploadingProductId(`${prod.id}:realImageUrl`);
                             try {
-                              const res = await api.uploadKnowledgeImage(file);
-                              updateProduct(prod.id, { imageUrl: res.imageUrl });
-                              toast({ type: "success", title: "Foto produk diunggah" });
+                              const uploaded: string[] = [];
+                              for (const file of files) {
+                                const res = await api.uploadKnowledgeImage(file);
+                                if (res.imageUrl) uploaded.push(res.imageUrl);
+                              }
+                              const cur =
+                                prod.realImageUrls ??
+                                (prod.realImageUrl ? [prod.realImageUrl] : []);
+                              const next = [...cur];
+                              for (const u of uploaded) {
+                                if (!next.includes(u)) next.push(u);
+                              }
+                              updateProduct(prod.id, {
+                                realImageUrls: next,
+                                realImageUrl: next[0],
+                              });
+                              toast({
+                                type: "success",
+                                title: `${uploaded.length} foto produk asli diunggah`,
+                              });
                             } catch (err) {
                               toast({
                                 type: "error",
-                                title: "Gagal unggah foto",
+                                title: "Gagal unggah foto produk",
                                 description: err instanceof Error ? err.message : undefined,
                               });
                             } finally {
@@ -623,7 +709,7 @@ export function CrmCatalogPanel({
                           }}
                         />
                       </label>
-                    )}
+                    </div>
                   </div>
                 </CardContent>
               </Card>

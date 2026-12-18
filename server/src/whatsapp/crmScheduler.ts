@@ -3,7 +3,8 @@ import path from "node:path";
 import type { Server as SocketIOServer } from "socket.io";
 import { evaluateLeadPolicy } from "../automation/policyGate.js";
 import { env } from "../config/env.js";
-import { accountRepo, automationLogRepo, crmRepo, labelRepo, leadRepo, messageRepo, settingsRepo } from "../database/repositories.js";
+import { accountRepo, automationLogRepo, crmRepo, labelRepo, leadRepo, messageRepo, orderRepo, settingsRepo } from "../database/repositories.js";
+import { renderCustomerGreetingTemplate } from "../database/repos/shared.js";
 import { generateCrmMessage } from "../llm/deepseek.js";
 import { logActivity } from "../utils/activityLogger.js";
 import { logger } from "../utils/logger.js";
@@ -86,13 +87,28 @@ export async function sendCrmLayerToContact(
 
   const displayName =
     fresh.name?.trim() || linkedLead?.custom_name?.trim() || linkedLead?.push_name?.trim() || "Kak";
+  const allowWaProfileName = settingsRepo.get("ai_greet_with_wa_name", accountId) === "true";
+  const latestOrder = linkedLead
+    ? orderRepo.findLatestForLead(linkedLead.id, cleanPhone, accountId)
+    : undefined;
+  const crmRecordName = fresh.name?.trim() || "";
+  const isCrmNameFromPushOrPhone =
+    !crmRecordName ||
+    crmRecordName === cleanPhone ||
+    (linkedLead?.push_name?.trim() ? crmRecordName === linkedLead.push_name.trim() : false);
+  const greetingName =
+    linkedLead?.custom_name?.trim() ||
+    latestOrder?.customer_name?.trim() ||
+    (!isCrmNameFromPushOrPhone ? crmRecordName : "") ||
+    (allowWaProfileName ? linkedLead?.push_name?.trim() || crmRecordName : "") ||
+    "";
   let text = "";
   let tokensUsed = 0;
 
   if (rule.mode === "ai") {
     try {
       const generated = await generateCrmMessage(
-        displayName,
+        greetingName,
         cleanPhone,
         rule.delayDays,
         rule.message,
@@ -153,14 +169,13 @@ export async function sendCrmLayerToContact(
       }
       logger.warn({ aiErr, contactId: fresh.id, day: rule.delayDays }, "AI CRM message failed, using template fallback");
       const fallbackTpl = settingsRepo.get("crm_ai_fallback_message", accountId);
-      text = (
-        fallbackTpl || "Halo Kak {nama} 😊 Apa kabar? Ada yang bisa kami bantu hari ini?"
-      )
-        .replace(/\{nama\}/gi, displayName)
-        .trim();
+      text = renderCustomerGreetingTemplate(
+        fallbackTpl || "Halo Kak {nama} 😊 Apa kabar? Ada yang bisa kami bantu hari ini?",
+        greetingName
+      );
     }
   } else {
-    text = rule.message.replace(/\{nama\}/gi, displayName).trim();
+    text = renderCustomerGreetingTemplate(rule.message, greetingName);
   }
 
   const imgUrl = rule.imageUrl?.trim();

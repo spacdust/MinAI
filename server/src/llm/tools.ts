@@ -24,8 +24,14 @@ import {
 } from "../whatsapp/client.js";
 import { applyAutoLabelRules } from "../whatsapp/autoLabeler.js";
 import { maybeAutoSaveLeadContact } from "../whatsapp/contactSync.js";
+import { getKnowledge } from "../knowledge/loader.js";
 import { getMediaDir } from "../whatsapp/media.js";
 import { formatForWhatsApp, hasCorruptedLlmOutput } from "./deepseek.js";
+import {
+  extractCatalogProductImages,
+  isRealProductPhotoInquiry,
+  resolveCrmCatalogPromptOptions,
+} from "./promptBuilder.js";
 
 export const DEEPSEEK_TOOLS: ChatCompletionTool[] = [
   {
@@ -115,7 +121,7 @@ export const DEEPSEEK_TOOLS: ChatCompletionTool[] = [
     function: {
       name: "send_product_image",
       description:
-        "HANYA panggil tool ini jika pelanggan benar-benar menanyakan harga, cek harga, katalog, daftar produk, menu, varian, atau foto produk yang memiliki Gambar Produk (/api/media/...) di PRODUCT KNOWLEDGE — berlaku baik toko punya 1 produk maupun beberapa produk. Bila ada lebih dari 1 produk, panggil satu per satu per produk dan isi caption khusus produk tersebut. DILARANG keras memanggil tool ini jika pelanggan hanya menyapa santai, bercanda, atau bertanya di luar topik toko (seperti soal matematika atau tebak-tebakan).",
+        "HANYA panggil tool ini jika pelanggan benar-benar menanyakan harga, cek harga, katalog, daftar produk, menu, varian, atau foto/penampakan produk yang memiliki path gambar (/api/media/...) di PRODUCT KNOWLEDGE. Jika pelanggan meminta foto produk asli/penampakan/bentuknya, pilih path `Foto Produk Asli` (bukan gambar katalog); jika pelanggan menanyakan harga/katalog/pricelist, pilih path `Gambar Produk` (katalog). DILARANG keras memanggil tool ini jika pelanggan hanya menyapa santai, bercanda, atau bertanya di luar topik toko (seperti soal matematika atau tebak-tebakan).",
       parameters: {
         type: "object",
         properties: {
@@ -384,7 +390,8 @@ export async function executeToolCall(
       .filter((m) => m.sender_type === "customer");
     const lastCustomerText = recentCust[recentCust.length - 1]?.content ?? "";
     const hasProductAsk =
-      /\b(harga|pricelist|list|katalog|menu|varian|foto|gambar|produk|promo|diskon|paket|cup|box|ongkir|order|pesan|beli)\b/i.test(
+      isRealProductPhotoInquiry(lastCustomerText) ||
+      /\b(harga|pricelist|list|katalog|menu|varian|foto|gambar|produk|promo|diskon|paket|cup|box|ongkir|order|pesan|beli|penampakan|realpic)\b/i.test(
         lastCustomerText
       );
     const captionHasCatalogPrice = /(?:\brp\s*\d|\d+[.,]000|\bdaftar\s+(?:produk|harga)\b)/i.test(
@@ -401,7 +408,31 @@ export async function executeToolCall(
           "Pelanggan tidak sedang menanyakan harga, katalog, atau foto produk. Balas dengan teks biasa tanpa mengirim gambar.",
       });
     }
-    const loaded = loadPendingProductImage(String(args.image_url ?? ""), caption);
+    let resolvedRequestedUrl = String(args.image_url ?? "").trim();
+    const isCrm = crmRepo.isCrmLead(ctx.lead.id, ctx.lead.phone, accountId);
+    const crmContact = isCrm ? crmRepo.findForLead(ctx.lead.id, ctx.lead.phone, accountId) : undefined;
+    const catalogOpts = resolveCrmCatalogPromptOptions(accountId, isCrm, crmContact?.crm_step ?? 0);
+    const activeProductsMd = catalogOpts.useCustomProducts
+      ? catalogOpts.customProductsMarkdown ?? ""
+      : getKnowledge(accountId).products;
+    const catalogEntries = extractCatalogProductImages(activeProductsMd);
+    const wantsRealPhoto = isRealProductPhotoInquiry(lastCustomerText);
+    const matchedEntry = catalogEntries.find(
+      (e) =>
+        e.catalogImageUrl === resolvedRequestedUrl ||
+        e.realImageUrls.includes(resolvedRequestedUrl) ||
+        e.imageUrl === resolvedRequestedUrl
+    );
+    if (matchedEntry) {
+      if (wantsRealPhoto && matchedEntry.realImageUrls.length > 0) {
+        if (!matchedEntry.realImageUrls.includes(resolvedRequestedUrl)) {
+          resolvedRequestedUrl = matchedEntry.realImageUrls[0];
+        }
+      } else if (!wantsRealPhoto && matchedEntry.catalogImageUrl) {
+        resolvedRequestedUrl = matchedEntry.catalogImageUrl;
+      }
+    }
+    const loaded = loadPendingProductImage(resolvedRequestedUrl, caption);
     if (!loaded.image) {
       return JSON.stringify({ ok: false, error: loaded.error ?? "Gambar produk tidak tersedia" });
     }
@@ -413,6 +444,15 @@ export async function executeToolCall(
     if (ctx.pendingImages) {
       if (!ctx.pendingImages.some((img) => img.mediaUrl === mediaUrl)) {
         ctx.pendingImages.push(loaded.image);
+      }
+      if (wantsRealPhoto && matchedEntry && matchedEntry.realImageUrls.length > 1) {
+        for (const extraRealUrl of matchedEntry.realImageUrls) {
+          if (ctx.pendingImages.some((img) => img.mediaUrl === extraRealUrl)) continue;
+          const extraLoaded = loadPendingProductImage(extraRealUrl);
+          if (extraLoaded.image) {
+            ctx.pendingImages.push(extraLoaded.image);
+          }
+        }
       }
       logger.info({ leadId: ctx.lead.id, mediaUrl, hasCaption: Boolean(caption) }, "Queued product image for reply");
       return JSON.stringify({

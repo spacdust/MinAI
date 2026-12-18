@@ -165,6 +165,7 @@ export function KnowledgePage() {
   const [faqItems, setFaqItems] = useState<FaqItem[]>([]);
   const [adsItems, setAdsItems] = useState<AdCampaignItem[]>([]);
   const [autoUseCustomerPhone, setAutoUseCustomerPhone] = useState(true);
+  const [aiGreetWithWaName, setAiGreetWithWaName] = useState(false);
   const [autoHandoverOnOrder, setAutoHandoverOnOrder] = useState(true);
   const [autoEscalateUnknown, setAutoEscalateUnknown] = useState(true);
   const [autoEscalateNonText, setAutoEscalateNonText] = useState(true);
@@ -211,6 +212,7 @@ export function KnowledgePage() {
   useEffect(() => {
     const applySettings = (settings: Record<string, string>) => {
       setAutoUseCustomerPhone(settings.auto_use_customer_phone !== "false");
+      setAiGreetWithWaName(settings.ai_greet_with_wa_name === "true");
       setAutoHandoverOnOrder(settings.auto_handover_on_order !== "false");
       setAutoEscalateUnknown(settings.auto_escalate_unknown !== "false");
       setAutoEscalateNonText(settings.auto_escalate_non_text !== "false");
@@ -274,25 +276,48 @@ export function KnowledgePage() {
     };
   }, []);
 
-  const handleUploadProductImage = async (productId: string, file: File) => {
-    setUploadingProductId(productId);
+  const handleUploadProductImage = async (
+    productId: string,
+    files: File | File[],
+    field: "imageUrl" | "realImageUrl" = "imageUrl"
+  ) => {
+    const fileList = Array.isArray(files) ? files : [files];
+    if (fileList.length === 0) return;
+    const uploadKey = `${productId}:${field}`;
+    setUploadingProductId(uploadKey);
     try {
-      const res = await api.uploadKnowledgeImage(file);
+      const uploadedUrls: string[] = [];
+      for (const file of fileList) {
+        const res = await api.uploadKnowledgeImage(file);
+        if (res.imageUrl) uploadedUrls.push(res.imageUrl);
+      }
       setProductsData((prev) => ({
         ...prev,
-        products: prev.products.map((item) =>
-          item.id === productId ? { ...item, imageUrl: res.imageUrl } : item
-        ),
+        products: prev.products.map((item) => {
+          if (item.id !== productId) return item;
+          if (field === "realImageUrl") {
+            const existing = item.realImageUrls ?? (item.realImageUrl ? [item.realImageUrl] : []);
+            const merged = [...existing];
+            for (const url of uploadedUrls) {
+              if (!merged.includes(url)) merged.push(url);
+            }
+            return { ...item, realImageUrls: merged, realImageUrl: merged[0] ?? "" };
+          }
+          return { ...item, imageUrl: uploadedUrls[0] ?? item.imageUrl };
+        }),
       }));
       toast({
         type: "success",
-        title: "Gambar produk diunggah",
+        title:
+          field === "realImageUrl"
+            ? `${uploadedUrls.length} foto produk asli diunggah`
+            : "Gambar katalog diunggah",
         description: "Jangan lupa klik Simpan & Aktifkan untuk menyimpan perubahan.",
       });
     } catch (err) {
       toast({
         type: "error",
-        title: "Gagal unggah gambar produk",
+        title: "Gagal unggah gambar",
         description: err instanceof Error ? err.message : undefined,
       });
     } finally {
@@ -760,69 +785,157 @@ export function KnowledgePage() {
                         ) : null}
                       </div>
 
-                      <div className="space-y-1.5">
-                        <label className="text-xs font-medium">Gambar Produk (opsional)</label>
-                        <div className="flex flex-wrap items-center gap-3">
-                          {p.imageUrl ? (
-                            <div className="relative h-16 w-16 overflow-hidden rounded-md border border-border bg-background">
-                              <button
-                                type="button"
-                                title="Klik untuk memperbesar"
-                                onClick={() => setPreviewImageUrl(p.imageUrl ?? null)}
-                                className="block h-full w-full cursor-zoom-in"
-                              >
-                                <img
-                                  src={p.imageUrl}
-                                  alt={p.name || "Gambar produk"}
-                                  className="h-full w-full object-cover"
-                                />
-                              </button>
-                              <button
-                                type="button"
-                                title="Hapus gambar"
-                                onClick={() =>
-                                  setProductsData((prev) => ({
-                                    ...prev,
-                                    products: prev.products.map((item) =>
-                                      item.id === p.id ? { ...item, imageUrl: "" } : item
-                                    ),
-                                  }))
-                                }
-                                className="absolute right-0.5 top-0.5 rounded-full bg-black/65 p-0.5 text-white hover:bg-black"
-                              >
-                                <X className="h-3 w-3" />
-                              </button>
-                            </div>
-                          ) : null}
+                      <div className="grid grid-cols-1 gap-4 sm:grid-cols-2">
+                        <div className="space-y-1.5">
+                          <label className="text-xs font-medium">Gambar Katalog (opsional)</label>
+                          <div className="flex flex-wrap items-center gap-3">
+                            {p.imageUrl ? (
+                              <div className="relative h-16 w-16 overflow-hidden rounded-md border border-border bg-background">
+                                <button
+                                  type="button"
+                                  title="Klik untuk memperbesar"
+                                  onClick={() => setPreviewImageUrl(p.imageUrl ?? null)}
+                                  className="block h-full w-full cursor-zoom-in"
+                                >
+                                  <img
+                                    src={p.imageUrl}
+                                    alt={p.name || "Gambar katalog"}
+                                    className="h-full w-full object-cover"
+                                  />
+                                </button>
+                                <button
+                                  type="button"
+                                  title="Hapus gambar katalog"
+                                  onClick={() =>
+                                    setProductsData((prev) => ({
+                                      ...prev,
+                                      products: prev.products.map((item) =>
+                                        item.id === p.id ? { ...item, imageUrl: "" } : item
+                                      ),
+                                    }))
+                                  }
+                                  className="absolute right-0.5 top-0.5 rounded-full bg-black/65 p-0.5 text-white hover:bg-black"
+                                >
+                                  <X className="h-3 w-3" />
+                                </button>
+                              </div>
+                            ) : null}
 
-                          <label className="inline-flex cursor-pointer items-center gap-1.5 rounded-md border border-input bg-background px-3 py-1.5 text-xs font-medium hover:bg-accent">
-                            {uploadingProductId === p.id ? (
-                              <Loader2 className="h-3.5 w-3.5 animate-spin" />
-                            ) : (
-                              <ImagePlus className="h-3.5 w-3.5 text-muted-foreground" />
-                            )}
-                            <span>
-                              {uploadingProductId === p.id
-                                ? "Mengunggah..."
-                                : p.imageUrl
-                                  ? "Ganti Gambar"
-                                  : "Upload Gambar"}
-                            </span>
-                            <input
-                              type="file"
-                              accept="image/*"
-                              className="hidden"
-                              disabled={uploadingProductId === p.id}
-                              onChange={(e) => {
-                                const f = e.target.files?.[0];
-                                e.target.value = "";
-                                if (f) void handleUploadProductImage(p.id, f);
-                              }}
-                            />
+                            <label className="inline-flex cursor-pointer items-center gap-1.5 rounded-md border border-input bg-background px-3 py-1.5 text-xs font-medium hover:bg-accent">
+                              {uploadingProductId === `${p.id}:imageUrl` ? (
+                                <Loader2 className="h-3.5 w-3.5 animate-spin" />
+                              ) : (
+                                <ImagePlus className="h-3.5 w-3.5 text-muted-foreground" />
+                              )}
+                              <span>
+                                {uploadingProductId === `${p.id}:imageUrl`
+                                  ? "Mengunggah..."
+                                  : p.imageUrl
+                                    ? "Ganti Katalog"
+                                    : "Upload Katalog"}
+                              </span>
+                              <input
+                                type="file"
+                                accept="image/*"
+                                className="hidden"
+                                disabled={uploadingProductId === `${p.id}:imageUrl`}
+                                onChange={(e) => {
+                                  const f = e.target.files?.[0];
+                                  e.target.value = "";
+                                  if (f) void handleUploadProductImage(p.id, f, "imageUrl");
+                                }}
+                              />
+                            </label>
+                          </div>
+                          <p className="text-[11px] text-muted-foreground">
+                            Banner/poster pricelist — dikirim saat tanya harga atau katalog.
+                          </p>
+                        </div>
+
+                        <div className="space-y-1.5">
+                          <label className="text-xs font-medium">
+                            Gambar Produk Asli (bisa lebih dari 1)
                           </label>
-                          <span className="text-[11px] text-muted-foreground">
-                            Otomatis dikirim Bot AI saat pelanggan menanyakan katalog/foto produk.
-                          </span>
+                          <div className="flex flex-wrap items-center gap-2.5">
+                            {(p.realImageUrls && p.realImageUrls.length > 0
+                              ? p.realImageUrls
+                              : p.realImageUrl
+                                ? [p.realImageUrl]
+                                : []
+                            ).map((url, idx) => (
+                              <div
+                                key={`${p.id}-real-${idx}`}
+                                className="relative h-16 w-16 overflow-hidden rounded-md border border-border bg-background"
+                              >
+                                <button
+                                  type="button"
+                                  title="Klik untuk memperbesar"
+                                  onClick={() => setPreviewImageUrl(url)}
+                                  className="block h-full w-full cursor-zoom-in"
+                                >
+                                  <img
+                                    src={url}
+                                    alt={`${p.name || "Produk"} foto ${idx + 1}`}
+                                    className="h-full w-full object-cover"
+                                  />
+                                </button>
+                                <button
+                                  type="button"
+                                  title="Hapus foto ini"
+                                  onClick={() =>
+                                    setProductsData((prev) => ({
+                                      ...prev,
+                                      products: prev.products.map((item) => {
+                                        if (item.id !== p.id) return item;
+                                        const cur =
+                                          item.realImageUrls ??
+                                          (item.realImageUrl ? [item.realImageUrl] : []);
+                                        const next = cur.filter((u) => u !== url);
+                                        return {
+                                          ...item,
+                                          realImageUrls: next,
+                                          realImageUrl: next[0] ?? "",
+                                        };
+                                      }),
+                                    }))
+                                  }
+                                  className="absolute right-0.5 top-0.5 rounded-full bg-black/65 p-0.5 text-white hover:bg-black"
+                                >
+                                  <X className="h-3 w-3" />
+                                </button>
+                              </div>
+                            ))}
+
+                            <label className="inline-flex cursor-pointer items-center gap-1.5 rounded-md border border-input bg-background px-3 py-1.5 text-xs font-medium hover:bg-accent">
+                              {uploadingProductId === `${p.id}:realImageUrl` ? (
+                                <Loader2 className="h-3.5 w-3.5 animate-spin" />
+                              ) : (
+                                <ImagePlus className="h-3.5 w-3.5 text-muted-foreground" />
+                              )}
+                              <span>
+                                {uploadingProductId === `${p.id}:realImageUrl`
+                                  ? "Mengunggah..."
+                                  : "Tambah Foto Produk"}
+                              </span>
+                              <input
+                                type="file"
+                                accept="image/*"
+                                multiple
+                                className="hidden"
+                                disabled={uploadingProductId === `${p.id}:realImageUrl`}
+                                onChange={(e) => {
+                                  const files = Array.from(e.target.files ?? []);
+                                  e.target.value = "";
+                                  if (files.length > 0) {
+                                    void handleUploadProductImage(p.id, files, "realImageUrl");
+                                  }
+                                }}
+                              />
+                            </label>
+                          </div>
+                          <p className="text-[11px] text-muted-foreground">
+                            Bisa upload beberapa foto asli produk — dikirim saat pelanggan minta foto/penampakan produk.
+                          </p>
                         </div>
                       </div>
                     </div>
@@ -1078,6 +1191,28 @@ export function KnowledgePage() {
                               title: val
                                 ? "No. WA otomatis diambil dari nomor customer"
                                 : "Bot akan menanyakan No. WA di format order",
+                            });
+                          });
+                        }}
+                      />
+                    </div>
+                    <div className="flex items-center justify-between gap-3 rounded-md border border-border p-3">
+                      <div>
+                        <p className="text-sm font-medium">Sapa Pelanggan dengan Nama Profil WA</p>
+                        <p className="text-xs text-muted-foreground">
+                          Jika nonaktif (disarankan), sebelum pelanggan menyebutkan namanya sendiri di chat, bot &amp; Follow-Up/CRM hanya menyapa &quot;Kak&quot; tanpa nama profil WA.
+                        </p>
+                      </div>
+                      <Switch
+                        checked={aiGreetWithWaName}
+                        onCheckedChange={(val) => {
+                          setAiGreetWithWaName(val);
+                          void api.updateSettings({ ai_greet_with_wa_name: String(val) }).then(() => {
+                            toast({
+                              type: "info",
+                              title: val
+                                ? "Bot boleh menyapa dengan nama profil WA"
+                                : "Bot menyapa 'Kak' saja sebelum pelanggan beri nama",
                             });
                           });
                         }}

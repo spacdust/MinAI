@@ -124,6 +124,19 @@ export function syncCrmNameFromLead(lead: {
     .run(displayName, lead.id, lead.id, normalizedPhone, normalizedPhone);
 }
 
+export function renderCustomerGreetingTemplate(template: string, confirmedName: string): string {
+  const cleanName = confirmedName.trim();
+  if (cleanName) {
+    return template.replace(/\{nama\}/gi, cleanName).trim();
+  }
+  return template
+    .replace(/\b(kakak|kak)\s+\{nama\}/gi, "$1")
+    .replace(/\{nama\}/gi, "Kak")
+    .replace(/[ \t]{2,}/g, " ")
+    .replace(/\s+([,!.?])/g, "$1")
+    .trim();
+}
+
 export function buildSentAtCondition(
   dateRange: MetricsDateRange,
   startDate?: string,
