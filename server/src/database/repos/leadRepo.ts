@@ -458,9 +458,9 @@ export const leadRepo = {
     const leadAgg = db
       .prepare(
         `SELECT
-           SUM(CASE WHEN status != 'HISTORY_CHAT' THEN 1 ELSE 0 END) as totalLeads,
+           SUM(CASE WHEN status NOT IN ('HISTORY_CHAT', 'WHITELIST') THEN 1 ELSE 0 END) as totalLeads,
            SUM(CASE WHEN status IN ('ASKING', 'INTERESTED', 'CLOSING', 'ORDERED') THEN 1 ELSE 0 END) as prospectsCount,
-           SUM(CASE WHEN status != 'HISTORY_CHAT' AND (ad_title IS NOT NULL OR ad_source IS NOT NULL) THEN 1 ELSE 0 END) as fbLeadsTotal
+           SUM(CASE WHEN status NOT IN ('HISTORY_CHAT', 'WHITELIST') AND (ad_title IS NOT NULL OR ad_source IS NOT NULL) THEN 1 ELSE 0 END) as fbLeadsTotal
          FROM leads
          WHERE account_id = ? AND jid NOT LIKE '%@g.us' ${leadDateAnd}`
       )
@@ -469,10 +469,10 @@ export const leadRepo = {
     const liveAgg = db
       .prepare(
         `SELECT
-           SUM(CASE WHEN status != 'HISTORY_CHAT' AND date(created_at, ?) = date('now', ?) THEN 1 ELSE 0 END) as leadsToday,
+           SUM(CASE WHEN status NOT IN ('HISTORY_CHAT', 'WHITELIST') AND date(created_at, ?) = date('now', ?) THEN 1 ELSE 0 END) as leadsToday,
            SUM(CASE WHEN status = 'NEED_HUMAN' THEN 1 ELSE 0 END) as needHumanCount,
            SUM(CASE WHEN status = 'CRM_NEED_HUMAN' THEN 1 ELSE 0 END) as crmNeedHumanCount,
-           SUM(CASE WHEN is_paused = 1 THEN 1 ELSE 0 END) as pausedCount
+           SUM(CASE WHEN is_paused = 1 AND status NOT IN ('HISTORY_CHAT', 'WHITELIST') THEN 1 ELSE 0 END) as pausedCount
          FROM leads
          WHERE account_id = ? AND jid NOT LIKE '%@g.us'`
       )
@@ -484,7 +484,12 @@ export const leadRepo = {
            COUNT(*) as totalOrders,
            SUM(CASE WHEN status = 'CONFIRMED' THEN 1 ELSE 0 END) as confirmedOrders
          FROM orders
-         WHERE account_id = ? ${orderDateAnd}`
+         WHERE account_id = ?
+           AND NOT EXISTS (
+             SELECT 1 FROM leads l
+             WHERE l.id = orders.lead_id AND (l.status = 'WHITELIST' OR l.jid LIKE '%@g.us')
+           )
+           ${orderDateAnd}`
       )
       .get(accountId) as Record<string, number | null>;
 
@@ -492,7 +497,11 @@ export const leadRepo = {
       .prepare(
         `SELECT SUM(CASE WHEN date(created_at, ?) = date('now', ?) THEN 1 ELSE 0 END) as ordersToday
          FROM orders
-         WHERE account_id = ?`
+         WHERE account_id = ?
+           AND NOT EXISTS (
+             SELECT 1 FROM leads l
+             WHERE l.id = orders.lead_id AND (l.status = 'WHITELIST' OR l.jid LIKE '%@g.us')
+           )`
       )
       .get(sqlTz, sqlTz, accountId) as Record<string, number | null>;
 
@@ -503,7 +512,7 @@ export const leadRepo = {
            COUNT(*) as lead_count,
            SUM(CASE WHEN status = 'ORDERED' THEN 1 ELSE 0 END) as ordered_count
          FROM leads
-         WHERE account_id = ? AND jid NOT LIKE '%@g.us' AND status != 'HISTORY_CHAT' ${leadDateAnd}
+         WHERE account_id = ? AND jid NOT LIKE '%@g.us' AND status NOT IN ('HISTORY_CHAT', 'WHITELIST') ${leadDateAnd}
          GROUP BY COALESCE(ad_title, ad_source, 'Organik / Langsung')
          ORDER BY lead_count DESC
          LIMIT 6`
@@ -520,7 +529,7 @@ export const leadRepo = {
            SUM(CASE WHEN status = 'ORDERED' THEN 1 ELSE 0 END) as ordered,
            SUM(CASE WHEN status IN ('NEED_HUMAN', 'CRM_NEED_HUMAN') THEN 1 ELSE 0 END) as needHuman
          FROM leads
-         WHERE account_id = ? AND jid NOT LIKE '%@g.us' AND status != 'HISTORY_CHAT' ${leadDateAnd}`
+         WHERE account_id = ? AND jid NOT LIKE '%@g.us' AND status NOT IN ('HISTORY_CHAT', 'WHITELIST') ${leadDateAnd}`
       )
       .get(accountId) as Record<string, number | null>;
 
@@ -531,7 +540,7 @@ export const leadRepo = {
       .prepare(
         `SELECT date(created_at, ?) as day, COUNT(*) as cnt
          FROM leads
-         WHERE account_id = ? AND jid NOT LIKE '%@g.us' AND status != 'HISTORY_CHAT' AND ${trendLeadFilter}
+         WHERE account_id = ? AND jid NOT LIKE '%@g.us' AND status NOT IN ('HISTORY_CHAT', 'WHITELIST') AND ${trendLeadFilter}
          GROUP BY day`
       )
       .all(sqlTz, accountId) as Array<{ day: string; cnt: number }>;
@@ -539,7 +548,12 @@ export const leadRepo = {
       .prepare(
         `SELECT date(created_at, ?) as day, COUNT(*) as cnt
          FROM orders
-         WHERE account_id = ? AND ${trendOrderFilter}
+         WHERE account_id = ?
+           AND NOT EXISTS (
+             SELECT 1 FROM leads l
+             WHERE l.id = orders.lead_id AND (l.status = 'WHITELIST' OR l.jid LIKE '%@g.us')
+           )
+           AND ${trendOrderFilter}
          GROUP BY day`
       )
       .all(sqlTz, accountId) as Array<{ day: string; cnt: number }>;

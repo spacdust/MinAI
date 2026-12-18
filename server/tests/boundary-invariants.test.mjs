@@ -2675,4 +2675,58 @@ describe("MinAI Boundary & Invariant Test Suite (BUG-001 to BUG-056)", () => {
     assert.equal(fetchCalls.length, 1);
     assert.equal(fetchCalls[0].key.id, "msg-during-outage");
   });
+
+  it("excludes WHITELIST contacts and @g.us group chats from leadRepo.getStats() dashboard metrics", async () => {
+    const acc = accountRepo.create("Stats Exclusion Test");
+
+    // 1. Valid customer lead
+    leadRepo.upsertFromIncoming({
+      accountId: acc.id,
+      jid: "628777009991@s.whatsapp.net",
+      phone: "628777009991",
+      pushName: "Real Lead",
+      adSource: "FB Ads",
+      adTitle: "Promo Durian",
+      status: "NEW_LEAD",
+    });
+
+    // 2. WHITELIST personal contact (paused + has adSource) -> must NOT count
+    const wlLead = leadRepo.upsertFromIncoming({
+      accountId: acc.id,
+      jid: "628777009992@s.whatsapp.net",
+      phone: "628777009992",
+      pushName: "Personal Whitelist",
+      adSource: "Organik",
+      status: "WHITELIST",
+    });
+    leadRepo.setPaused(wlLead.id, true);
+
+    // 3. @g.us group chat -> must NOT count
+    const grpLead = leadRepo.upsertFromIncoming({
+      accountId: acc.id,
+      jid: "120363000000000111@g.us",
+      phone: "120363000000000111",
+      pushName: "Grup Kurir",
+      status: "WHITELIST",
+    });
+    leadRepo.setPaused(grpLead.id, true);
+
+    // 4. HISTORY_CHAT -> must NOT count
+    leadRepo.upsertFromIncoming({
+      accountId: acc.id,
+      jid: "628777009994@s.whatsapp.net",
+      phone: "628777009994",
+      pushName: "Old Archive",
+      status: "HISTORY_CHAT",
+    });
+
+    const statsToday = leadRepo.getStats(acc.id, "today");
+    assert.equal(statsToday.totalLeads, 1);
+    assert.equal(statsToday.leadsToday, 1);
+    assert.equal(statsToday.fbLeadsTotal, 1);
+    assert.equal(statsToday.pausedCount, 0);
+    assert.equal(statsToday.funnel.newLead, 1);
+    assert.equal(statsToday.campaigns.length, 1);
+    assert.equal(statsToday.campaigns[0].lead_count, 1);
+  });
 });

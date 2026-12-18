@@ -77,20 +77,31 @@ export function OverviewPage({
 
   const activeStats = filteredStats ?? stats;
 
-  const totalLeads = activeStats?.totalLeads ?? leads.length;
+  const nonExcludedLeads = useMemo(
+    () =>
+      leads.filter(
+        (l) =>
+          l.status !== "HISTORY_CHAT" &&
+          l.status !== "WHITELIST" &&
+          !l.jid.endsWith("@g.us")
+      ),
+    [leads]
+  );
+
+  const totalLeads = activeStats?.totalLeads ?? nonExcludedLeads.length;
   const prospectsCount =
     activeStats?.prospectsCount ??
-    leads.filter((l) => ["ASKING", "INTERESTED", "CLOSING", "ORDERED"].includes(l.status)).length;
+    nonExcludedLeads.filter((l) => ["ASKING", "INTERESTED", "CLOSING", "ORDERED"].includes(l.status)).length;
   const leadsToday = activeStats?.leadsToday ?? 0;
   const totalOrders = activeStats?.totalOrders ?? orders.length;
   const ordersToday = activeStats?.ordersToday ?? 0;
   const confirmedOrders = activeStats?.confirmedOrders ?? 0;
   const needHumanCs =
-    activeStats?.needHumanCount ?? leads.filter((l) => l.status === "NEED_HUMAN").length;
+    activeStats?.needHumanCount ?? nonExcludedLeads.filter((l) => l.status === "NEED_HUMAN").length;
   const needHumanCrm =
-    activeStats?.crmNeedHumanCount ?? leads.filter((l) => l.status === "CRM_NEED_HUMAN").length;
+    activeStats?.crmNeedHumanCount ?? nonExcludedLeads.filter((l) => l.status === "CRM_NEED_HUMAN").length;
   const needHuman = needHumanCs + needHumanCrm;
-  const pausedCount = activeStats?.pausedCount ?? leads.filter((l) => l.is_paused).length;
+  const pausedCount = activeStats?.pausedCount ?? nonExcludedLeads.filter((l) => l.is_paused).length;
   const conversionRate =
     totalLeads > 0 ? ((totalOrders / totalLeads) * 100).toFixed(1) : "0.0";
   const prospectRate =
@@ -112,7 +123,7 @@ export function OverviewPage({
         if (campaignSort === "conversion") return b.conversion - a.conversion || b.ordered_count - a.ordered_count;
         return b.lead_count - a.lead_count;
       });
-  }, [stats?.campaigns, campaignSort]);
+  }, [activeStats?.campaigns, campaignSort]);
 
   const maxCampaignLeads = useMemo(
     () => Math.max(1, ...campaigns.map((c) => c.lead_count)),
@@ -141,8 +152,8 @@ export function OverviewPage({
   );
 
   const activeLeadsPool = useMemo(
-    () => leads.filter((l) => l.status !== "HISTORY_CHAT" && Boolean(l.last_message_preview)),
-    [leads]
+    () => nonExcludedLeads.filter((l) => Boolean(l.last_message_preview)),
+    [nonExcludedLeads]
   );
 
   const recentCounts = useMemo(() => {
