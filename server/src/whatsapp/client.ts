@@ -352,6 +352,12 @@ export async function startWhatsApp(
         patch: false,
         snapshot: false,
       },
+      getMessage: async (key) => {
+        if (!key.id) return undefined;
+        const found = messageRepo.findByWaMessageId(key.id, accountId);
+        if (!found) return undefined;
+        return { conversation: found.content || "" };
+      },
     });
 
     rt.sock = socket;
@@ -548,6 +554,29 @@ export async function startWhatsApp(
               io.emit("chat:message_updated", { accountId, leadId: updated.lead_id, message: updated });
             }
           }
+          continue;
+        }
+
+        // Recover decrypted messages delivered via messages.update after initial CIPHERTEXT retry
+        if (
+          upd.message &&
+          !upd.message.protocolMessage &&
+          !upd.message.reactionMessage &&
+          item.key?.remoteJid &&
+          !messageRepo.findByWaMessageId(waMsgId, accountId)
+        ) {
+          await handleIncomingMessages(
+            [
+              {
+                key: item.key,
+                message: upd.message,
+                messageTimestamp: Math.floor(Date.now() / 1000),
+              } as WAMessage,
+            ],
+            io,
+            accountId,
+            "notify"
+          );
         }
 
         if (typeof upd.status === "number") {

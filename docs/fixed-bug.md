@@ -25,6 +25,18 @@ Setiap bug yang sudah diperbaiki wajib dicatat menggunakan format berikut:
 
 ## Daftar Bug Teratasi
 
+### [BUG-072] Pesan Masuk Pelanggan Baru Tidak Tersimpan di Inbox (`messages.update` Retry / Batch Abort / Tipe Pesan Katalog)
+- **Tanggal Ditemukan / Diperbaiki**: 2026-12-18
+- **Komponen**: `server/whatsapp/client`, `server/whatsapp/messageHandler`
+- **Tingkat Keparahan**: Critical
+- **Gejala (Symptom)**: Kontak baru (contoh live `6282136630919` / `BAHTIAR YAMAHA`) masuk ke `leads` dengan `push_name`, namun pesan masuk pertamanya dari pelanggan tidak tersimpan di tabel `messages` dan AI tidak membalas sampai admin membalas manual dari HP.
+- **Akar Masalah (Root Cause)**:
+  1. Ketika Baileys mengalami `CIPHERTEXT` / gagal dekripsi awal pada pesan pertama lalu menerima pesan terdekripsi lewat event `messages.update` (`upd.message`), handler `messages.update` di `client.ts` hanya memproses revoke/edit/ack dan mengabaikan pesan baru yang baru terdekripsi; `makeWASocket` juga belum mengonfigurasi `getMessage`.
+  2. Loop `for (const msg of messages)` di `handleIncomingMessages()` (`messageHandler.ts`) tidak memiliki blok `catch` per pesan serta `saveIncomingMedia()` tidak diisolasi `try/catch`, sehingga kegagalan pada satu pesan (atau unduh media) membatalkan sisa batch atau menyisakan lead tanpa pesan.
+  3. `parseIncomingMessage()` & `unwrapMessageContent()` belum menangani beberapa tipe pesan WhatsApp Business/interaktif (`orderMessage`, `productMessage`, `interactiveResponseMessage`, `contactsArrayMessage`, `pollCreationMessage`, `eventMessage`, `botInvokeMessage`).
+- **Perbaikan (Fix)**: Menambahkan pemulihan pesan baru di `messages.update` dan `getMessage` pada `makeWASocket` di `client.ts`, menambahkan `try/catch` per pesan dan isolasi error `saveIncomingMedia` di `messageHandler.ts`, memperluas `unwrapMessageContent()` & `parseIncomingMessage()`, serta menambahkan uji regresi di `boundary-invariants.test.mjs`.
+- **Status**: Resolved / Verified
+
 ### [BUG-071] Status `CRM Butuh Admin` (`CRM_NEED_HUMAN`) Tiba-Tiba Berubah Sendiri ke `Sudah Pesan` (`ORDERED`) Saat Admin Membalas
 - **Tanggal Ditemukan / Diperbaiki**: 2026-12-17
 - **Komponen**: `server/database/repos/leadRepo`, `server/whatsapp/messageHandler`, `server/api/routes/leadsOrdersRoutes`

@@ -90,6 +90,15 @@ function unwrapMessageContent(m: WAMessage["message"]): WAMessage["message"] {
   if (m.documentWithCaptionMessage?.message) {
     return unwrapMessageContent(m.documentWithCaptionMessage.message);
   }
+  if (m.editedMessage?.message) {
+    return unwrapMessageContent(m.editedMessage.message);
+  }
+  if (m.groupStatusMentionMessage?.message) {
+    return unwrapMessageContent(m.groupStatusMentionMessage.message);
+  }
+  if (m.botInvokeMessage?.message) {
+    return unwrapMessageContent(m.botInvokeMessage.message);
+  }
   return m;
 }
 
@@ -97,12 +106,36 @@ export function parseIncomingMessage(msg: WAMessage): ParsedIncomingMessage | nu
   const m = unwrapMessageContent(msg.message);
   if (!m) return null;
 
+  let interactiveFlowText = "";
+  const nativeParamsRaw = m.interactiveResponseMessage?.nativeFlowResponseMessage?.paramsJson;
+  if (nativeParamsRaw) {
+    try {
+      const parsedFlow = JSON.parse(nativeParamsRaw) as {
+        id?: string;
+        display_text?: string;
+        title?: string;
+      };
+      interactiveFlowText =
+        parsedFlow.display_text?.trim() || parsedFlow.title?.trim() || parsedFlow.id?.trim() || "";
+    } catch {
+      interactiveFlowText = "";
+    }
+  }
+
   const text = (
     m.conversation ??
     m.extendedTextMessage?.text ??
     m.buttonsResponseMessage?.selectedDisplayText ??
     m.listResponseMessage?.title ??
     m.templateButtonReplyMessage?.selectedDisplayText ??
+    m.interactiveResponseMessage?.body?.text ??
+    (interactiveFlowText || undefined) ??
+    m.interactiveMessage?.body?.text ??
+    m.interactiveMessage?.header?.title ??
+    m.templateMessage?.hydratedTemplate?.hydratedContentText ??
+    m.buttonsMessage?.contentText ??
+    m.listMessage?.description ??
+    m.listMessage?.title ??
     ""
   ).trim();
 
@@ -198,6 +231,42 @@ export function parseIncomingMessage(msg: WAMessage): ParsedIncomingMessage | nu
     const name = m.contactMessage.displayName ?? "Kontak";
     const contactText = `👤 Kontak: ${name}`;
     return { messageType: "contact", displayText: contactText, aiText: contactText };
+  }
+
+  if (m.contactsArrayMessage) {
+    const names = (m.contactsArrayMessage.contacts ?? [])
+      .map((c) => c.displayName?.trim())
+      .filter(Boolean)
+      .join(", ");
+    const contactText = names ? `👤 Kontak: ${names}` : "👤 Beberapa Kontak";
+    return { messageType: "contact", displayText: contactText, aiText: contactText };
+  }
+
+  if (m.orderMessage) {
+    const title = m.orderMessage.orderTitle?.trim() || "Pesanan Katalog WA";
+    const msgText = m.orderMessage.message?.trim() || "";
+    const count = m.orderMessage.itemCount ? ` (${m.orderMessage.itemCount} item)` : "";
+    const orderText = `🛒 ${title}${count}${msgText ? `: ${msgText}` : ""}`;
+    return { messageType: "text", displayText: orderText, aiText: orderText };
+  }
+
+  if (m.productMessage) {
+    const title = m.productMessage.product?.title?.trim() || "Produk Katalog";
+    const body = m.productMessage.body?.trim() || "";
+    const prodText = body ? `🛍️ ${title}: ${body}` : `🛍️ Tanya Produk: ${title}`;
+    return { messageType: "text", displayText: prodText, aiText: prodText };
+  }
+
+  const pollMsg =
+    m.pollCreationMessage ?? m.pollCreationMessageV2 ?? m.pollCreationMessageV3;
+  if (pollMsg?.name?.trim()) {
+    const pollText = `📊 Polling: ${pollMsg.name.trim()}`;
+    return { messageType: "text", displayText: pollText, aiText: pollText };
+  }
+
+  if (m.eventMessage?.name?.trim()) {
+    const eventText = `📅 Acara: ${m.eventMessage.name.trim()}`;
+    return { messageType: "text", displayText: eventText, aiText: eventText };
   }
 
   // Ignore internal protocol, context-only, or reaction messages
@@ -477,16 +546,23 @@ export async function handleIncomingMessages(
 
     try {
       let mediaUrl: string | null = null;
-    if (parsed.hasMedia) {
-      const unwrapped = unwrapMessageContent(msg.message);
-      const mediaMsg = unwrapped ? ({ ...msg, message: unwrapped } as WAMessage) : msg;
-      mediaUrl = await saveIncomingMedia(
-        mediaMsg,
-        getWaSocket(accountId),
-        parsed.mimeType,
-        parsed.fileName
-      );
-    }
+      if (parsed.hasMedia) {
+        try {
+          const unwrapped = unwrapMessageContent(msg.message);
+          const mediaMsg = unwrapped ? ({ ...msg, message: unwrapped } as WAMessage) : msg;
+          mediaUrl = await saveIncomingMedia(
+            mediaMsg,
+            getWaSocket(accountId),
+            parsed.mimeType,
+            parsed.fileName
+          );
+        } catch (mediaErr) {
+          logger.warn(
+            { err: mediaErr, accountId, jid, waMessageId },
+            "Failed to download incoming WA media, saving message without mediaUrl"
+          );
+        }
+      }
 
     if (msg.key.fromMe) {
       if (
@@ -783,6 +859,11 @@ export async function handleIncomingMessages(
       if (!isStaleAppend && !isWhitelisted) {
         debouncer.enqueue(jid, lead.id, parsed.aiText, accountId);
       }
+    } catch (msgErr) {
+      logger.error(
+        { err: msgErr, accountId, jid, waMessageId },
+        "Error processing incoming WA message (isolated per-message so batch continues)"
+      );
     } finally {
       if (dedupKey) {
         processingWaMessageIds.delete(dedupKey);

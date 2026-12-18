@@ -2528,4 +2528,77 @@ describe("MinAI Boundary & Invariant Test Suite (BUG-001 to BUG-056)", () => {
     assert.equal(fallbackRes.length, 1);
     assert.equal(fallbackRes[0].imageUrl, "/api/media/katalog-only.png");
   });
+
+  it("parses extended WA message types (order/product/interactive/poll/event/contactsArray) and isolates per-message batch errors ([BUG-072])", async () => {
+    const { parseIncomingMessage, handleIncomingMessages } = await import(
+      "../dist/whatsapp/messageHandler.js"
+    );
+
+    assert.equal(
+      parseIncomingMessage({
+        key: { remoteJid: "628111@s.whatsapp.net", id: "o1" },
+        message: { orderMessage: { orderTitle: "Order Durian", itemCount: 2, message: "2 Cup" } },
+      })?.displayText,
+      "🛒 Order Durian (2 item): 2 Cup"
+    );
+    assert.equal(
+      parseIncomingMessage({
+        key: { remoteJid: "628111@s.whatsapp.net", id: "p1" },
+        message: { productMessage: { product: { title: "Montong Super" }, body: "Ready?" } },
+      })?.displayText,
+      "🛍️ Montong Super: Ready?"
+    );
+    assert.equal(
+      parseIncomingMessage({
+        key: { remoteJid: "628111@s.whatsapp.net", id: "i1" },
+        message: {
+          interactiveResponseMessage: {
+            nativeFlowResponseMessage: { paramsJson: JSON.stringify({ display_text: "Paket 2 Cup" }) },
+          },
+        },
+      })?.displayText,
+      "Paket 2 Cup"
+    );
+    assert.equal(
+      parseIncomingMessage({
+        key: { remoteJid: "628111@s.whatsapp.net", id: "c1" },
+        message: { contactsArrayMessage: { contacts: [{ displayName: "Andi" }, { displayName: "Budi" }] } },
+      })?.displayText,
+      "👤 Kontak: Andi, Budi"
+    );
+    assert.equal(
+      parseIncomingMessage({
+        key: { remoteJid: "628111@s.whatsapp.net", id: "pl1" },
+        message: { pollCreationMessageV3: { name: "Pilih Paket" } },
+      })?.displayText,
+      "📊 Polling: Pilih Paket"
+    );
+
+    // Batch isolation: failing media download on msg1 must NOT drop msg1 or msg2
+    const acc = accountRepo.create("Batch Isolation Test");
+    await handleIncomingMessages(
+      [
+        {
+          key: { remoteJid: "628777009977@s.whatsapp.net", fromMe: false, id: "batch-img-1" },
+          pushName: "User Media",
+          message: { imageMessage: { caption: "Foto bukti", mimetype: "image/jpeg" } },
+        },
+        {
+          key: { remoteJid: "628777009978@s.whatsapp.net", fromMe: false, id: "batch-txt-2" },
+          pushName: "User Text",
+          message: { conversation: "Halo kak mau pesan" },
+        },
+      ],
+      { emit: () => {} },
+      acc.id,
+      "notify"
+    );
+
+    const l1 = leadRepo.findByPhone("628777009977", acc.id);
+    const l2 = leadRepo.findByPhone("628777009978", acc.id);
+    assert.ok(l1, "First lead must be saved even when media download fails");
+    assert.ok(l2, "Second lead in batch must be saved");
+    assert.equal(messageRepo.listByLeadId(l1.id, 10).length, 1);
+    assert.equal(messageRepo.listByLeadId(l2.id, 10).length, 1);
+  });
 });
