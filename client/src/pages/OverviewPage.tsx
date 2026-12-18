@@ -50,7 +50,7 @@ export function OverviewPage({
   const [hoveredCampaign, setHoveredCampaign] = useState<string | null>(null);
   const [selectedStage, setSelectedStage] = useState<LeadStatus | null>(null);
   const [recentFilter, setRecentFilter] = useState<RecentLeadFilter>("all");
-  const [dateRange, setDateRange] = useState<MetricsDateRange>("all");
+  const [dateRange, setDateRange] = useState<MetricsDateRange>("today");
   const [customRange, setCustomRange] = useState(defaultCustomDateRange);
   const [filteredStats, setFilteredStats] = useState<DashboardStats | null>(null);
 
