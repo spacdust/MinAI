@@ -211,15 +211,40 @@ export async function executeToolCall(
       });
     }
 
-    const order = orderRepo.create({
-      accountId,
-      leadId: ctx.lead.id,
-      customerName,
-      phone,
-      address,
-      itemsSummary,
-      notes,
-    });
+    const normField = (v: string): string =>
+      v.toLowerCase().replace(/[^a-z0-9\s]/g, " ").replace(/\s+/g, " ").trim();
+    const latest = orderRepo.findLatestForLead(ctx.lead.id, phone, accountId);
+    const latestMs = latest ? Date.parse(`${latest.created_at.replace(" ", "T")}Z`) : NaN;
+    const ageMs = Number.isFinite(latestMs) ? Date.now() - latestMs : Infinity;
+    const isDuplicatePending =
+      Boolean(latest) &&
+      latest!.status === "PENDING" &&
+      ageMs >= 0 &&
+      (ageMs < 5 * 60_000 ||
+        (ageMs < 30 * 60_000 && normField(latest!.address) === normField(address)));
+
+    let wasCreated = false;
+    let order = latest;
+    if (isDuplicatePending && latest) {
+      order =
+        orderRepo.update(latest.id, {
+          customerName,
+          address,
+          itemsSummary,
+          notes: notes || latest.notes,
+        }) ?? latest;
+    } else {
+      order = orderRepo.create({
+        accountId,
+        leadId: ctx.lead.id,
+        customerName,
+        phone,
+        address,
+        itemsSummary,
+        notes,
+      });
+      wasCreated = true;
+    }
 
     leadRepo.updateCustomName(ctx.lead.id, customerName);
     if (ctx.lead.status !== "WHITELIST") {
@@ -230,7 +255,9 @@ export async function executeToolCall(
     if (ctx.lead.status !== "WHITELIST") {
       await applyAutoLabelRules(ctx.lead.id, "on_status", { status: "CLOSING" });
     }
-    void maybeAutoForwardOrderToCourierGroup(accountId, order, ctx.lead, ctx.io);
+    if (wasCreated) {
+      void maybeAutoForwardOrderToCourierGroup(accountId, order, ctx.lead, ctx.io);
+    }
     void maybeAutoSaveLeadContact(ctx.lead.id, "on_order", {
       overrideName: customerName,
       io: ctx.io,
@@ -274,7 +301,7 @@ export async function executeToolCall(
     }
 
     const updatedLead = leadRepo.findById(ctx.lead.id);
-    ctx.io.emit("order:created", { accountId, order });
+    ctx.io.emit(wasCreated ? "order:created" : "order:updated", { accountId, order });
     ctx.io.emit("crm:updated", { accountId, source: "order" });
     if (updatedLead) {
       ctx.io.emit("lead:updated", {
@@ -283,17 +310,24 @@ export async function executeToolCall(
       });
     }
 
-    logger.info({ orderId: order.id, leadId: ctx.lead.id, autoHandoverOrder }, "Order saved via DeepSeek tool");
+    logger.info({ orderId: order.id, leadId: ctx.lead.id, autoHandoverOrder, deduplicated: !wasCreated }, "Order saved via DeepSeek tool");
     logActivity({
       accountId,
       actor: "bot",
       category: "order",
       action: "save_order",
-      summary: `Bot mencatat Order #${order.id} untuk ${customerName} (${itemsSummary})`,
+      summary: wasCreated
+        ? `Bot mencatat Order #${order.id} untuk ${customerName} (${itemsSummary})`
+        : `Bot memperbarui Order #${order.id} (deduplikasi form) untuk ${customerName} (${itemsSummary})`,
       target: phone,
       detail: autoHandoverOrder ? "Auto-handover ke admin" : undefined,
     });
-    return JSON.stringify({ ok: true, orderId: order.id, handedOverToAdmin: autoHandoverOrder });
+    return JSON.stringify({
+      ok: true,
+      orderId: order.id,
+      deduplicated: !wasCreated,
+      handedOverToAdmin: autoHandoverOrder,
+    });
   }
 
   if (toolName === "update_customer_name") {

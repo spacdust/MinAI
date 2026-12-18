@@ -25,6 +25,29 @@ Setiap bug yang sudah diperbaiki wajib dicatat menggunakan format berikut:
 
 ## Daftar Bug Teratasi
 
+### [BUG-075] Order Tercatat Ganda (2 Order) Saat Customer Mengisi Form Order Lalu AI Memanggil `save_order`
+- **Tanggal Ditemukan / Diperbaiki**: 2026-12-18
+- **Komponen**: `server/llm/tools`, `server/whatsapp/manualOrderParser`
+- **Tingkat Keparahan**: High
+- **Gejala (Symptom)**: Pada kasus live `628128981721` (`Saara Suaib`), 1 transaksi tercatat menjadi 2 order (`PENDING`) berselisih 7 detik: `2 Cup (197)` dan `Durian Kupas Super Montong - Paket 2 Cup (Rp 197.000)`.
+- **Akar Masalah (Root Cause)**:
+  1. Ketika customer mengirim form terisi, `processManualTextSignals()` (`manualOrderParser.ts`) langsung mencatat order pertama secara otomatis, lalu beberapa detik kemudian tool `save_order` (`tools.ts`) juga dipanggil oleh AI tanpa memeriksa order `PENDING` terbaru milik lead tersebut.
+  2. Format `items_summary` dan tanda baca `address` dari parser form vs AI berbeda (misalnya ada tambahan koma), sehingga perbandingan string persis gagal mendeteksi duplikat.
+- **Perbaikan (Fix)**: Menambahkan deduplikasi order `PENDING` terbaru (jendela 5 menit atau alamat ternormalisasi identik dalam 30 menit) di `executeToolCall("save_order")` (`tools.ts`) yang memperbarui order yang sudah ada (`order:updated`) alih-alih membuat baris baru, menyamakan normalisasi tanda baca di `manualOrderParser.ts`, serta menambahkan uji regresi di `server/tests/boundary-invariants.test.mjs`.
+- **Status**: Resolved / Verified
+
+### [BUG-074] Pesan Cepat Pelanggan Saat AI Sedang Memproses Balasan Tidak Terjawab / Terlewat
+- **Tanggal Ditemukan / Diperbaiki**: 2026-12-18
+- **Komponen**: `server/llm/deepseek`, `server/llm/promptBuilder`
+- **Tingkat Keparahan**: High
+- **Gejala (Symptom)**: Saat pelanggan mengirim dua pesan cepat berturut-turut (misalnya `Lihat Katalog untuk cek PROMO` lalu `Dari mana kak`), atau mengirim pesan kedua saat balasan AI pertama sedang diproses, pesan kedua tidak terjawab sehingga admin harus membalas manual.
+- **Akar Masalah (Root Cause)**:
+  1. `processCustomerMessage()` di `server/src/llm/deepseek.ts` belum memiliki antrean serial per-lead (`runSerializedForLead`), sehingga flush debouncer kedua bisa berjalan bersamaan sebelum balasan pertama selesai atau sebelum konteks terbaru terbentuk.
+  2. Ketika pesan kedua masuk sebelum balasan AI pertama selesai disimpan ke SQLite, `recentMessages` berakhir dengan pesan `bot`, sehingga `buildDeepSeekMessages()` di `server/src/llm/promptBuilder.ts` tidak menyertakan `latestText` sebagai giliran `user` terakhir.
+  3. Prompt sistem belum menegaskan bahwa seluruh pertanyaan pada pesan multi-baris harus tetap dijawab meskipun tool `send_product_image` dipanggil.
+- **Perbaikan (Fix)**: Menambahkan serialisasi per-lead `runSerializedForLead()` di `deepseek.ts`, memastikan `buildDeepSeekMessages()` selalu menempelkan `latestText` sebagai giliran `user` terakhir bila `recentMessages` berakhir dengan `assistant`, menambahkan aturan `ATURAN JAWAB SEMUA PERTANYAAN` di `promptBuilder.ts`, serta uji regresi di `server/tests/boundary-invariants.test.mjs`.
+- **Status**: Resolved / Verified
+
 ### [BUG-073] Tarik Ulang Chat / Catch-Up History (`fetchMessageHistory`) Gagal Mengambil Pesan Hilang pada Kontak `@lid` / Anchor Bot
 - **Tanggal Ditemukan / Diperbaiki**: 2026-12-18
 - **Komponen**: `server/whatsapp/client`, `server/database/repos/labelRepo`, `server/database/repos/historySyncRepo`

@@ -2374,6 +2374,7 @@ export function InboxPage({
                       }}
                       className={cn(
                         "max-w-[75%] rounded-2xl px-3.5 py-2 text-sm shadow-2xs transition-all duration-300",
+                        isEditingThis && "w-full max-w-[min(88%,620px)]",
                         isCustomer
                           ? "rounded-tl-xs border border-border bg-card text-foreground"
                           : m.sender_type === "bot"
@@ -2447,9 +2448,9 @@ export function InboxPage({
                             }
                           }}
                         >
-                          <input
-                            type="text"
+                          <textarea
                             autoFocus
+                            rows={Math.min(10, Math.max(3, editingMessage.content.split("\n").length + 1))}
                             value={editingMessage.content}
                             onChange={(e) =>
                               setEditingMessage((prev) =>
@@ -2457,26 +2458,36 @@ export function InboxPage({
                               )
                             }
                             onKeyDown={(e) => {
-                              if (e.key === "Escape") setEditingMessage(null);
+                              if (e.key === "Escape") {
+                                setEditingMessage(null);
+                              } else if (e.key === "Enter" && (e.ctrlKey || e.metaKey)) {
+                                e.preventDefault();
+                                (e.currentTarget.form as HTMLFormElement | null)?.requestSubmit();
+                              }
                             }}
-                            className="w-full rounded-md border border-white/25 bg-black/20 px-2.5 py-1 text-xs text-inherit outline-none focus:border-white/60"
+                            className="w-full min-h-[76px] max-h-[260px] resize-y rounded-md border border-white/25 bg-black/25 px-3 py-2 text-sm leading-relaxed text-inherit outline-none focus:border-white/60"
                           />
-                          <div className="flex justify-end gap-1.5">
-                            <button
-                              type="button"
-                              disabled={savingEdit}
-                              onClick={() => setEditingMessage(null)}
-                              className="rounded px-2 py-0.5 text-[11px] opacity-80 hover:bg-black/20"
-                            >
-                              Batal
-                            </button>
-                            <button
-                              type="submit"
-                              disabled={savingEdit || !editingMessage.content.trim()}
-                              className="rounded bg-white/20 px-2.5 py-0.5 text-[11px] font-medium hover:bg-white/30 disabled:opacity-50"
-                            >
-                              {savingEdit ? "Menyimpan..." : "Simpan"}
-                            </button>
+                          <div className="flex items-center justify-between gap-2">
+                            <span className="text-[10px] opacity-70">
+                              Ctrl+Enter simpan · Esc batal
+                            </span>
+                            <div className="flex justify-end gap-1.5">
+                              <button
+                                type="button"
+                                disabled={savingEdit}
+                                onClick={() => setEditingMessage(null)}
+                                className="rounded px-2.5 py-1 text-[11px] opacity-85 hover:bg-black/20"
+                              >
+                                Batal
+                              </button>
+                              <button
+                                type="submit"
+                                disabled={savingEdit || !editingMessage.content.trim()}
+                                className="rounded bg-white/20 px-3 py-1 text-[11px] font-medium hover:bg-white/30 disabled:opacity-50"
+                              >
+                                {savingEdit ? "Menyimpan..." : "Simpan"}
+                              </button>
+                            </div>
                           </div>
                         </form>
                       ) : (

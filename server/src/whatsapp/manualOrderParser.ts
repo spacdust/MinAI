@@ -95,15 +95,20 @@ export async function syncManualOrderAndNameFromText(opts: {
   const parsedOrder = extractManualOrderFromText(opts.text);
   if (!parsedOrder) return lead;
 
-  // Deduplicate if an identical order was already recorded recently (within 30 mins)
+  // Deduplicate if an identical/pending order was already recorded recently
+  const normField = (v: string): string =>
+    v.toLowerCase().replace(/[^a-z0-9\s]/g, " ").replace(/\s+/g, " ").trim();
   const latest = orderRepo.findLatestForLead(lead.id, lead.phone, opts.accountId);
   if (latest) {
-    const latestMs = Date.parse(`${latest.created_at}Z`);
-    const isRecent = Number.isFinite(latestMs) && Date.now() - latestMs < 30 * 60_000;
+    const latestMs = Date.parse(`${latest.created_at.replace(" ", "T")}Z`);
+    const ageMs = Number.isFinite(latestMs) ? Date.now() - latestMs : Infinity;
+    const isWithin30m = ageMs >= 0 && ageMs < 30 * 60_000;
+    const isWithin5mPending = latest.status === "PENDING" && ageMs >= 0 && ageMs < 5 * 60_000;
     if (
-      isRecent &&
-      latest.address.trim().toLowerCase() === parsedOrder.address.trim().toLowerCase() &&
-      latest.items_summary.trim().toLowerCase() === parsedOrder.itemsSummary.trim().toLowerCase()
+      isWithin5mPending ||
+      (isWithin30m &&
+        normField(latest.address) === normField(parsedOrder.address) &&
+        normField(latest.items_summary) === normField(parsedOrder.itemsSummary))
     ) {
       return lead;
     }

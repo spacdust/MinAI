@@ -2773,4 +2773,103 @@ describe("MinAI Boundary & Invariant Test Suite (BUG-001 to BUG-056)", () => {
     const msgs = messageRepo.listByLeadId(lead.id, 20);
     assert.equal(msgs.some((m) => m.wa_message_id === "ondemand-lid-msg-1"), true);
   });
+
+  it("preserves in-flight customer follow-up question as final user turn when prior bot reply finishes later", async () => {
+    const acc = accountRepo.create("Test In-Flight Turn Queue");
+    const phone = "628128981721";
+    const lead = leadRepo.upsertFromIncoming({
+      accountId: acc.id,
+      jid: `${phone}@s.whatsapp.net`,
+      phone,
+      pushName: "Saara Suaib",
+    });
+
+    // Simulate: customer msg 1 -> customer msg 2 arrived while AI #1 was in-flight -> AI #1 saved last
+    const m1 = messageRepo.create({
+      accountId: acc.id,
+      leadId: lead.id,
+      waMessageId: "inflight-c1",
+      senderType: "customer",
+      content: "Lihat Katalog untuk cek PROMO",
+    });
+    const m2 = messageRepo.create({
+      accountId: acc.id,
+      leadId: lead.id,
+      waMessageId: "inflight-c2",
+      senderType: "customer",
+      content: "Dari mana kak",
+    });
+    const b1 = messageRepo.create({
+      accountId: acc.id,
+      leadId: lead.id,
+      waMessageId: "inflight-b1",
+      senderType: "bot",
+      content: "Ini katalognya ya Kak",
+    });
+
+    const promptMod = await import("../dist/llm/promptBuilder.js");
+    const recent = [m1, m2, b1];
+    const llmMsgs = promptMod.buildDeepSeekMessages(lead, recent, "Dari mana kak");
+    const lastMsg = llmMsgs[llmMsgs.length - 1];
+    assert.equal(lastMsg.role, "user");
+    assert.equal(lastMsg.content, "Dari mana kak");
+    assert.ok(
+      String(llmMsgs[0].content).includes("ATURAN JAWAB SEMUA PERTANYAAN"),
+      "System prompt must instruct AI to answer all multi-line questions"
+    );
+  });
+
+  it("deduplicates save_order against recent manualOrderParser order from the same customer form", async () => {
+    const acc = accountRepo.create("Test Order Deduplication");
+    const phone = "628128981721";
+    const lead = leadRepo.upsertFromIncoming({
+      accountId: acc.id,
+      jid: `${phone}@s.whatsapp.net`,
+      phone,
+      pushName: "Saara Suaib",
+    });
+
+    const { syncManualOrderAndNameFromText } = await import("../dist/whatsapp/manualOrderParser.js");
+    const { executeToolCall } = await import("../dist/llm/tools.js");
+    const emitted = [];
+    const mockIo = { emit: (ev, payload) => emitted.push({ ev, payload }) };
+
+    const formText = [
+      "CS : Anin",
+      "Nama Pemesan : Saara",
+      "Pembayaran : Transfer",
+      "Jumlah Cup : 2 Cup (197)",
+      `No. Wa : ${phone}`,
+      "Alamat Lengkap : Jalan Palem Timur IX Blok CC 22 No 3 Pondok Pekayon Indah Bekasi Selatan 17148",
+    ].join("\n");
+
+    await syncManualOrderAndNameFromText({
+      accountId: acc.id,
+      lead,
+      text: formText,
+      actor: "customer",
+      io: mockIo,
+      detectOrder: true,
+    });
+    assert.equal(orderRepo.countForLead(lead.id), 1);
+
+    const toolResRaw = await executeToolCall(
+      "save_order",
+      JSON.stringify({
+        customer_name: "Saara",
+        phone,
+        address: "Jalan Palem Timur IX Blok CC 22 No 3 Pondok Pekayon Indah, Bekasi Selatan 17148",
+        items_summary: "Durian Kupas Super Montong - Paket 2 Cup (Rp 197.000)",
+        notes: "Pembayaran: Transfer. Free ongkir Jabodetabek.",
+      }),
+      { lead, io: mockIo }
+    );
+    const toolRes = JSON.parse(toolResRaw);
+    assert.equal(toolRes.ok, true);
+    assert.equal(toolRes.deduplicated, true);
+    assert.equal(orderRepo.countForLead(lead.id), 1, "Must NOT create a 2nd duplicate order for the same form");
+    const latest = orderRepo.findLatestForLead(lead.id, phone, acc.id);
+    assert.equal(latest?.items_summary, "Durian Kupas Super Montong - Paket 2 Cup (Rp 197.000)");
+    assert.equal(emitted.some((e) => e.ev === "order:updated"), true);
+  });
 });

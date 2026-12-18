@@ -171,6 +171,7 @@ export function buildStaticSystemPrompt(options?: {
       "  2) Jika pelanggan menanyakan **harga, cek harga, pricelist, katalog, daftar varian/menu**, gunakan path **`Gambar Produk`** (gambar katalog/poster) dengan caption berisi rincian harga/varian produk tersebut (jika `Gambar Produk` tidak ada, gunakan `Foto Produk Asli`).\n" +
       "  DILARANG mengirimkan daftar harga/katalog hanya sebagai teks biasa tanpa memanggil `send_product_image`. Sebaliknya, DILARANG keras memanggil `send_product_image` saat mengirim Form Data Order, konfirmasi pesanan, atau ketika pelanggan hanya menyapa, bercanda, flirting, atau bertanya hal di luar topik toko (seperti soal matematika/tebak-tebakan).",
     "- Jika ada lebih dari 1 produk yang memiliki `Gambar Produk`, panggil `send_product_image` satu per satu per produk (1 bubble = 1 gambar + caption produk tersebut saja), lalu di balasan akhir tulis hanya teks penutup singkat (info ongkir / ajakan order) tanpa mengulang daftar produk yang sudah dikirim di caption.",
+    "- ATURAN JAWAB SEMUA PERTANYAAN (WAJIB): Jika pelanggan mengirim beberapa pesan atau beberapa pertanyaan sekaligus dalam satu giliran (misalnya minta katalog/promo DAN bertanya lokasi pengiriman, stok, atau ongkir), kamu WAJIB menjawab SEMUA pertanyaannya dengan tuntas (termasuk pada teks penutup setelah `send_product_image`). Jangan pernah hanya mengirim katalog lalu melewatkan pertanyaan lainnya.",
     "- Jika pelanggan sudah memberikan Nama Pemesan, Jumlah/Paket, dan Alamat Lengkap (meski belum mengirim Share Lokasi), WAJIB langsung panggil tool `save_order` saat itu juga.",
     "",
     ...(useCustomCrmRules
@@ -396,6 +397,15 @@ export function buildDeepSeekMessages(
     } else {
       result.push({ role: "assistant", content: msg.content });
     }
+  }
+
+  // If a customer message arrived while a prior AI turn was in-flight, the prior bot reply
+  // may have a newer timestamp in DB than that customer message. Ensure latestText is still
+  // presented as the final unanswered user turn when recentMessages ends with assistant.
+  const trimmedLatest = latestText.trim();
+  const lastEntry = result[result.length - 1];
+  if (trimmedLatest && lastEntry && lastEntry.role === "assistant") {
+    result.push({ role: "user", content: trimmedLatest });
   }
 
   return result;

@@ -838,7 +838,30 @@ export async function testKnowledgeChat(
   };
 }
 
+const leadProcessingQueues = new Map<number, Promise<void>>();
+
+function runSerializedForLead(leadId: number, task: () => Promise<void>): Promise<void> {
+  const previous = leadProcessingQueues.get(leadId) ?? Promise.resolve();
+  const next = previous
+    .catch(() => {})
+    .then(task)
+    .finally(() => {
+      if (leadProcessingQueues.get(leadId) === next) {
+        leadProcessingQueues.delete(leadId);
+      }
+    });
+  leadProcessingQueues.set(leadId, next);
+  return next;
+}
+
 export async function processCustomerMessage(
+  payload: DebouncedPayload,
+  io: SocketIOServer
+): Promise<void> {
+  return runSerializedForLead(payload.leadId, () => processCustomerMessageImpl(payload, io));
+}
+
+async function processCustomerMessageImpl(
   payload: DebouncedPayload,
   io: SocketIOServer
 ): Promise<void> {
