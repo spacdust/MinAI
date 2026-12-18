@@ -44,6 +44,10 @@ export function hasPendingDebouncers(): boolean {
   return debouncer.hasAnyPending();
 }
 
+export function hasInFlightIncomingMessages(): boolean {
+  return processingWaMessageIds.size > 0;
+}
+
 export function hasRecentIncomingActivity(withinMs = 20_000): boolean {
   return lastIncomingActivityMs > 0 && Date.now() - lastIncomingActivityMs < withinMs;
 }
@@ -575,12 +579,17 @@ export async function handleIncomingMessages(
         try {
           const unwrapped = unwrapMessageContent(msg.message);
           const mediaMsg = unwrapped ? ({ ...msg, message: unwrapped } as WAMessage) : msg;
-          mediaUrl = await saveIncomingMedia(
-            mediaMsg,
-            getWaSocket(accountId),
-            parsed.mimeType,
-            parsed.fileName
-          );
+          mediaUrl = await Promise.race<string | null>([
+            saveIncomingMedia(
+              mediaMsg,
+              getWaSocket(accountId),
+              parsed.mimeType,
+              parsed.fileName
+            ),
+            new Promise<null>((_, reject) =>
+              setTimeout(() => reject(new Error("Media download timeout (12s)")), 12_000)
+            ),
+          ]);
         } catch (mediaErr) {
           logger.warn(
             { err: mediaErr, accountId, jid, waMessageId },
@@ -683,6 +692,11 @@ export async function handleIncomingMessages(
       status: isGroup ? "WHITELIST" : undefined,
       markUnread: true,
     });
+
+    if (!isGroup) {
+      if (jid.endsWith("@lid")) labelRepo.recordLeadLid(accountId, lead.id, jid);
+      if (altPnJid && altPnJid.endsWith("@lid")) labelRepo.recordLeadLid(accountId, lead.id, altPnJid);
+    }
 
     const resolvedDisplayText = await resolveMentionsInText(parsed.displayText, msg, accountId);
     const storedText =

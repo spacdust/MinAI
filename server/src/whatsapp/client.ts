@@ -1550,6 +1550,22 @@ function selectHistoryAnchorMessages(
   return anchors;
 }
 
+export function closeAllWaSocketsForShutdown(): void {
+  for (const rt of runtimes.values()) {
+    if (rt.reconnectTimer) {
+      clearTimeout(rt.reconnectTimer);
+      rt.reconnectTimer = null;
+    }
+    const sock = rt.sock;
+    rt.sock = null;
+    try {
+      sock?.end(undefined);
+    } catch {
+      // ignore
+    }
+  }
+}
+
 export async function syncLeadHistoryFromWa(
   accountId: number,
   leadId: number,

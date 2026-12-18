@@ -25,6 +25,18 @@ Setiap bug yang sudah diperbaiki wajib dicatat menggunakan format berikut:
 
 ## Daftar Bug Teratasi
 
+### [BUG-076] Gambar Masuk Hilang Saat Auto-Update Restart / Download Media Lambat & `@lid` Belum Tercatat di `lead_lids`
+- **Tanggal Ditemukan / Diperbaiki**: 2026-12-18
+- **Komponen**: `server/whatsapp/messageHandler`, `server/utils/autoUpdater`, `server/index`, `server/whatsapp/client`
+- **Tingkat Keparahan**: Critical
+- **Gejala (Symptom)**: Pada kasus live `Saara` (`628128981721`), pesan teks `"Dah ya Kak Anin"` (`08:29:34` UTC) masuk, namun foto bukti transfer QRIS yang dikirim beberapa detik sebelumnya bertepatan dengan `auto_update_restart` (`08:29:26` UTC) tidak tersimpan di Inbox.
+- **Akar Masalah (Root Cause)**:
+  1. `requestGracefulUpdateRestart()` di `autoUpdater.ts` belum menunggu `hasInFlightIncomingMessages()` (unduhan media & penyimpanan pesan yang sedang berjalan) dan `gracefulShutdown()` di `index.ts` langsung menutup `getDb()` sebelum menutup soket Baileys (`closeAllWaSocketsForShutdown()`), sehingga pesan yang baru tiba di WebSocket bisa gagal tersimpan saat proses restart.
+  2. `saveIncomingMedia()` belum memiliki timeout (12 detik) jika unduhan CDN WhatsApp lambat.
+  3. `handleIncomingMessages()` belum mencatat `@lid` dari `remoteJid` / `remoteJidAlt` ke tabel `lead_lids`.
+- **Perbaikan (Fix)**: Menambahkan `hasInFlightIncomingMessages()` + timeout 12 detik pada `saveIncomingMedia()` + pencatatan `lead_lids` di `messageHandler.ts`, guard `hasInFlightIncomingMessages()` di `autoUpdater.ts`, `closeAllWaSocketsForShutdown()` sebelum `getDb().close()` di `index.ts`, serta uji regresi di `server/tests/boundary-invariants.test.mjs`.
+- **Status**: Resolved / Verified
+
 ### [BUG-075] Order Tercatat Ganda (2 Order) Saat Customer Mengisi Form Order Lalu AI Memanggil `save_order`
 - **Tanggal Ditemukan / Diperbaiki**: 2026-12-18
 - **Komponen**: `server/llm/tools`, `server/whatsapp/manualOrderParser`

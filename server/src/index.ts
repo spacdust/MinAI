@@ -12,7 +12,12 @@ import { processCustomerMessage } from "./llm/deepseek.js";
 import { flushActivityLogs } from "./utils/activityLogger.js";
 import { startAutoUpdateLoop } from "./utils/autoUpdater.js";
 import { logger } from "./utils/logger.js";
-import { getAllWaStates, startAllWhatsApp, startWaLabelSyncLoop } from "./whatsapp/client.js";
+import {
+  closeAllWaSocketsForShutdown,
+  getAllWaStates,
+  startAllWhatsApp,
+  startWaLabelSyncLoop,
+} from "./whatsapp/client.js";
 import { startCrmScheduler } from "./whatsapp/crmScheduler.js";
 import { startFollowUpScheduler } from "./whatsapp/followUpScheduler.js";
 import { registerMessageProcessor } from "./whatsapp/messageHandler.js";
@@ -99,6 +104,11 @@ async function gracefulShutdown(signal: string, exitCode = 0): Promise<void> {
   logger.info({ signal, exitCode }, "Shutting down MinAI gracefully...");
   const forceTimer = setTimeout(() => process.exit(exitCode), 3000);
   forceTimer.unref();
+  try {
+    closeAllWaSocketsForShutdown();
+  } catch {
+    // ignore
+  }
   try {
     await flushActivityLogs();
   } catch {

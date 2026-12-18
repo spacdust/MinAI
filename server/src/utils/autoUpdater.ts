@@ -5,7 +5,11 @@ import { promisify } from "node:util";
 import { env } from "../config/env.js";
 import { settingsRepo } from "../database/repositories.js";
 import { createLlmClient, resolveLlmConfig } from "../llm/deepseek.js";
-import { hasPendingDebouncers, hasRecentIncomingActivity } from "../whatsapp/messageHandler.js";
+import {
+  hasInFlightIncomingMessages,
+  hasPendingDebouncers,
+  hasRecentIncomingActivity,
+} from "../whatsapp/messageHandler.js";
 import { hasActiveQueueTasks } from "../whatsapp/sendQueue.js";
 import { logActivity } from "./activityLogger.js";
 import { logger } from "./logger.js";
@@ -275,6 +279,7 @@ export async function requestGracefulUpdateRestart(
   while (
     (hasActiveQueueTasks() ||
       hasPendingDebouncers() ||
+      hasInFlightIncomingMessages() ||
       (trigger === "auto" && hasRecentIncomingActivity(20_000))) &&
     Date.now() < deadline
   ) {

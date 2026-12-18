@@ -2872,4 +2872,31 @@ describe("MinAI Boundary & Invariant Test Suite (BUG-001 to BUG-056)", () => {
     assert.equal(latest?.items_summary, "Durian Kupas Super Montong - Paket 2 Cup (Rp 197.000)");
     assert.equal(emitted.some((e) => e.ev === "order:updated"), true);
   });
+
+  it("records @lid from remoteJidAlt on incoming messages and exposes hasInFlightIncomingMessages", async () => {
+    const acc = accountRepo.create("Test LID Record on Incoming");
+    const phone = "628128981722";
+    const pnJid = `${phone}@s.whatsapp.net`;
+    const lidJid = "280092198621888@lid";
+    const emitted = [];
+    const mockIo = { emit: (ev, payload) => emitted.push({ ev, payload }) };
+
+    await msgHandlerMod.handleIncomingMessages(
+      [
+        {
+          key: { id: "incoming-lid-alt-1", remoteJid: pnJid, remoteJidAlt: lidJid, fromMe: false },
+          pushName: "LidAlt Tester",
+          message: { conversation: "Halo kak" },
+        },
+      ],
+      mockIo,
+      acc.id
+    );
+
+    const lead = leadRepo.findByPhone(phone, acc.id);
+    assert.ok(lead);
+    const lids = labelRepo.getLeadLids(acc.id, lead.id);
+    assert.equal(lids.includes(lidJid), true);
+    assert.equal(msgHandlerMod.hasInFlightIncomingMessages(), false);
+  });
 });
