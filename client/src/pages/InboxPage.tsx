@@ -27,6 +27,7 @@ import {
   PinOff,
   Play,
   Plus,
+  RefreshCw,
   Reply,
   Search,
   Send,
@@ -1992,6 +1993,34 @@ export function InboxPage({
                             <Pin className="h-3.5 w-3.5 text-muted-foreground" />
                           )}
                           {selectedLead.is_pinned ? "Lepas Sematan Chat" : "Sematkan Chat"}
+                        </button>
+                        <button
+                          type="button"
+                          onClick={() => {
+                            setMenuOpen(false);
+                            void api
+                              .syncLeadHistory(selectedLead.id)
+                              .then(() => {
+                                toast({
+                                  type: "success",
+                                  title: "Permintaan sinkronisasi chat dikirim ke HP Utama",
+                                  description:
+                                    "Pesan yang terlewat (jika tersedia di HP) akan masuk otomatis dalam beberapa detik.",
+                                });
+                              })
+                              .catch((err) => {
+                                toast({
+                                  type: "error",
+                                  title: "Gagal menarik chat dari HP",
+                                  description:
+                                    err instanceof Error ? err.message : undefined,
+                                });
+                              });
+                          }}
+                          className="flex w-full items-center gap-2 rounded-md px-2.5 py-1.5 text-left text-xs font-medium hover:bg-accent"
+                        >
+                          <RefreshCw className="h-3.5 w-3.5 text-muted-foreground" />
+                          Tarik Ulang Chat dari HP
                         </button>
                         <button
                           type="button"

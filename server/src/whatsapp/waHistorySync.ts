@@ -4,6 +4,7 @@ import {
   historySyncRepo,
   labelRepo,
   leadRepo,
+  messageRepo,
   settingsRepo,
   type HistorySyncContactInput,
   type HistorySyncMessageInput,
@@ -11,7 +12,7 @@ import {
 import { logActivity } from "../utils/activityLogger.js";
 import { logger } from "../utils/logger.js";
 import { extractPhoneFromJid, isPrivateUserJid } from "../utils/phone.js";
-import { extractQuotedContext, parseIncomingMessage } from "./messageHandler.js";
+import { extractQuotedContext, parseIncomingMessage, recoverRecentUnansweredLeads } from "./messageHandler.js";
 import { resyncWaLabels } from "./waLabels.js";
 import { type AccountRuntime, normalizeDeviceJid, resetHistorySyncState } from "./waRuntime.js";
 
@@ -92,6 +93,7 @@ export function registerWaHistorySyncHandlers(
       try {
         const resolved: HistorySyncContactInput[] = [];
         const liveCutoffMs = Date.now() - 10 * 60_000;
+        const lastChatSyncFetchMs = new Map<number, number>();
         for (const chat of chats) {
           if (!chat.id || !isPrivateUserJid(chat.id)) continue;
           const pnJid = (chat as { pnJid?: string }).pnJid ?? null;
@@ -105,6 +107,30 @@ export function registerWaHistorySyncHandlers(
           // Skip pre-creating HISTORY_CHAT for brand-new live chats so messages.upsert creates them as NEW_LEAD
           if (!existingLead && Number.isFinite(lastMsgMs) && lastMsgMs >= liveCutoffMs) {
             continue;
+          }
+          if (existingLead && Number.isFinite(lastMsgMs)) {
+            const dbLastMs = existingLead.last_message_at
+              ? Date.parse(`${existingLead.last_message_at.replace(" ", "T")}Z`)
+              : 0;
+            const lastFetched = lastChatSyncFetchMs.get(existingLead.id) ?? 0;
+            if (lastMsgMs - dbLastMs > 5_000 && Date.now() - lastFetched > 120_000) {
+              lastChatSyncFetchMs.set(existingLead.id, Date.now());
+              const recent = messageRepo.listByLeadId(existingLead.id, 5);
+              const anchor = [...recent].reverse().find((m) => Boolean(m.wa_message_id));
+              if (anchor?.wa_message_id) {
+                void socket
+                  .fetchMessageHistory(
+                    15,
+                    {
+                      remoteJid: existingLead.jid,
+                      fromMe: anchor.sender_type !== "customer",
+                      id: anchor.wa_message_id,
+                    },
+                    Date.now()
+                  )
+                  .catch(() => {});
+              }
+            }
           }
           resolved.push({
             jid: canonical.jid,
@@ -319,6 +345,22 @@ export function registerWaHistorySyncHandlers(
           chunkBytes,
           source: "history",
         });
+
+        if (result.messagesInserted > 0) {
+          const affectedPhones = Array.from(new Set(resolvedMessages.map((m) => m.phone))).slice(0, 20);
+          for (const ph of affectedPhones) {
+            const updatedLead = leadRepo.findByPhone(ph, accountId);
+            if (updatedLead) {
+              io.emit("lead:updated", {
+                accountId,
+                lead: { ...updatedLead, labels: labelRepo.getForLead(updatedLead.id) },
+              });
+            }
+          }
+          setTimeout(() => {
+            void recoverRecentUnansweredLeads(accountId, io, 15).catch(() => {});
+          }, 1500);
+        }
       } catch (err) {
         logger.warn({ err, accountId }, "Failed to ingest messaging-history.set chunk");
       }

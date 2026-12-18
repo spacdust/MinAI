@@ -2600,5 +2600,11 @@ describe("MinAI Boundary & Invariant Test Suite (BUG-001 to BUG-056)", () => {
     assert.ok(l2, "Second lead in batch must be saved");
     assert.equal(messageRepo.listByLeadId(l1.id, 10).length, 1);
     assert.equal(messageRepo.listByLeadId(l2.id, 10).length, 1);
+
+    const { hasPendingDebouncers, hasRecentIncomingActivity } = await import(
+      "../dist/whatsapp/messageHandler.js"
+    );
+    assert.equal(hasRecentIncomingActivity(20_000), true);
+    assert.equal(hasPendingDebouncers(), true);
   });
 });

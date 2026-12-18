@@ -5,6 +5,7 @@ import { promisify } from "node:util";
 import { env } from "../config/env.js";
 import { settingsRepo } from "../database/repositories.js";
 import { createLlmClient, resolveLlmConfig } from "../llm/deepseek.js";
+import { hasPendingDebouncers, hasRecentIncomingActivity } from "../whatsapp/messageHandler.js";
 import { hasActiveQueueTasks } from "../whatsapp/sendQueue.js";
 import { logActivity } from "./activityLogger.js";
 import { logger } from "./logger.js";
@@ -269,9 +270,14 @@ export async function requestGracefulUpdateRestart(
   if (isRestartingForUpdate) return false;
   isRestartingForUpdate = true;
 
-  // Wait up to 30s for any active WA/AI queue tasks to finish cleanly
+  // Wait up to 30s for any active WA/AI queue tasks, debouncers, or recent incoming chats to finish cleanly
   const deadline = Date.now() + 30_000;
-  while (hasActiveQueueTasks() && Date.now() < deadline) {
+  while (
+    (hasActiveQueueTasks() ||
+      hasPendingDebouncers() ||
+      (trigger === "auto" && hasRecentIncomingActivity(20_000))) &&
+    Date.now() < deadline
+  ) {
     await new Promise((r) => setTimeout(r, 1000));
   }
 

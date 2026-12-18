@@ -14,6 +14,7 @@ import {
   syncAssignChatLabel,
   syncCreateOrUpdateWaLabel,
   syncDeleteWaLabel,
+  syncLeadHistoryFromWa,
 } from "../../whatsapp/client.js";
 import {
   formatWhatsAppContactName,
@@ -274,6 +275,26 @@ export function registerLeadsOrdersRoutes(apiRouter: Router, io: SocketIOServer)
     res.json({ lead: updated });
   });
 
+  apiRouter.post("/leads/:id/sync-history", async (req, res) => {
+    const accountId = parseAccountId(req);
+    const leadId = Number(req.params.id);
+    const lead = leadRepo.findById(leadId);
+    if (!lead || (lead.account_id ?? 1) !== accountId) {
+      res.status(404).json({ error: "Lead tidak ditemukan" });
+      return;
+    }
+    const rawCount = Number((req.body as { count?: unknown })?.count ?? 25);
+    const count = Number.isFinite(rawCount) ? Math.min(50, Math.max(5, Math.floor(rawCount))) : 25;
+    try {
+      const result = await syncLeadHistoryFromWa(accountId, lead.id, count);
+      res.json(result);
+    } catch (err) {
+      res.status(400).json({
+        error: err instanceof Error ? err.message : "Gagal meminta sinkronisasi chat dari HP Utama",
+      });
+    }
+  });
+
   apiRouter.get("/leads/:id/profile", (req, res) => {
     const leadId = Number(req.params.id);
     const detail = leadRepo.getCustomerDetail(leadId);
@@ -311,6 +332,26 @@ export function registerLeadsOrdersRoutes(apiRouter: Router, io: SocketIOServer)
       target: updated.phone,
     });
     res.json({ lead: updated });
+  });
+
+  apiRouter.post("/leads/:id/sync-history", async (req, res) => {
+    const accountId = parseAccountId(req);
+    const leadId = Number(req.params.id);
+    const lead = leadRepo.findById(leadId);
+    if (!lead || (lead.account_id ?? 1) !== accountId) {
+      res.status(404).json({ error: "Lead tidak ditemukan" });
+      return;
+    }
+    const rawCount = Number((req.body as { count?: unknown })?.count ?? 25);
+    const count = Number.isFinite(rawCount) ? Math.min(50, Math.max(5, Math.floor(rawCount))) : 25;
+    try {
+      const result = await syncLeadHistoryFromWa(accountId, lead.id, count);
+      res.json(result);
+    } catch (err) {
+      res.status(400).json({
+        error: err instanceof Error ? err.message : "Gagal meminta sinkronisasi chat dari HP Utama",
+      });
+    }
   });
 
   apiRouter.post("/leads/:id/save-contact", async (req, res) => {
@@ -1228,6 +1269,26 @@ export function registerLeadsOrdersRoutes(apiRouter: Router, io: SocketIOServer)
     res.json({ lead: updated });
   });
 
+  apiRouter.post("/leads/:id/sync-history", async (req, res) => {
+    const accountId = parseAccountId(req);
+    const leadId = Number(req.params.id);
+    const lead = leadRepo.findById(leadId);
+    if (!lead || (lead.account_id ?? 1) !== accountId) {
+      res.status(404).json({ error: "Lead tidak ditemukan" });
+      return;
+    }
+    const rawCount = Number((req.body as { count?: unknown })?.count ?? 25);
+    const count = Number.isFinite(rawCount) ? Math.min(50, Math.max(5, Math.floor(rawCount))) : 25;
+    try {
+      const result = await syncLeadHistoryFromWa(accountId, lead.id, count);
+      res.json(result);
+    } catch (err) {
+      res.status(400).json({
+        error: err instanceof Error ? err.message : "Gagal meminta sinkronisasi chat dari HP Utama",
+      });
+    }
+  });
+
   apiRouter.post("/leads/:id/toggle-followup-pause", (req, res) => {
     const leadId = Number(req.params.id);
     const lead = leadRepo.findById(leadId);
@@ -1254,6 +1315,26 @@ export function registerLeadsOrdersRoutes(apiRouter: Router, io: SocketIOServer)
       return;
     }
     res.json({ lead: updated });
+  });
+
+  apiRouter.post("/leads/:id/sync-history", async (req, res) => {
+    const accountId = parseAccountId(req);
+    const leadId = Number(req.params.id);
+    const lead = leadRepo.findById(leadId);
+    if (!lead || (lead.account_id ?? 1) !== accountId) {
+      res.status(404).json({ error: "Lead tidak ditemukan" });
+      return;
+    }
+    const rawCount = Number((req.body as { count?: unknown })?.count ?? 25);
+    const count = Number.isFinite(rawCount) ? Math.min(50, Math.max(5, Math.floor(rawCount))) : 25;
+    try {
+      const result = await syncLeadHistoryFromWa(accountId, lead.id, count);
+      res.json(result);
+    } catch (err) {
+      res.status(400).json({
+        error: err instanceof Error ? err.message : "Gagal meminta sinkronisasi chat dari HP Utama",
+      });
+    }
   });
 
   apiRouter.get("/orders", (req, res) => {

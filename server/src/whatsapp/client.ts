@@ -409,7 +409,10 @@ export async function startWhatsApp(
 
         setTimeout(() => {
           if (rt.sock !== socket || rt.state.status !== "connected" || !ioRef) return;
-          void recoverRecentUnansweredLeads(accountId, ioRef, 10).catch((err) =>
+          void catchUpRecentLeadsHistory(accountId, socket).catch((err) =>
+            logger.warn({ err, accountId }, "Reconnect catch-up history sync failed")
+          );
+          void recoverRecentUnansweredLeads(accountId, ioRef, 15).catch((err) =>
             logger.warn({ err, accountId }, "Recover recent unanswered leads failed")
           );
         }, 4000);
@@ -1461,5 +1464,73 @@ export async function removeWhatsAppContact(
   }
   await rt.sock.removeContact(targetJid);
   return true;
+}
+
+export async function syncLeadHistoryFromWa(
+  accountId: number,
+  leadId: number,
+  count = 25
+): Promise<{ ok: boolean; requested: boolean }> {
+  const rt = getRuntime(accountId);
+  if (!rt.sock || rt.state.status !== "connected") {
+    throw new Error("WhatsApp belum terhubung");
+  }
+  const lead = leadRepo.findById(leadId);
+  if (!lead || (lead.account_id ?? 1) !== accountId) {
+    throw new Error("Kontak tidak ditemukan");
+  }
+  const recent = messageRepo.listByLeadId(lead.id, 15);
+  const anchorMsg = [...recent].reverse().find((m) => Boolean(m.wa_message_id));
+  const anchorKey = anchorMsg?.wa_message_id
+    ? {
+        remoteJid: lead.jid,
+        fromMe: anchorMsg.sender_type !== "customer",
+        id: anchorMsg.wa_message_id,
+      }
+    : {
+        remoteJid: lead.jid,
+        fromMe: false,
+        id: "0",
+      };
+  const safeCount = Math.min(50, Math.max(5, Math.floor(count)));
+  await rt.sock.fetchMessageHistory(safeCount, anchorKey, Date.now());
+  logActivity({
+    accountId,
+    actor: "admin",
+    category: "chat",
+    action: "sync_lead_history",
+    summary: `Meminta sinkronisasi ${safeCount} pesan terbaru dari HP Utama untuk ${lead.custom_name || lead.push_name || lead.phone}`,
+    target: lead.phone,
+  });
+  return { ok: true, requested: true };
+}
+
+async function catchUpRecentLeadsHistory(accountId: number, socket: WASocket): Promise<void> {
+  const rt = getRuntime(accountId);
+  if (rt.sock !== socket || rt.state.status !== "connected") return;
+  const recentLeads = leadRepo
+    .listAll(20, accountId)
+    .filter((l) => l.status !== "WHITELIST" && !l.jid.endsWith("@g.us"))
+    .slice(0, 5);
+  for (const l of recentLeads) {
+    if (rt.sock !== socket || rt.state.status !== "connected") break;
+    const msgs = messageRepo.listByLeadId(l.id, 5);
+    const anchor = [...msgs].reverse().find((m) => Boolean(m.wa_message_id));
+    if (!anchor?.wa_message_id) continue;
+    try {
+      await socket.fetchMessageHistory(
+        10,
+        {
+          remoteJid: l.jid,
+          fromMe: anchor.sender_type !== "customer",
+          id: anchor.wa_message_id,
+        },
+        Date.now()
+      );
+    } catch {
+      // ignore per-lead catch-up error
+    }
+    await new Promise((r) => setTimeout(r, 400));
+  }
 }
 

@@ -514,4 +514,30 @@ describe("MinAI HTTP API & Socket.IO Contract Suite", () => {
     });
     assert.equal(delMissing.status, 404);
   });
+
+  it("validates POST /api/leads/:id/sync-history (404 missing/cross-account & 400 when WA disconnected)", async () => {
+    const lead = leadRepo.upsertFromIncoming({
+      accountId: 1,
+      jid: "628882220555@s.whatsapp.net",
+      phone: "628882220555",
+      pushName: "Sync History Lead",
+    });
+
+    const missing = await fetch(`${baseUrl}/api/leads/999999/sync-history?accountId=1`, {
+      method: "POST",
+    });
+    assert.equal(missing.status, 404);
+
+    const crossAccount = await fetch(`${baseUrl}/api/leads/${lead.id}/sync-history?accountId=2`, {
+      method: "POST",
+    });
+    assert.equal(crossAccount.status, 404);
+
+    const disconnected = await fetch(`${baseUrl}/api/leads/${lead.id}/sync-history?accountId=1`, {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ count: 25 }),
+    });
+    assert.equal(disconnected.status, 400);
+  });
 });

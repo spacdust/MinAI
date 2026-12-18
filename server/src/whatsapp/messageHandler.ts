@@ -38,6 +38,15 @@ let customProcessor: DebouncedMessageProcessor | null = null;
 let ioRef: SocketIOServer | null = null;
 const processingWaMessageIds = new Set<string>();
 const recoveringLeadIds = new Set<number>();
+let lastIncomingActivityMs = 0;
+
+export function hasPendingDebouncers(): boolean {
+  return debouncer.hasAnyPending();
+}
+
+export function hasRecentIncomingActivity(withinMs = 20_000): boolean {
+  return lastIncomingActivityMs > 0 && Date.now() - lastIncomingActivityMs < withinMs;
+}
 
 export function registerMessageProcessor(processor: DebouncedMessageProcessor): void {
   customProcessor = processor;
@@ -433,6 +442,9 @@ export async function handleIncomingMessages(
   upsertType: "notify" | "append" = "notify"
 ): Promise<void> {
   ioRef = io;
+  if (messages.length > 0 && upsertType === "notify") {
+    lastIncomingActivityMs = Date.now();
+  }
 
   for (const msg of messages) {
     const rawJid = msg.key.remoteJid;
@@ -508,6 +520,19 @@ export async function handleIncomingMessages(
           { msgId: msg.key.id, rawKeys, hasMessage: Boolean(msg.message), stubType: msg.messageStubType },
           "Ignored unhandled WA message type"
         );
+        if (!msg.message && msg.key?.id && msg.key?.remoteJid) {
+          const sock = getWaSocket(accountId) as
+            | (ReturnType<typeof getWaSocket> & {
+                requestPlaceholderResend?: (
+                  key: WAMessage["key"],
+                  msgData?: Partial<WAMessage>
+                ) => Promise<unknown>;
+              })
+            | null;
+          if (sock?.requestPlaceholderResend) {
+            void sock.requestPlaceholderResend(msg.key, msg).catch(() => {});
+          }
+        }
         try {
           fs.writeFileSync(
             path.join(env.rootDir, "data", "last-ignored-msg.json"),

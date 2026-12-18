@@ -323,6 +323,11 @@ export const api = {
       method: "POST",
       body: JSON.stringify(typeof paused === "boolean" ? { paused } : {}),
     }),
+  syncLeadHistory: (leadId: number, count = 25) =>
+    requestJson<{ ok: boolean; requested: boolean }>(`/api/leads/${leadId}/sync-history`, {
+      method: "POST",
+      body: JSON.stringify({ accountId: activeAccountId, count }),
+    }),
   sendAdminReply: (leadId: number, content: string, replyToMessageId?: number | null) =>
     requestJson<{ ok: boolean; message: Message; lead: Lead }>(`/api/leads/${leadId}/reply`, {
       method: "POST",
