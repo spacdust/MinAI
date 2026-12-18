@@ -1440,12 +1440,6 @@ export function InboxPage({
                   onClick={() => {
                     setSelectedLeadId(lead.id);
                     setMobileShowChat(true);
-                    if (lead.is_unread) {
-                      void api
-                        .setLeadUnread(lead.id, false)
-                        .then((res) => onLeadUpdated(res.lead))
-                        .catch(() => {});
-                    }
                   }}
                   className={cn(
                     "flex w-full items-start gap-3 p-3 text-left transition-colors hover:bg-accent/60",
@@ -1987,6 +1981,20 @@ export function InboxPage({
                 >
                   <Search className="h-4 w-4" />
                 </Button>
+
+                {Boolean(selectedLead.is_unread) && (
+                  <Button
+                    type="button"
+                    variant="outline"
+                    size="sm"
+                    title="Tandai sudah dibaca (hilangkan notif hijau tanpa membalas)"
+                    onClick={() => void handleToggleUnread()}
+                    className="h-8 gap-1.5 border-emerald-500/40 bg-emerald-500/10 px-2.5 text-xs text-emerald-700 hover:bg-emerald-500/20 dark:text-emerald-400"
+                  >
+                    <MailOpen className="h-3.5 w-3.5" />
+                    <span className="hidden sm:inline">Sudah Dibaca</span>
+                  </Button>
+                )}
 
                 <div className="relative">
                   <Button
