@@ -50,6 +50,7 @@ interface SidebarProps {
   llmBalanceLow?: boolean;
   needHumanCount: number;
   crmNeedHumanCount?: number;
+  unreadCount?: number;
   darkMode: boolean;
   onToggleDarkMode: (enabled: boolean) => void;
   mobileOpen?: boolean;
@@ -101,6 +102,7 @@ export function Sidebar({
   llmBalanceLow = false,
   needHumanCount,
   crmNeedHumanCount = 0,
+  unreadCount = 0,
   darkMode,
   onToggleDarkMode,
   mobileOpen = false,
@@ -537,8 +539,16 @@ export function Sidebar({
                     <Icon className="h-4 w-4" />
                     {item.label}
                   </span>
-                  {item.id === "inbox" && (needHumanCount > 0 || crmNeedHumanCount > 0) && (
+                  {item.id === "inbox" && (unreadCount > 0 || needHumanCount > 0 || crmNeedHumanCount > 0) && (
                     <span className="flex items-center gap-1">
+                      {unreadCount > 0 && (
+                        <Badge
+                          className="h-5 border-transparent bg-emerald-600 px-1.5 text-[10px] text-white tabular-nums hover:bg-emerald-600/90"
+                          title={`Chat Belum Dibaca: ${unreadCount}`}
+                        >
+                          {unreadCount}
+                        </Badge>
+                      )}
                       {needHumanCount > 0 && (
                         <Badge
                           variant="destructive"

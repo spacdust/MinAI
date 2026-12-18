@@ -306,8 +306,8 @@ export function InboxPage({
     for (const l of leads) {
       if (!l.last_message_preview) continue;
       if (l.status === "HISTORY_CHAT") continue;
-      const needsReply = l.last_sender === "customer" || Boolean(l.is_unread);
-      if (!needsReply) continue;
+      const hasUnread = Boolean(l.is_unread);
+      if (!hasUnread) continue;
       if (l.jid.endsWith("@g.us")) {
         counts.groups = (counts.groups ?? 0) + 1;
         continue;
@@ -1429,7 +1429,7 @@ export function InboxPage({
               {filteredLeads.map((lead) => {
               const active = lead.id === selectedLeadId;
               const displayName = lead.custom_name || lead.push_name || lead.phone;
-              const waitingReply = lead.last_sender === "customer";
+              const isUnread = Boolean(lead.is_unread);
               const needHuman = lead.status === "NEED_HUMAN";
               const crmNeedHuman = lead.status === "CRM_NEED_HUMAN";
               const anyNeedHuman = needHuman || crmNeedHuman;
@@ -1490,9 +1490,9 @@ export function InboxPage({
                         ) : null}
                       </div>
                       <div className="flex shrink-0 items-center gap-1.5">
-                        {(Boolean(lead.is_unread) || waitingReply) && (
+                        {isUnread && (
                           <span
-                            title={lead.is_unread ? "Belum dibaca" : "Menunggu balasan"}
+                            title="Belum dibaca"
                             className="h-2.5 w-2.5 shrink-0 rounded-full bg-emerald-500"
                           />
                         )}
@@ -1501,7 +1501,7 @@ export function InboxPage({
                     <p
                       className={cn(
                         "mt-0.5 truncate text-xs",
-                        waitingReply || Boolean(lead.is_unread)
+                        isUnread
                           ? "font-medium text-foreground"
                           : "text-muted-foreground"
                       )}

@@ -709,6 +709,9 @@ function DashboardShell() {
     stats?.needHumanCount ?? leads.filter((l) => l.status === "NEED_HUMAN").length;
   const crmNeedHumanCount =
     stats?.crmNeedHumanCount ?? leads.filter((l) => l.status === "CRM_NEED_HUMAN").length;
+  const unreadCount = leads.filter(
+    (l) => Boolean(l.is_unread) && l.status !== "HISTORY_CHAT"
+  ).length;
 
   return (
     <div className="flex h-screen overflow-hidden bg-secondary/30 text-foreground">
@@ -731,6 +734,7 @@ function DashboardShell() {
         llmBalanceLow={llmBalanceLow}
         needHumanCount={needHumanCount}
         crmNeedHumanCount={crmNeedHumanCount}
+        unreadCount={unreadCount}
         darkMode={darkMode}
         onToggleDarkMode={setDarkMode}
       />
