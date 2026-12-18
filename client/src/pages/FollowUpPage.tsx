@@ -63,7 +63,7 @@ export function FollowUpPage({ onOpenInInbox }: { onOpenInInbox?: (leadId: numbe
   const { toast } = useToast();
   const [subTab, setSubTab] = useState<"dashboard" | "queue" | "layers" | "config">("dashboard");
   const [drawerLeadId, setDrawerLeadId] = useState<number | null>(null);
-  const [metricsRange, setMetricsRange] = useState<MetricsDateRange>("30d");
+  const [metricsRange, setMetricsRange] = useState<MetricsDateRange>("today");
   const [metricsStartDate, setMetricsStartDate] = useState(() => defaultCustomDateRange().startDate);
   const [metricsEndDate, setMetricsEndDate] = useState(() => defaultCustomDateRange().endDate);
   const [metrics, setMetrics] = useState<FollowUpMetrics | null>(null);

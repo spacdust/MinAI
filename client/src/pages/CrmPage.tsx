@@ -204,7 +204,7 @@ export function CrmPage({ onOpenInInbox }: { onOpenInInbox?: (leadId: number) =>
     "dashboard"
   );
   const [drawerLeadId, setDrawerLeadId] = useState<number | null>(null);
-  const [metricsRange, setMetricsRange] = useState<MetricsDateRange>("30d");
+  const [metricsRange, setMetricsRange] = useState<MetricsDateRange>("today");
   const [metricsStartDate, setMetricsStartDate] = useState(() => defaultCustomDateRange().startDate);
   const [metricsEndDate, setMetricsEndDate] = useState(() => defaultCustomDateRange().endDate);
   const [metrics, setMetrics] = useState<CrmMetrics | null>(null);
