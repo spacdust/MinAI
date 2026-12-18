@@ -1492,8 +1492,12 @@ export async function syncLeadHistoryFromWa(
         fromMe: false,
         id: "0",
       };
+  const anchorTsMs = anchorMsg?.created_at
+    ? Date.parse(`${anchorMsg.created_at.replace(" ", "T")}Z`)
+    : Date.now();
+  const safeAnchorTsMs = Number.isFinite(anchorTsMs) ? anchorTsMs : Date.now();
   const safeCount = Math.min(50, Math.max(5, Math.floor(count)));
-  await rt.sock.fetchMessageHistory(safeCount, anchorKey, Date.now());
+  await rt.sock.fetchMessageHistory(safeCount, anchorKey, safeAnchorTsMs);
   logActivity({
     accountId,
     actor: "admin",
@@ -1561,8 +1565,12 @@ async function catchUpRecentLeadsHistory(
           fromMe: false,
           id: "0",
         };
+    const anchorTsMs = anchor?.created_at
+      ? Date.parse(`${anchor.created_at.replace(" ", "T")}Z`)
+      : Date.now();
+    const safeAnchorTsMs = Number.isFinite(anchorTsMs) ? anchorTsMs : Date.now();
     try {
-      await socket.fetchMessageHistory(15, anchorKey, Date.now());
+      await socket.fetchMessageHistory(15, anchorKey, safeAnchorTsMs);
       requestedCount += 1;
     } catch {
       // ignore per-lead catch-up error

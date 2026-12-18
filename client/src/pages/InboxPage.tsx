@@ -456,9 +456,20 @@ export function InboxPage({
         setTypingStatus(null);
       }
     };
+    const onHistorySynced = (payload: { accountId?: number; messagesInserted?: number }) => {
+      if (payload.accountId !== undefined && payload.accountId !== getActiveAccountId()) return;
+      if (!selectedLeadId || !(payload.messagesInserted && payload.messagesInserted > 0)) return;
+      void api
+        .getLeadMessages(selectedLeadId)
+        .then((res) => {
+          if (!cancelled) setMessages(res.messages);
+        })
+        .catch(() => {});
+    };
     socket.on("connect", onReconnect);
     socket.on("data:cleared", onDataCleared);
     socket.on("chat:message_updated", onMessageUpdated);
+    socket.on("history:synced", onHistorySynced);
     socket.on("settings:updated", onSettingsUpdated);
     socket.on("chat:presence", onPresence);
     return () => {
@@ -466,6 +477,7 @@ export function InboxPage({
       socket.off("connect", onReconnect);
       socket.off("data:cleared", onDataCleared);
       socket.off("chat:message_updated", onMessageUpdated);
+      socket.off("history:synced", onHistorySynced);
       socket.off("settings:updated", onSettingsUpdated);
       socket.off("chat:presence", onPresence);
     };
