@@ -2607,4 +2607,72 @@ describe("MinAI Boundary & Invariant Test Suite (BUG-001 to BUG-056)", () => {
     assert.equal(hasRecentIncomingActivity(20_000), true);
     assert.equal(hasPendingDebouncers(), true);
   });
+
+  it("ingests embedded chat.messages from chats.upsert outage recovery without duplicating existing messages", async () => {
+    const { registerWaHistorySyncHandlers } = await import("../dist/whatsapp/waHistorySync.js");
+    const { EventEmitter } = await import("node:events");
+
+    const acc = accountRepo.create("Outage Recovery Test");
+    const existingLead = leadRepo.upsertFromIncoming({
+      accountId: acc.id,
+      jid: "628777009988@s.whatsapp.net",
+      phone: "628777009988",
+      pushName: "Outage User",
+    });
+    messageRepo.create({
+      accountId: acc.id,
+      leadId: existingLead.id,
+      waMessageId: "msg-before-outage",
+      senderType: "bot",
+      content: "Halo kak, ada yang bisa dibantu?",
+      createdAt: "2026-12-18 03:00:00",
+    });
+
+    const ev = new EventEmitter();
+    const fetchCalls = [];
+    const fakeSocket = {
+      ev,
+      fetchMessageHistory: async (count, key, ts) => {
+        fetchCalls.push({ count, key, ts });
+        return "pdo-1";
+      },
+    };
+    const fakeRt = {
+      sock: fakeSocket,
+      historySyncState: { active: false, isLatest: true, progress: 100, chunks: 0, totalBytes: 0, totalContacts: 0, totalMessages: 0, syncType: null },
+      historySyncIdleTimer: null,
+      pendingLabelAssocs: new Map(),
+      resyncSnapshotLabels: null,
+      resyncSnapshotActiveLabelCount: 0,
+    };
+
+    registerWaHistorySyncHandlers(fakeSocket, fakeRt, { emit: () => {} }, acc.id, {
+      toSqliteUtc: (ts) => (ts ? new Date(Number(ts) * 1000).toISOString().replace("T", " ").slice(0, 19) : null),
+      resolveCanonicalJidAndPhone: async (jid) => ({ jid, phone: jid.split("@")[0] }),
+      resolveContactInput: async () => null,
+    });
+
+    const outageMsgTs = Math.floor((Date.now() + 60_000) / 1000);
+    ev.emit("chats.upsert", [
+      {
+        id: existingLead.jid,
+        conversationTimestamp: outageMsgTs,
+        messages: [
+          {
+            message: {
+              key: { remoteJid: existingLead.jid, fromMe: false, id: "msg-during-outage" },
+              messageTimestamp: outageMsgTs,
+              message: { conversation: "Kak ini saya balas pas server mati" },
+            },
+          },
+        ],
+      },
+    ]);
+
+    await new Promise((r) => setTimeout(r, 50));
+    const allMsgs = messageRepo.listByLeadId(existingLead.id, 10);
+    assert.equal(allMsgs.some((m) => m.wa_message_id === "msg-during-outage"), true);
+    assert.equal(fetchCalls.length, 1);
+    assert.equal(fetchCalls[0].key.id, "msg-during-outage");
+  });
 });

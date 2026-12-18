@@ -539,5 +539,12 @@ describe("MinAI HTTP API & Socket.IO Contract Suite", () => {
       body: JSON.stringify({ count: 25 }),
     });
     assert.equal(disconnected.status, 400);
+
+    const recentDisconnected = await fetch(`${baseUrl}/api/leads/sync-recent-history?accountId=1`, {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ hours: 24, limit: 25 }),
+    });
+    assert.equal(recentDisconnected.status, 400);
   });
 });

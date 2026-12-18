@@ -1131,14 +1131,44 @@ export function InboxPage({
         )}
       >
         <div className="space-y-2 border-b border-border p-2.5">
-          <div className="relative">
-            <Search className="absolute left-2.5 top-2 h-4 w-4 text-muted-foreground" />
-            <Input
-              value={search}
-              onChange={(e) => setSearch(e.target.value)}
-              placeholder="Cari nama, nomor, atau isi pesan..."
-              className="h-8 pl-8 text-xs"
-            />
+          <div className="flex items-center gap-1.5">
+            <div className="relative flex-1">
+              <Search className="absolute left-2.5 top-2 h-4 w-4 text-muted-foreground" />
+              <Input
+                value={search}
+                onChange={(e) => setSearch(e.target.value)}
+                placeholder="Cari nama, nomor, atau isi pesan..."
+                className="h-8 pl-8 text-xs"
+              />
+            </div>
+            <Button
+              type="button"
+              variant="outline"
+              size="icon"
+              title="Sinkronkan chat terbaru (24 jam) dari HP Utama"
+              onClick={() => {
+                void api
+                  .syncRecentChats(24, 25)
+                  .then((res) => {
+                    toast({
+                      type: "success",
+                      title: `Sinkronisasi ${res.requestedCount} chat terbaru dimulai`,
+                      description:
+                        "Pesan yang terlewat dari HP Utama (24 jam terakhir) akan masuk otomatis.",
+                    });
+                  })
+                  .catch((err) => {
+                    toast({
+                      type: "error",
+                      title: "Gagal menyinkronkan chat",
+                      description: err instanceof Error ? err.message : undefined,
+                    });
+                  });
+              }}
+              className="h-8 w-8 shrink-0"
+            >
+              <RefreshCw className="h-3.5 w-3.5" />
+            </Button>
           </div>
           <div className="grid grid-cols-4 gap-1">
             {(

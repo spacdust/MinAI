@@ -1505,32 +1505,70 @@ export async function syncLeadHistoryFromWa(
   return { ok: true, requested: true };
 }
 
-async function catchUpRecentLeadsHistory(accountId: number, socket: WASocket): Promise<void> {
+export async function syncRecentAccountChatsFromWa(
+  accountId: number,
+  hours = 24,
+  limit = 25
+): Promise<{ ok: boolean; requestedCount: number }> {
   const rt = getRuntime(accountId);
-  if (rt.sock !== socket || rt.state.status !== "connected") return;
+  if (!rt.sock || rt.state.status !== "connected") {
+    throw new Error("WhatsApp belum terhubung");
+  }
+  const requestedCount = await catchUpRecentLeadsHistory(accountId, rt.sock, hours, limit);
+  logActivity({
+    accountId,
+    actor: "admin",
+    category: "chat",
+    action: "sync_recent_chats",
+    summary: `Sinkronisasi massal chat terbaru (${hours} jam): ${requestedCount} kontak diminta ke HP Utama`,
+  });
+  return { ok: true, requestedCount };
+}
+
+async function catchUpRecentLeadsHistory(
+  accountId: number,
+  socket: WASocket,
+  hours = 24,
+  limit = 25
+): Promise<number> {
+  const rt = getRuntime(accountId);
+  if (rt.sock !== socket || rt.state.status !== "connected") return 0;
+  const cutoffMs = Date.now() - Math.max(1, hours) * 3600_000;
   const recentLeads = leadRepo
-    .listAll(20, accountId)
-    .filter((l) => l.status !== "WHITELIST" && !l.jid.endsWith("@g.us"))
-    .slice(0, 5);
+    .listAll(Math.max(limit * 2, 50), accountId)
+    .filter((l) => {
+      if (l.status === "WHITELIST" || l.jid.endsWith("@g.us")) return false;
+      const tsStr = l.last_message_at || l.created_at;
+      if (!tsStr) return false;
+      const ms = Date.parse(`${tsStr.replace(" ", "T")}Z`);
+      return Number.isFinite(ms) && ms >= cutoffMs;
+    })
+    .slice(0, limit);
+
+  let requestedCount = 0;
   for (const l of recentLeads) {
     if (rt.sock !== socket || rt.state.status !== "connected") break;
-    const msgs = messageRepo.listByLeadId(l.id, 5);
+    const msgs = messageRepo.listByLeadId(l.id, 10);
     const anchor = [...msgs].reverse().find((m) => Boolean(m.wa_message_id));
-    if (!anchor?.wa_message_id) continue;
-    try {
-      await socket.fetchMessageHistory(
-        10,
-        {
+    const anchorKey = anchor?.wa_message_id
+      ? {
           remoteJid: l.jid,
           fromMe: anchor.sender_type !== "customer",
           id: anchor.wa_message_id,
-        },
-        Date.now()
-      );
+        }
+      : {
+          remoteJid: l.jid,
+          fromMe: false,
+          id: "0",
+        };
+    try {
+      await socket.fetchMessageHistory(15, anchorKey, Date.now());
+      requestedCount += 1;
     } catch {
       // ignore per-lead catch-up error
     }
-    await new Promise((r) => setTimeout(r, 400));
+    await new Promise((r) => setTimeout(r, 300));
   }
+  return requestedCount;
 }
 

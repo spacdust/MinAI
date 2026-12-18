@@ -328,6 +328,11 @@ export const api = {
       method: "POST",
       body: JSON.stringify({ accountId: activeAccountId, count }),
     }),
+  syncRecentChats: (hours = 24, limit = 25) =>
+    requestJson<{ ok: boolean; requestedCount: number }>("/api/leads/sync-recent-history", {
+      method: "POST",
+      body: JSON.stringify({ accountId: activeAccountId, hours, limit }),
+    }),
   sendAdminReply: (leadId: number, content: string, replyToMessageId?: number | null) =>
     requestJson<{ ok: boolean; message: Message; lead: Lead }>(`/api/leads/${leadId}/reply`, {
       method: "POST",

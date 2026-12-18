@@ -15,6 +15,7 @@ import {
   syncCreateOrUpdateWaLabel,
   syncDeleteWaLabel,
   syncLeadHistoryFromWa,
+  syncRecentAccountChatsFromWa,
 } from "../../whatsapp/client.js";
 import {
   formatWhatsAppContactName,
@@ -275,6 +276,22 @@ export function registerLeadsOrdersRoutes(apiRouter: Router, io: SocketIOServer)
     res.json({ lead: updated });
   });
 
+  apiRouter.post("/leads/sync-recent-history", async (req, res) => {
+    const accountId = parseAccountId(req);
+    const rawHours = Number((req.body as { hours?: unknown })?.hours ?? 24);
+    const rawLimit = Number((req.body as { limit?: unknown })?.limit ?? 25);
+    const hours = Number.isFinite(rawHours) ? Math.min(168, Math.max(1, Math.floor(rawHours))) : 24;
+    const limit = Number.isFinite(rawLimit) ? Math.min(50, Math.max(1, Math.floor(rawLimit))) : 25;
+    try {
+      const result = await syncRecentAccountChatsFromWa(accountId, hours, limit);
+      res.json(result);
+    } catch (err) {
+      res.status(400).json({
+        error: err instanceof Error ? err.message : "Gagal menyinkronkan chat terbaru dari HP Utama",
+      });
+    }
+  });
+
   apiRouter.post("/leads/:id/sync-history", async (req, res) => {
     const accountId = parseAccountId(req);
     const leadId = Number(req.params.id);
@@ -332,6 +349,22 @@ export function registerLeadsOrdersRoutes(apiRouter: Router, io: SocketIOServer)
       target: updated.phone,
     });
     res.json({ lead: updated });
+  });
+
+  apiRouter.post("/leads/sync-recent-history", async (req, res) => {
+    const accountId = parseAccountId(req);
+    const rawHours = Number((req.body as { hours?: unknown })?.hours ?? 24);
+    const rawLimit = Number((req.body as { limit?: unknown })?.limit ?? 25);
+    const hours = Number.isFinite(rawHours) ? Math.min(168, Math.max(1, Math.floor(rawHours))) : 24;
+    const limit = Number.isFinite(rawLimit) ? Math.min(50, Math.max(1, Math.floor(rawLimit))) : 25;
+    try {
+      const result = await syncRecentAccountChatsFromWa(accountId, hours, limit);
+      res.json(result);
+    } catch (err) {
+      res.status(400).json({
+        error: err instanceof Error ? err.message : "Gagal menyinkronkan chat terbaru dari HP Utama",
+      });
+    }
   });
 
   apiRouter.post("/leads/:id/sync-history", async (req, res) => {
@@ -1269,6 +1302,22 @@ export function registerLeadsOrdersRoutes(apiRouter: Router, io: SocketIOServer)
     res.json({ lead: updated });
   });
 
+  apiRouter.post("/leads/sync-recent-history", async (req, res) => {
+    const accountId = parseAccountId(req);
+    const rawHours = Number((req.body as { hours?: unknown })?.hours ?? 24);
+    const rawLimit = Number((req.body as { limit?: unknown })?.limit ?? 25);
+    const hours = Number.isFinite(rawHours) ? Math.min(168, Math.max(1, Math.floor(rawHours))) : 24;
+    const limit = Number.isFinite(rawLimit) ? Math.min(50, Math.max(1, Math.floor(rawLimit))) : 25;
+    try {
+      const result = await syncRecentAccountChatsFromWa(accountId, hours, limit);
+      res.json(result);
+    } catch (err) {
+      res.status(400).json({
+        error: err instanceof Error ? err.message : "Gagal menyinkronkan chat terbaru dari HP Utama",
+      });
+    }
+  });
+
   apiRouter.post("/leads/:id/sync-history", async (req, res) => {
     const accountId = parseAccountId(req);
     const leadId = Number(req.params.id);
@@ -1315,6 +1364,22 @@ export function registerLeadsOrdersRoutes(apiRouter: Router, io: SocketIOServer)
       return;
     }
     res.json({ lead: updated });
+  });
+
+  apiRouter.post("/leads/sync-recent-history", async (req, res) => {
+    const accountId = parseAccountId(req);
+    const rawHours = Number((req.body as { hours?: unknown })?.hours ?? 24);
+    const rawLimit = Number((req.body as { limit?: unknown })?.limit ?? 25);
+    const hours = Number.isFinite(rawHours) ? Math.min(168, Math.max(1, Math.floor(rawHours))) : 24;
+    const limit = Number.isFinite(rawLimit) ? Math.min(50, Math.max(1, Math.floor(rawLimit))) : 25;
+    try {
+      const result = await syncRecentAccountChatsFromWa(accountId, hours, limit);
+      res.json(result);
+    } catch (err) {
+      res.status(400).json({
+        error: err instanceof Error ? err.message : "Gagal menyinkronkan chat terbaru dari HP Utama",
+      });
+    }
   });
 
   apiRouter.post("/leads/:id/sync-history", async (req, res) => {

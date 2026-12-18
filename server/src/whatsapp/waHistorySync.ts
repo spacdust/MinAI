@@ -94,6 +94,7 @@ export function registerWaHistorySyncHandlers(
         const resolved: HistorySyncContactInput[] = [];
         const liveCutoffMs = Date.now() - 10 * 60_000;
         const lastChatSyncFetchMs = new Map<number, number>();
+        const chatEmbeddedMessages: HistorySyncMessageInput[] = [];
         for (const chat of chats) {
           if (!chat.id || !isPrivateUserJid(chat.id)) continue;
           const pnJid = (chat as { pnJid?: string }).pnJid ?? null;
@@ -104,10 +105,46 @@ export function registerWaHistorySyncHandlers(
           const existingLead =
             leadRepo.findByJid(canonical.jid, accountId) ??
             leadRepo.findByPhone(canonical.phone, accountId);
-          // Skip pre-creating HISTORY_CHAT for brand-new live chats so messages.upsert creates them as NEW_LEAD
+          // Skip pre-creating HISTORY_CHAT for brand-new live chats (< 2 min) so messages.upsert creates them as NEW_LEAD
           if (!existingLead && Number.isFinite(lastMsgMs) && lastMsgMs >= liveCutoffMs) {
             continue;
           }
+
+          // Extract any embedded latest messages on chat.messages (e.g. after offline outage)
+          const rawChatMsgs = Array.isArray((chat as { messages?: unknown[] }).messages)
+            ? ((chat as { messages?: Array<{ message?: unknown }> }).messages ?? [])
+            : [];
+          let newestEmbeddedAnchor: {
+            id: string;
+            fromMe: boolean;
+            tsMs: number;
+          } | null = null;
+          for (const item of rawChatMsgs) {
+            const wMsg = (item as { message?: Parameters<typeof parseIncomingMessage>[0] })?.message;
+            if (!wMsg?.key?.id) continue;
+            const parsedChatMsg = parseIncomingMessage(wMsg);
+            const msgIso = toSqliteUtc(wMsg.messageTimestamp) ?? lastMsgIso;
+            const msgTsMs = msgIso ? Date.parse(`${msgIso.replace(" ", "T")}Z`) : Date.now();
+            if (!newestEmbeddedAnchor || msgTsMs > newestEmbeddedAnchor.tsMs) {
+              newestEmbeddedAnchor = {
+                id: wMsg.key.id,
+                fromMe: Boolean(wMsg.key.fromMe),
+                tsMs: Number.isFinite(msgTsMs) ? msgTsMs : Date.now(),
+              };
+            }
+            if (parsedChatMsg && msgIso) {
+              chatEmbeddedMessages.push({
+                jid: canonical.jid,
+                phone: canonical.phone,
+                waMessageId: wMsg.key.id,
+                senderType: wMsg.key.fromMe ? "admin" : "customer",
+                messageType: parsedChatMsg.messageType,
+                content: parsedChatMsg.displayText,
+                createdAt: msgIso,
+              });
+            }
+          }
+
           if (existingLead && Number.isFinite(lastMsgMs)) {
             const dbLastMs = existingLead.last_message_at
               ? Date.parse(`${existingLead.last_message_at.replace(" ", "T")}Z`)
@@ -116,20 +153,27 @@ export function registerWaHistorySyncHandlers(
             if (lastMsgMs - dbLastMs > 5_000 && Date.now() - lastFetched > 120_000) {
               lastChatSyncFetchMs.set(existingLead.id, Date.now());
               const recent = messageRepo.listByLeadId(existingLead.id, 5);
-              const anchor = [...recent].reverse().find((m) => Boolean(m.wa_message_id));
-              if (anchor?.wa_message_id) {
-                void socket
-                  .fetchMessageHistory(
-                    15,
-                    {
+              const dbAnchor = [...recent].reverse().find((m) => Boolean(m.wa_message_id));
+              const anchorKey = newestEmbeddedAnchor
+                ? {
+                    remoteJid: existingLead.jid,
+                    fromMe: newestEmbeddedAnchor.fromMe,
+                    id: newestEmbeddedAnchor.id,
+                  }
+                : dbAnchor?.wa_message_id
+                  ? {
                       remoteJid: existingLead.jid,
-                      fromMe: anchor.sender_type !== "customer",
-                      id: anchor.wa_message_id,
-                    },
-                    Date.now()
-                  )
-                  .catch(() => {});
-              }
+                      fromMe: dbAnchor.sender_type !== "customer",
+                      id: dbAnchor.wa_message_id,
+                    }
+                  : {
+                      remoteJid: existingLead.jid,
+                      fromMe: false,
+                      id: "0",
+                    };
+              void socket
+                .fetchMessageHistory(15, anchorKey, newestEmbeddedAnchor?.tsMs ?? Date.now())
+                .catch(() => {});
             }
           }
           resolved.push({
@@ -139,9 +183,12 @@ export function registerWaHistorySyncHandlers(
             lastMessageAt: lastMsgIso,
           });
         }
-        if (resolved.length === 0) return;
-        const result = historySyncRepo.ingestChunk({ contacts: resolved, messages: [] }, accountId);
-        if (result.contactsSynced > 0) {
+        if (resolved.length === 0 && chatEmbeddedMessages.length === 0) return;
+        const result = historySyncRepo.ingestChunk(
+          { contacts: resolved, messages: chatEmbeddedMessages },
+          accountId
+        );
+        if (result.contactsSynced > 0 || result.messagesInserted > 0) {
           io.emit("history:synced", { accountId, ...result, source: "chats" });
         }
       } catch (err) {
