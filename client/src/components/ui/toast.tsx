@@ -27,10 +27,15 @@ export function ToastProvider({ children }: { children: ReactNode }) {
   const toast = useCallback(
     (input: Omit<ToastItem, "id">) => {
       const id = Math.random().toString(36).slice(2, 9);
-      setItems((prev) => [...prev.slice(-3), { ...input, id }]);
+      setItems((prev) => {
+        const filtered = prev.filter(
+          (item) => !(item.type === input.type && item.title === input.title && item.description === input.description)
+        );
+        return [...filtered.slice(-1), { ...input, id }];
+      });
       setTimeout(() => {
         dismiss(id);
-      }, 3800);
+      }, 3000);
     },
     [dismiss]
   );

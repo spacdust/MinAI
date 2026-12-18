@@ -35,7 +35,7 @@ export function HistorySyncBanner({ data, onDismiss }: HistorySyncBannerProps) {
   const done = !data.active && (data.isLatest || pct >= 100);
 
   return (
-    <div className="pointer-events-none fixed top-3 left-1/2 z-50 w-[92vw] max-w-md -translate-x-1/2">
+    <div className="pointer-events-none fixed top-16 right-4 z-40 w-[92vw] max-w-sm">
       <div className="pointer-events-auto rounded-xl border border-border/80 bg-background/95 p-3 shadow-lg backdrop-blur-md transition-all">
         <div className="flex items-center justify-between gap-2">
           <div className="flex min-w-0 items-center gap-2.5">
