@@ -1265,6 +1265,8 @@ export async function generateFollowUpMessage(
   const client = createLlmClient(apiKey, baseURL);
   const llmParams = settingsRepo.getLlmParams(accountId);
   const recentMessages = messageRepo.getRecentForContext(lead.id, llmParams.contextMessages);
+  const lastMsg = recentMessages[recentMessages.length - 1];
+  const lastWasAdmin = lastMsg?.sender_type === "admin";
   const history: ChatCompletionMessageParam[] = recentMessages.map((m) => ({
     role: m.sender_type === "customer" ? "user" : "assistant",
     content: m.content,
@@ -1280,6 +1282,11 @@ export async function generateFollowUpMessage(
         `=== TUGAS FOLLOW-UP LAYER #${layerIndex + 1} ===`,
         "Pelanggan belum membalas chat terakhirmu.",
         "Buat 1 pesan follow-up WhatsApp yang singkat (1-3 kalimat), ramah, natural, dan langsung nyambung dengan konteks/pertanyaan terakhir pelanggan (serta memperhatikan balasan admin bila ada).",
+        ...(lastWasAdmin
+          ? [
+              "PERHATIAN: Pesan terakhir sebelum follow-up ini adalah balasan dari Admin manual. JANGAN mengulang pertanyaan atau kalimat Admin secara persis; cukup sapa singkat dan ringan menanyakan kelanjutannya.",
+            ]
+          : []),
         "DILARANG mengulang kalimat, pembuka, atau sudut pandang yang sama persis dengan pesan Follow-Up sebelumnya di riwayat chat — gunakan variasi angle yang segar dan tetap sopan.",
         "Jangan mengulang salam pembuka panjang atau daftar harga lengkap kecuali memang relevan dengan konteks terakhir.",
         guideline?.trim()

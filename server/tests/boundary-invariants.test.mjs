@@ -2987,12 +2987,33 @@ describe("MinAI Boundary & Invariant Test Suite (BUG-001 to BUG-056)", () => {
     assert.equal(leadRepo.findById(lead.id)?.is_unread, 0, "Bot reply must clear is_unread");
   });
 
-  it("includes upgraded AI guardrails for informal photo requests, anti-repeat catalog, product facts, and norek escalation", async () => {
+  it("includes upgraded AI guardrails for informal photo requests, anti-repeat catalog, product facts, and pause_followup", async () => {
     const promptMod = await import("../dist/llm/promptBuilder.js");
     const sysPrompt = promptMod.buildStaticSystemPrompt({ accountId });
-    assert.ok(sysPrompt.includes("lihat klau 1cup teh"));
+    assert.ok(sysPrompt.includes("lihat kalau ..."));
     assert.ok(sysPrompt.includes("ANTI-KIRIM KATALOG BERULANG"));
-    assert.ok(sysPrompt.includes("ATURAN FAKTA PRODUK & REKENING"));
+    assert.ok(sysPrompt.includes("ATURAN FAKTA PRODUK, AREA PENGIRIMAN, & SOFT-DECLINE"));
     assert.ok(sysPrompt.includes("DILARANG KERAS mengklaim"));
+
+    const acc = accountRepo.create("Test Pause FollowUp Tool");
+    const phone = "6287770350225";
+    const lead = leadRepo.upsertFromIncoming({
+      accountId: acc.id,
+      jid: `${phone}@s.whatsapp.net`,
+      phone,
+      pushName: "Lie Fu Nen",
+    });
+    const { executeToolCall } = await import("../dist/llm/tools.js");
+    const emitted = [];
+    const mockIo = { emit: (ev, payload) => emitted.push({ ev, payload }) };
+    const resRaw = await executeToolCall(
+      "pause_followup",
+      JSON.stringify({ reason: "Pelanggan bilang pending dulu" }),
+      { lead, io: mockIo }
+    );
+    const res = JSON.parse(resRaw);
+    assert.equal(res.ok, true);
+    assert.equal(res.followupPaused, true);
+    assert.equal(leadRepo.findById(lead.id)?.followup_paused, 1);
   });
 });

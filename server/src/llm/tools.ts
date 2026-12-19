@@ -104,6 +104,21 @@ export const DEEPSEEK_TOOLS: ChatCompletionTool[] = [
   {
     type: "function",
     function: {
+      name: "pause_followup",
+      description:
+        "Jeda Follow-Up otomatis untuk pelanggan ini jika pelanggan dengan jelas menunda, menolak halus, atau salah kirim (misalnya bilang pending dulu, nanti saja, belum minat, tidak jadi, atau salah kirim), agar sistem tidak mengirim pesan Follow-Up berulang.",
+      parameters: {
+        type: "object",
+        properties: {
+          reason: { type: "string", description: "Alasan singkat jeda Follow-Up" },
+        },
+        required: ["reason"],
+      },
+    },
+  },
+  {
+    type: "function",
+    function: {
       name: "escalate_to_human",
       description:
         "Alihkan percakapan ke admin manusia dan pause bot jika customer komplain, minta negosiasi khusus, atau bertanya hal di luar product knowledge.",
@@ -370,6 +385,27 @@ export async function executeToolCall(
     }
     await syncAssignChatLabel(ctx.lead.jid, ctx.lead.id, label.id, true, false, accountId);
     return JSON.stringify({ ok: true, label: label.name });
+  }
+
+  if (toolName === "pause_followup") {
+    const reason = String(args.reason ?? "Pelanggan menunda atau menolak halus").trim();
+    const updatedLead = leadRepo.setFollowUpPaused(ctx.lead.id, true);
+    if (updatedLead) {
+      ctx.io.emit("lead:updated", {
+        accountId,
+        lead: { ...updatedLead, labels: labelRepo.getForLead(ctx.lead.id) },
+      });
+    }
+    logActivity({
+      accountId,
+      actor: "bot",
+      category: "followup",
+      action: "pause_followup",
+      summary: `AI menjeda Follow-Up untuk ${ctx.lead.custom_name || ctx.lead.push_name || ctx.lead.phone}`,
+      target: ctx.lead.phone,
+      detail: reason,
+    });
+    return JSON.stringify({ ok: true, followupPaused: true });
   }
 
   if (toolName === "escalate_to_human") {
