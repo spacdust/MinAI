@@ -387,17 +387,18 @@ export function buildDeepSeekMessages(
   ];
 
   for (const msg of recentMessages) {
+    const formattedContent = formatMessageContentWithQuote(msg);
     if (msg.sender_type === "customer") {
       const prev = result[result.length - 1];
       if (prev && prev.role === "user" && typeof prev.content === "string") {
-        prev.content = `${prev.content}\n${msg.content}`;
+        prev.content = `${prev.content}\n${formattedContent}`;
       } else {
-        result.push({ role: "user", content: msg.content });
+        result.push({ role: "user", content: formattedContent });
       }
     } else if (msg.sender_type === "bot") {
-      result.push({ role: "assistant", content: msg.content });
+      result.push({ role: "assistant", content: formattedContent });
     } else {
-      result.push({ role: "assistant", content: msg.content });
+      result.push({ role: "assistant", content: formattedContent });
     }
   }
 
@@ -411,4 +412,21 @@ export function buildDeepSeekMessages(
   }
 
   return result;
+}
+
+export function formatMessageContentWithQuote(msg: {
+  content: string;
+  quoted_sender?: string | null;
+  quoted_content?: string | null;
+}): string {
+  const quotedContent = msg.quoted_content?.trim();
+  if (!quotedContent) {
+    return msg.content;
+  }
+  const quotedSender = msg.quoted_sender?.trim();
+  const quoteLabel =
+    quotedSender === "Anda"
+      ? "Quote pesan Kita (Admin/Bot)"
+      : `Quote pesan Pelanggan (${quotedSender || "Pelanggan"})`;
+  return `[${quoteLabel}: "${quotedContent}"]\n${msg.content}`;
 }

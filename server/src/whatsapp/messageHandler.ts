@@ -351,9 +351,13 @@ export async function extractQuotedContext(
     (qm?.stickerMessage ? "🎭 Stiker" : null) ||
     "Pesan";
 
-  const ownNum = getWaSocket(accountId)?.user?.id?.split(":")[0]?.split("@")[0] ?? null;
+  const waUser = getWaSocket(accountId)?.user as { id?: string; lid?: string } | undefined;
+  const ownNum = waUser?.id?.split(":")[0]?.split("@")[0] ?? null;
+  const ownLid = waUser?.lid?.split(":")[0]?.split("@")[0] ?? null;
   const partNum = ctx?.participant?.split(":")[0]?.split("@")[0] ?? null;
-  const isOwnQuoted = Boolean(ownNum && partNum && ownNum === partNum);
+  const isOwnQuoted = Boolean(
+    partNum && ((ownNum && ownNum === partNum) || (ownLid && ownLid === partNum))
+  );
 
   return {
     quotedWaMessageId: stanzaId,

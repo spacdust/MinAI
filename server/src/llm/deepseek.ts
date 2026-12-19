@@ -30,6 +30,7 @@ import {
   buildDynamicLeadContext,
   buildStaticSystemPrompt,
   extractCatalogProductImages,
+  formatMessageContentWithQuote,
   isCatalogOrPriceInquiry,
   isRealProductPhotoInquiry,
   resolveCrmCatalogPromptOptions,
@@ -1339,7 +1340,7 @@ export async function generateFollowUpMessage(
   const lastWasAdmin = lastMsg?.sender_type === "admin";
   const history: ChatCompletionMessageParam[] = recentMessages.map((m) => ({
     role: m.sender_type === "customer" ? "user" : "assistant",
-    content: m.content,
+    content: formatMessageContentWithQuote(m),
   }));
 
   const messages: ChatCompletionMessageParam[] = [
@@ -1407,7 +1408,7 @@ export async function generateCrmMessage(
     : [];
   const history: ChatCompletionMessageParam[] = recentMessages.map((m) => ({
     role: m.sender_type === "customer" ? "user" : "assistant",
-    content: m.content,
+    content: formatMessageContentWithQuote(m),
   }));
 
   const messages: ChatCompletionMessageParam[] = [
@@ -1464,6 +1465,7 @@ export function buildInboxReplyDraftMessages(params: {
   const taskLines = [
     "=== TUGAS ASISTEN ADMIN: DRAFT BALASAN CHAT KOTAK MASUK ===",
     "Kamu sedang membuat DRAFT balasan yang akan masuk ke kolom ketik admin (TIDAK langsung dikirim ke pelanggan dan TIDAK memanggil tool).",
+    "PENTING (PEMISAHAN PENGIRIM): Pesan ber-role 'user' adalah ucapan PELANGGAN; pesan ber-role 'assistant' adalah ucapan KITA (Admin/Bot). Jangan pernah mengira ucapan pelanggan sebagai ucapan kita, maupun sebaliknya. Jika ada awalan [Quote pesan Pelanggan (...): ...] vs [Quote pesan Kita (Admin/Bot): ...], bedakan secara akurat siapa yang menulis pesan yang di-quote.",
     "Hasil akhir harus berupa 1 pesan WhatsApp siap kirim yang langsung menjawab konteks chat pelanggan dengan bahasa ramah-hangat sesuai gaya CS toko, ringkas (1-3 kalimat kecuali mengirim Format Data Order), dan halus mengarahkan ke closing.",
     "Jangan menulis penjelasan meta, jangan awali dengan label seperti 'Draft:' atau '[Admin]:', dan jangan gunakan tanda **dua bintang**.",
   ];

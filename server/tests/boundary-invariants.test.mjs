@@ -3080,4 +3080,85 @@ describe("MinAI Boundary & Invariant Test Suite (BUG-001 to BUG-056)", () => {
       "Must allow sending a different real product photo"
     );
   });
+
+  it("distinguishes customer vs admin/bot senders in quoted messages across AI context and draft-reply ([BUG-077])", async () => {
+    const acc = accountRepo.create("Test Quote Sender Distinction");
+    const phone = "6281381029999";
+    const lead = leadRepo.upsertFromIncoming({
+      accountId: acc.id,
+      jid: `${phone}@s.whatsapp.net`,
+      phone,
+      pushName: "Mey Ching",
+    });
+
+    const m1 = messageRepo.create({
+      accountId: acc.id,
+      leadId: lead.id,
+      waMessageId: "q-bot-1",
+      senderType: "bot",
+      content: "Paket 2 Cup Rp 197.000 free ongkir Jabodetabek ya Kak.",
+    });
+    const m2 = messageRepo.create({
+      accountId: acc.id,
+      leadId: lead.id,
+      waMessageId: "q-cust-1",
+      senderType: "customer",
+      content: "Yang ini bisa COD?",
+      quotedWaMessageId: m1.wa_message_id,
+      quotedSender: "Anda",
+      quotedContent: m1.content,
+    });
+    const m3 = messageRepo.create({
+      accountId: acc.id,
+      leadId: lead.id,
+      waMessageId: "q-cust-2",
+      senderType: "customer",
+      content: "Maksudnya yg 2 cup tadi",
+      quotedWaMessageId: m2.wa_message_id,
+      quotedSender: "Mey Ching",
+      quotedContent: m2.content,
+    });
+    const m4 = messageRepo.create({
+      accountId: acc.id,
+      leadId: lead.id,
+      waMessageId: "q-admin-1",
+      senderType: "admin",
+      content: "Bisa COD ya Kak, bayar di tempat saat kurir sampai.",
+      quotedWaMessageId: m2.wa_message_id,
+      quotedSender: "Mey Ching",
+      quotedContent: m2.content,
+    });
+
+    const contextMsgs = promptMod.buildDeepSeekMessages(lead, [m1, m2, m3, m4], "");
+    const userTurn = contextMsgs.find((m) => m.role === "user");
+    assert.ok(userTurn && typeof userTurn.content === "string");
+    assert.match(userTurn.content, /\[Quote pesan Kita \(Admin\/Bot\): "Paket 2 Cup Rp 197\.000 free ongkir Jabodetabek ya Kak\."\]\nYang ini bisa COD\?/);
+    assert.match(userTurn.content, /\[Quote pesan Pelanggan \(Mey Ching\): "Yang ini bisa COD\?"\]\nMaksudnya yg 2 cup tadi/);
+
+    const assistantTurns = contextMsgs.filter((m) => m.role === "assistant");
+    const adminTurn = assistantTurns[assistantTurns.length - 1];
+    assert.ok(adminTurn && typeof adminTurn.content === "string");
+    assert.match(adminTurn.content, /\[Quote pesan Pelanggan \(Mey Ching\): "Yang ini bisa COD\?"\]\nBisa COD ya Kak/);
+
+    const dsMod = await import("../dist/llm/deepseek.js");
+    const draftCustomerQuote = dsMod.buildInboxReplyDraftMessages({
+      lead,
+      recentMessages: [m1, m2, m3, m4],
+      quotedContent: "Makasih klo dpt Dis mau",
+      quotedSenderType: "customer",
+    });
+    const draftCustTask = String(draftCustomerQuote.messages[draftCustomerQuote.messages.length - 1].content);
+    assert.match(draftCustTask, /PEMISAHAN PENGIRIM/);
+    assert.match(draftCustTask, /quote\) pesan PELANGGAN ini: "Makasih klo dpt Dis mau"/);
+
+    const draftAdminQuote = dsMod.buildInboxReplyDraftMessages({
+      lead,
+      recentMessages: [m1, m2, m3, m4],
+      quotedContent: m4.content,
+      quotedSenderType: "admin",
+    });
+    const draftAdminTask = String(draftAdminQuote.messages[draftAdminQuote.messages.length - 1].content);
+    assert.match(draftAdminTask, /quote\) pesan ADMIN\/BOT SENDIRI sebelumnya/);
+    assert.match(draftAdminTask, /BUKAN ucapan pelanggan/);
+  });
 });

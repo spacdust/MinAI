@@ -700,16 +700,20 @@ export function registerLeadsOrdersRoutes(apiRouter: Router, io: SocketIOServer)
   function resolveQuotedTarget(
     leadId: number,
     customerLabel: string,
-    replyToMessageId: unknown
+    replyToMessageId: unknown,
+    requireWaMessageId = true
   ) {
     const idNum = Number(replyToMessageId);
     if (!Number.isFinite(idNum) || idNum <= 0) return null;
     const target = messageRepo.findById(idNum);
-    if (!target || target.lead_id !== leadId || target.is_deleted || !target.wa_message_id) {
+    if (!target || target.lead_id !== leadId || target.is_deleted) {
+      return null;
+    }
+    if (requireWaMessageId && !target.wa_message_id) {
       return null;
     }
     return {
-      waMessageId: target.wa_message_id,
+      waMessageId: target.wa_message_id ?? "",
       fromMe: target.sender_type !== "customer",
       senderType: target.sender_type,
       quotedSender: target.sender_type === "customer" ? customerLabel : "Anda",
@@ -734,7 +738,7 @@ export function registerLeadsOrdersRoutes(apiRouter: Router, io: SocketIOServer)
 
     const accountId = lead.account_id ?? 1;
     const customerLabel = lead.custom_name || lead.push_name || lead.phone;
-    const quotedTarget = resolveQuotedTarget(lead.id, customerLabel, replyToMessageId);
+    const quotedTarget = resolveQuotedTarget(lead.id, customerLabel, replyToMessageId, false);
     try {
       const waMessageId = await sendWhatsAppText(
         lead.jid,
@@ -814,7 +818,7 @@ export function registerLeadsOrdersRoutes(apiRouter: Router, io: SocketIOServer)
     };
     const accountId = lead.account_id ?? 1;
     const customerLabel = lead.custom_name || lead.push_name || lead.phone;
-    const quotedTarget = resolveQuotedTarget(lead.id, customerLabel, replyToMessageId);
+    const quotedTarget = resolveQuotedTarget(lead.id, customerLabel, replyToMessageId, false);
 
     try {
       const result = await generateInboxReplyDraft(lead, {

@@ -25,6 +25,19 @@ Setiap bug yang sudah diperbaiki wajib dicatat menggunakan format berikut:
 
 ## Daftar Bug Teratasi
 
+### [BUG-077] Konteks Quote & Pengirim (Pelanggan vs Admin/Bot) Tertukar pada Balasan AI & Saran Isi Otomatis
+- **Tanggal Ditemukan / Diperbaiki**: 2026-12-19
+- **Komponen**: `server/src/llm/promptBuilder.ts`, `server/src/llm/deepseek.ts`, `server/src/api/routes/leadsOrdersRoutes.ts`, `server/src/whatsapp/messageHandler.ts`
+- **Tingkat Keparahan**: High
+- **Gejala (Symptom)**: Saat pesan di-quote (baik oleh pelanggan di WhatsApp maupun oleh admin di Kotak Masuk untuk fitur saran isi otomatis dengan AI), AI sering keliru mengira pesan yang dikirim pelanggan sebagai pesan kita (Admin/Bot) atau tidak mengetahui isi dan pengirim pesan yang di-quote.
+- **Akar Masalah (Root Cause)**:
+  1. `buildDeepSeekMessages()` di `promptBuilder.ts` serta pemetaan `history` di `generateFollowUpMessage()` / `generateCrmMessage()` (`deepseek.ts`) hanya membaca `msg.content` dan mengabaikan `msg.quoted_sender` serta `msg.quoted_content`.
+  2. `buildInboxReplyDraftMessages()` di `deepseek.ts` belum menegaskan pemisahan `role: "user"` (Pelanggan) vs `role: "assistant"` (Kita Admin/Bot) di instruksi tugas draft.
+  3. `resolveQuotedTarget()` di `leadsOrdersRoutes.ts` menolak target yang `wa_message_id`-nya kosong sehingga `/leads/:id/draft-reply` bisa kehilangan `quotedSenderType` dan `quotedContent`.
+  4. Fallback `extractQuotedContext()` di `messageHandler.ts` hanya membandingkan `ownNum` (nomor telepon) dengan `ctx.participant`, belum mengecek `ownLid` (`@lid`).
+- **Perbaikan (Fix)**: Menambahkan `formatMessageContentWithQuote()` di `promptBuilder.ts` untuk menyertakan label `[Quote pesan Kita (Admin/Bot): "..."]` vs `[Quote pesan Pelanggan (...): "..."]` pada `buildDeepSeekMessages()`, `generateFollowUpMessage()`, dan `generateCrmMessage()`; mempertegas pemisahan pengirim di `buildInboxReplyDraftMessages()`; mengizinkan `resolveQuotedTarget(..., false)` pada route `draft-reply`; menambahkan pengecekan `ownLid` di `extractQuotedContext()`; serta menambahkan uji regresi `[BUG-077]` di `server/tests/boundary-invariants.test.mjs`.
+- **Status**: Resolved / Verified
+
 ### [BUG-076] Gambar Masuk Hilang Saat Auto-Update Restart / Download Media Lambat & `@lid` Belum Tercatat di `lead_lids`
 - **Tanggal Ditemukan / Diperbaiki**: 2026-12-18
 - **Komponen**: `server/whatsapp/messageHandler`, `server/utils/autoUpdater`, `server/index`, `server/whatsapp/client`
