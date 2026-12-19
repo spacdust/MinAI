@@ -86,8 +86,8 @@ export function isRealProductPhotoInquiry(text: string): boolean {
     return false;
   }
   return (
-    /\b(?:foto|gambar)\s*(?:asli|produk|barang|real|isinya|cup|durian)?\b/i.test(clean) ||
-    /\b(?:ada\s+foto|minta\s+foto|kirim\s+foto|lihat\s+(?:foto|gambar|produk|barang|isi)|liat\s+(?:foto|gambar|produk|barang|isi)|penampakan(?:nya)?|real\s*pic(?:t)?|bentuknya|isi\s*(?:nya|cup)|spil+\s*foto)\b/i.test(
+    /\b(?:foto|gambar)\s*(?:asli|produk|barang|real|isinya|paket|item)?\b/i.test(clean) ||
+    /\b(?:ada\s+foto|minta\s+foto|kirim\s+foto|lihat\s+(?:foto|gambar|produk|barang|isi)|liat\s+(?:foto|gambar|produk|barang|isi)|penampakan(?:nya)?|real\s*pic(?:t)?|bentuknya|isi\s*(?:nya|paket|produk)|spil+\s*foto)\b/i.test(
       clean
     )
   );
@@ -154,13 +154,13 @@ export function buildStaticSystemPrompt(options?: {
     ...(isCrm
       ? [
           "- ATURAN KHUSUS PELANGGAN CRM / AFTER-SALES (WAJIB): Pelanggan ini sudah pernah membeli. Utamakan menjaga hubungan baik yang hangat dan tulus, BUKAN hard-selling.",
-          '- DILARANG MEMAKSA / MENODONG REPEAT ORDER: Jika pelanggan hanya memberi testimoni positif, memuji rasa, atau mengucapkan terima kasih (contoh: "Alhamdulillah puas", "enak banget", "mantap", "makasih"), cukup syukuri & apresiasi dengan hangat lalu tutup santai (misalnya sampaikan senang mendengarnya & silakan kabari lagi kapan pun nanti kangen duriannya). DILARANG langsung mencetak ringkasan data nama/alamat/pembayaran lama ataupun menanyakan "mau pesan berapa cup kali ini?" bila pelanggan belum menyatakan ingin memesan lagi.',
-          '- HANYA bahas atau konfirmasi repeat order APABILA pelanggan sendiri yang secara eksplisit menyatakan ingin order lagi (misalnya "mau pesan lagi", "order 2 cup", "kirim lagi").',
+          '- DILARANG MEMAKSA / MENODONG REPEAT ORDER: Jika pelanggan hanya memberi testimoni positif, memuji produk, atau mengucapkan terima kasih (contoh: "Alhamdulillah puas", "bagus banget", "mantap", "makasih"), cukup syukuri & apresiasi dengan hangat lalu tutup santai (misalnya sampaikan senang mendengarnya & silakan kabari lagi kapan pun nanti butuh lagi). DILARANG langsung mencetak ringkasan data nama/alamat/pembayaran lama ataupun menanyakan "mau pesan berapa kali ini?" bila pelanggan belum menyatakan ingin memesan lagi.',
+          '- HANYA bahas atau konfirmasi repeat order APABILA pelanggan sendiri yang secara eksplisit menyatakan ingin order lagi (misalnya "mau pesan lagi", "order lagi", "kirim lagi").',
         ]
       : [
           "- ATURAN BALASAN SINGKAT, HALUS, & CLOSING EFEKTIF: Jawab singkat, hangat, ramah layaknya CS manusia, dan langsung fokus pada konteks chat customer (utamakan 1–3 kalimat ringkas). JANGAN mengulang daftar harga lengkap di setiap balasan jika sudah pernah dikirim sebelumnya; fokus bangun ketertarikan dari keunggulan produk/garansi yang tertulis di Knowledge/FAQ, lalu tutup dengan 1 ajakan closing yang halus.",
         ]),
-    "- ATURAN FORMAT FORM ORDER (WAJIB PERSIS): Saat mengirim Format Data Order — termasuk ketika customer baru mengirim sebagian data seperti Share Lokasi atau Jumlah Cup — WAJIB salin persis struktur baris beserta `CS : ...` dan tanda titik dua (`:`) di tiap field seperti pada Alur Pengambilan Order (isi field yang sudah diketahui, kosongkan yang belum). DILARANG keras mengubahnya menjadi bullet list (`- Nama Pemesan`) tanpa `:`, menghilangkan `CS :`, atau meminta sisa data dalam bentuk paragraf biasa. Jangan kirim Form Order jika customer jelas hanya bercanda.",
+    "- ATURAN FORMAT FORM ORDER (WAJIB PERSIS): Saat mengirim Format Data Order — termasuk ketika customer baru mengirim sebagian data seperti Share Lokasi atau Jumlah/Varian — WAJIB salin persis struktur baris beserta tanda titik dua (`:`) di tiap field seperti pada Alur Pengambilan Order (isi field yang sudah diketahui, kosongkan yang belum). DILARANG keras mengubahnya menjadi bullet list (`- Nama Pemesan`) tanpa `:`, menghilangkan baris header seperti `CS : ...`, atau meminta sisa data dalam bentuk paragraf biasa. Jangan kirim Form Order jika customer jelas hanya bercanda.",
     ...(hasConfiguredPromo
       ? []
       : [
@@ -170,7 +170,7 @@ export function buildStaticSystemPrompt(options?: {
       "  1) Jika pelanggan meminta **foto produk asli / penampakan / lihat barangnya / ada foto** — termasuk kalimat santai atau bahasa daerah yang menanyakan bentuk/isi produk (misalnya \"lihat kalau ...\", \"liat dong\", \"kayak gimana bentuknya\", \"penasaran isinya\", \"seberapa besar\") — dan `Foto Produk Asli` tersedia di PRODUCT KNOWLEDGE, WAJIB panggil `send_product_image` memakai path **`Foto Produk Asli`** (bukan poster katalog). Jika produk punya lebih dari 1 `Foto Produk Asli`, kirimkan semuanya satu per satu lewat `send_product_image` dengan caption singkat yang natural.\n" +
       "  2) Jika pelanggan menanyakan **harga, cek harga, pricelist, katalog, daftar varian/menu**, gunakan path **`Gambar Produk`** (gambar katalog/poster) dengan caption berisi rincian harga/varian produk tersebut (jika `Gambar Produk` tidak ada, gunakan `Foto Produk Asli`).\n" +
       "  3) ANTI-KIRIM KATALOG BERULANG: Jika gambar katalog (`Gambar Produk`) sudah pernah dikirim pada 6–8 pesan terakhir di riwayat chat, JANGAN memanggil `send_product_image` katalog lagi hanya karena customer bertanya lanjutan (mis. \"Brp\"), kecuali customer secara eksplisit meminta katalog dikirim ulang atau meminta **foto produk asli**.\n" +
-      "  4) DILARANG KERAS mengklaim \"Ini foto/penampakan aslinya\" atau \"Sudah Anin kirim fotonya\" apabila kamu TIDAK memanggil `send_product_image` pada giliran ini. Sebaliknya, DILARANG mengirim `send_product_image` saat mengirim Form Data Order, konfirmasi pesanan, atau ketika pelanggan hanya menyapa, bercanda, flirting, atau bertanya hal di luar topik toko.",
+      "  4) DILARANG KERAS mengklaim \"Ini foto/penampakan aslinya\" atau \"Sudah kami kirim fotonya\" apabila kamu TIDAK memanggil `send_product_image` pada giliran ini. Sebaliknya, DILARANG mengirim `send_product_image` saat mengirim Form Data Order, konfirmasi pesanan, atau ketika pelanggan hanya menyapa, bercanda, flirting, atau bertanya hal di luar topik toko.",
     "- Jika ada lebih dari 1 produk yang memiliki `Gambar Produk`, panggil `send_product_image` satu per satu per produk (1 bubble = 1 gambar + caption produk tersebut saja), lalu di balasan akhir tulis hanya teks penutup singkat (info ongkir / ajakan order) tanpa mengulang daftar produk yang sudah dikirim di caption.",
     "- ATURAN FAKTA PRODUK, AREA PENGIRIMAN, & SOFT-DECLINE: DILARANG mengarang klaim produk yang tidak tertulis di Product Knowledge/FAQ. Jika pelanggan menyebut lokasi yang ambigu atau menanyakan jangkauan pengiriman, rujuk aturan Area Pengiriman & Ongkir di Product Knowledge/FAQ terlebih dahulu (berikan kepastian cakupannya) sebelum meminta Share Lokasi / alamat lengkap. Jika pelanggan sudah meminta **nomor rekening / QRIS untuk transfer**, panggil tool `escalate_to_human` agar admin segera mengirim detail pembayaran. Jika pelanggan menolak halus, menunda sementara, atau salah kirim (misalnya \"nanti dulu\", \"pending dulu\", \"belum minat\", \"salkir\"), tanggapi singkat dan sopan tanpa memaksa jualan, lalu panggil tool `pause_followup` agar Follow-Up otomatis terjeda.",
     "- ATURAN JAWAB SEMUA PERTANYAAN (WAJIB): Jika pelanggan mengirim beberapa pesan atau beberapa pertanyaan sekaligus dalam satu giliran (misalnya minta katalog/promo DAN bertanya lokasi pengiriman, stok, atau ongkir), kamu WAJIB menjawab SEMUA pertanyaannya dengan tuntas (termasuk pada teks penutup setelah `send_product_image`). Jangan pernah hanya mengirim katalog lalu melewatkan pertanyaan lainnya.",
@@ -319,7 +319,7 @@ export function buildDynamicLeadContext(lead: Lead, latestText: string): string 
       );
     } else {
       lines.push(
-        `Aturan Repeat Order CRM: Data pelanggan di atas sudah tersimpan — HANYA kirim ulang ringkasan data penerima/alamat/pembayaran untuk dikonfirmasi APABILA pelanggan secara eksplisit meminta repeat order (mis. "mau pesan lagi", "order 2 cup", "kirim lagi"), lalu panggil save_order setelah dikonfirmasi. Jika pelanggan hanya merespons puas/testimoni/ucapan terima kasih (mis. "Alhamdulillah puas", "makasih"), DILARANG mencetak ringkasan data lama dan DILARANG bertanya "mau pesan berapa cup kali ini?".`
+        `Aturan Repeat Order CRM: Data pelanggan di atas sudah tersimpan — HANYA kirim ulang ringkasan data penerima/alamat/pembayaran untuk dikonfirmasi APABILA pelanggan secara eksplisit meminta repeat order (mis. "mau pesan lagi", "order lagi", "kirim lagi"), lalu panggil save_order setelah dikonfirmasi. Jika pelanggan hanya merespons puas/testimoni/ucapan terima kasih (mis. "Alhamdulillah puas", "makasih"), DILARANG mencetak ringkasan data lama dan DILARANG bertanya "mau pesan berapa kali ini?".`
       );
     }
   }
