@@ -1279,7 +1279,8 @@ export async function generateFollowUpMessage(
       content: [
         `=== TUGAS FOLLOW-UP LAYER #${layerIndex + 1} ===`,
         "Pelanggan belum membalas chat terakhirmu.",
-        "Buat 1 pesan follow-up WhatsApp yang singkat (1-3 kalimat), ramah, natural, dan langsung nyambung dengan konteks/pertanyaan terakhir pelanggan.",
+        "Buat 1 pesan follow-up WhatsApp yang singkat (1-3 kalimat), ramah, natural, dan langsung nyambung dengan konteks/pertanyaan terakhir pelanggan (serta memperhatikan balasan admin bila ada).",
+        "DILARANG mengulang kalimat, pembuka, atau sudut pandang yang sama persis dengan pesan Follow-Up sebelumnya di riwayat chat — gunakan variasi angle yang segar dan tetap sopan.",
         "Jangan mengulang salam pembuka panjang atau daftar harga lengkap kecuali memang relevan dengan konteks terakhir.",
         guideline?.trim()
           ? `Arahan khusus layer ini: ${guideline.trim()}`

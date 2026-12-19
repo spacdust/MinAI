@@ -2986,4 +2986,13 @@ describe("MinAI Boundary & Invariant Test Suite (BUG-001 to BUG-056)", () => {
     });
     assert.equal(leadRepo.findById(lead.id)?.is_unread, 0, "Bot reply must clear is_unread");
   });
+
+  it("includes upgraded AI guardrails for informal photo requests, anti-repeat catalog, product facts, and norek escalation", async () => {
+    const promptMod = await import("../dist/llm/promptBuilder.js");
+    const sysPrompt = promptMod.buildStaticSystemPrompt({ accountId });
+    assert.ok(sysPrompt.includes("lihat klau 1cup teh"));
+    assert.ok(sysPrompt.includes("ANTI-KIRIM KATALOG BERULANG"));
+    assert.ok(sysPrompt.includes("ATURAN FAKTA PRODUK & REKENING"));
+    assert.ok(sysPrompt.includes("DILARANG KERAS mengklaim"));
+  });
 });
