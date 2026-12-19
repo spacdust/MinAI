@@ -623,8 +623,20 @@ export const api = {
     requestJson<{ ok: boolean; contact: CrmContact }>(`/api/crm/contacts/${id}/send-now`, {
       method: "POST",
     }),
-  testLlmChat: (payload: { message: string; adTitle?: string }) =>
-    requestJson<{ reply: string; tokensUsed: number; model: string; truncated?: boolean }>(
+  testLlmChat: (payload: {
+    message: string;
+    adTitle?: string;
+    history?: Array<{ role: "user" | "bot"; text: string }>;
+  }) =>
+    requestJson<{
+      reply: string;
+      bubbles?: string[];
+      images?: Array<{ imageUrl: string; caption?: string }>;
+      toolCalls?: string[];
+      tokensUsed: number;
+      model: string;
+      truncated?: boolean;
+    }>(
       withAccountQuery("/api/llm/test"),
       {
         method: "POST",

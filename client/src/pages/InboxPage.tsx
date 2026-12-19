@@ -767,9 +767,31 @@ export function InboxPage({
     }, 1800);
   };
 
-  const applyQuickReply = (tpl: QuickReplyTemplate) => {
-    setReplyText(tpl.content);
+  const applyQuickReply = async (tpl: QuickReplyTemplate) => {
     setSlashDismissed(true);
+    if (tpl.imageUrl) {
+      try {
+        const res = await fetch(tpl.imageUrl);
+        if (res.ok) {
+          const blob = await res.blob();
+          const ext = blob.type.includes("png") ? "png" : blob.type.includes("webp") ? "webp" : "jpg";
+          const file = new File([blob], `${tpl.shortcut || "quick-reply"}.${ext}`, {
+            type: blob.type || "image/jpeg",
+          });
+          setPendingImagePreview((prev) => {
+            if (prev && prev.startsWith("blob:")) URL.revokeObjectURL(prev);
+            return URL.createObjectURL(file);
+          });
+          setPendingImageFile(file);
+          setImageCaption(tpl.content);
+          setReplyText("");
+          return;
+        }
+      } catch {
+        // fallback to text only
+      }
+    }
+    setReplyText(tpl.content);
     requestAnimationFrame(() => replyInputRef.current?.focus());
   };
 

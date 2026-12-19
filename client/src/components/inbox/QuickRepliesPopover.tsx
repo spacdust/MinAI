@@ -1,15 +1,17 @@
 import { useEffect, useState } from "react";
 import { createPortal } from "react-dom";
-import { Pencil, Plus, Settings2, Trash2, X, Zap } from "lucide-react";
+import { ImagePlus, Loader2, Pencil, Plus, Settings2, Trash2, X, Zap } from "lucide-react";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import { cn } from "@/lib/utils";
+import { api } from "@/services/api";
 
 export interface QuickReplyTemplate {
   id: string;
   shortcut: string;
   title: string;
   content: string;
+  imageUrl?: string;
 }
 
 export const DEFAULT_QUICK_REPLIES: QuickReplyTemplate[] = [
@@ -45,7 +47,8 @@ export function parseQuickReplies(raw: string | undefined): QuickReplyTemplate[]
         typeof item.shortcut === "string" &&
         typeof item.content === "string" &&
         item.shortcut.trim().length > 0 &&
-        item.content.trim().length > 0
+        (item.content.trim().length > 0 ||
+          (typeof item.imageUrl === "string" && item.imageUrl.trim().length > 0))
     );
     return valid;
   } catch {
@@ -137,10 +140,17 @@ export function QuickRepliesPopover({
                     /{tpl.shortcut}
                   </span>
                   <span className="truncate text-xs font-medium text-foreground">{tpl.title}</span>
+                  {tpl.imageUrl && (
+                    <span className="ml-auto inline-flex shrink-0 items-center gap-1 rounded bg-emerald-500/15 px-1.5 py-0.5 text-[10px] font-medium text-emerald-700 dark:text-emerald-400">
+                      📷 Gambar
+                    </span>
+                  )}
                 </div>
-                <p className="mt-0.5 line-clamp-1 w-full text-[11px] text-muted-foreground">
-                  {tpl.content}
-                </p>
+                {tpl.content && (
+                  <p className="mt-0.5 line-clamp-1 w-full text-[11px] text-muted-foreground">
+                    {tpl.content}
+                  </p>
+                )}
               </button>
             );
           })}
@@ -170,6 +180,8 @@ export function QuickRepliesManagerModal({
   const [shortcut, setShortcut] = useState("");
   const [title, setTitle] = useState("");
   const [content, setContent] = useState("");
+  const [imageUrl, setImageUrl] = useState("");
+  const [uploadingImg, setUploadingImg] = useState(false);
 
   useEffect(() => {
     if (open) {
@@ -178,22 +190,43 @@ export function QuickRepliesManagerModal({
       setShortcut("");
       setTitle("");
       setContent("");
+      setImageUrl("");
     }
   }, [open, templates]);
 
   if (!open) return null;
 
+  const handleUploadImage = async (file: File | undefined) => {
+    if (!file) return;
+    setUploadingImg(true);
+    try {
+      const res = await api.uploadKnowledgeImage(file);
+      setImageUrl(res.imageUrl);
+    } catch {
+      // ignore
+    } finally {
+      setUploadingImg(false);
+    }
+  };
+
   const handleSaveItem = async () => {
     const cleanShortcut = normalizeShortcut(shortcut);
     const cleanContent = content.trim();
-    if (!cleanShortcut || !cleanContent) return;
+    const cleanImageUrl = imageUrl.trim();
+    if (!cleanShortcut || (!cleanContent && !cleanImageUrl)) return;
 
     const cleanTitle = title.trim() || `/${cleanShortcut}`;
     let next: QuickReplyTemplate[];
     if (editingId) {
       next = draftList.map((item) =>
         item.id === editingId
-          ? { ...item, shortcut: cleanShortcut, title: cleanTitle, content: cleanContent }
+          ? {
+              ...item,
+              shortcut: cleanShortcut,
+              title: cleanTitle,
+              content: cleanContent,
+              ...(cleanImageUrl ? { imageUrl: cleanImageUrl } : { imageUrl: undefined }),
+            }
           : item
       );
     } else {
@@ -204,6 +237,7 @@ export function QuickRepliesManagerModal({
           shortcut: cleanShortcut,
           title: cleanTitle,
           content: cleanContent,
+          ...(cleanImageUrl ? { imageUrl: cleanImageUrl } : {}),
         },
       ];
     }
@@ -212,6 +246,7 @@ export function QuickRepliesManagerModal({
     setShortcut("");
     setTitle("");
     setContent("");
+    setImageUrl("");
     await onSaveTemplates(next);
   };
 
@@ -261,34 +296,80 @@ export function QuickRepliesManagerModal({
               rows={3}
               value={content}
               onChange={(e) => setContent(e.target.value)}
-              placeholder="Isi pesan balasan cepat (bisa multi-baris)..."
+              placeholder="Isi pesan / caption gambar (bisa multi-baris)..."
               className="w-full rounded-md border border-input bg-background px-3 py-2 text-xs outline-none focus:border-primary"
             />
-            <div className="flex justify-end gap-2">
-              {editingId && (
+            <div className="flex flex-wrap items-center justify-between gap-2">
+              <div className="flex items-center gap-2">
+                <label className="inline-flex cursor-pointer items-center gap-1.5 rounded-md border border-border bg-background px-2.5 py-1 text-[11px] font-medium hover:bg-accent">
+                  {uploadingImg ? (
+                    <Loader2 className="h-3.5 w-3.5 animate-spin" />
+                  ) : (
+                    <ImagePlus className="h-3.5 w-3.5 text-primary" />
+                  )}
+                  {imageUrl ? "Ganti Gambar" : "Lampirkan Gambar (Opsional)"}
+                  <input
+                    type="file"
+                    accept="image/*"
+                    className="hidden"
+                    disabled={uploadingImg}
+                    onChange={(e) => {
+                      const f = e.target.files?.[0];
+                      e.currentTarget.value = "";
+                      void handleUploadImage(f);
+                    }}
+                  />
+                </label>
+                {imageUrl && (
+                  <div className="flex items-center gap-1.5 rounded-md border border-border bg-background p-1">
+                    <img
+                      src={imageUrl}
+                      alt="Preview"
+                      className="h-7 w-7 rounded object-cover"
+                    />
+                    <button
+                      type="button"
+                      onClick={() => setImageUrl("")}
+                      className="rounded p-0.5 text-muted-foreground hover:text-destructive"
+                      title="Hapus gambar"
+                    >
+                      <X className="h-3 w-3" />
+                    </button>
+                  </div>
+                )}
+              </div>
+              <div className="flex justify-end gap-2">
+                {editingId && (
+                  <Button
+                    type="button"
+                    size="sm"
+                    variant="outline"
+                    onClick={() => {
+                      setEditingId(null);
+                      setShortcut("");
+                      setTitle("");
+                      setContent("");
+                      setImageUrl("");
+                    }}
+                  >
+                    Batal Edit
+                  </Button>
+                )}
                 <Button
                   type="button"
                   size="sm"
-                  variant="outline"
-                  onClick={() => {
-                    setEditingId(null);
-                    setShortcut("");
-                    setTitle("");
-                    setContent("");
-                  }}
+                  disabled={
+                    saving ||
+                    uploadingImg ||
+                    !normalizeShortcut(shortcut) ||
+                    (!content.trim() && !imageUrl.trim())
+                  }
+                  onClick={() => void handleSaveItem()}
                 >
-                  Batal Edit
+                  <Plus className="h-3.5 w-3.5" />
+                  {editingId ? "Simpan Perubahan" : "Tambah Template"}
                 </Button>
-              )}
-              <Button
-                type="button"
-                size="sm"
-                disabled={saving || !normalizeShortcut(shortcut) || !content.trim()}
-                onClick={() => void handleSaveItem()}
-              >
-                <Plus className="h-3.5 w-3.5" />
-                {editingId ? "Simpan Perubahan" : "Tambah Template"}
-              </Button>
+              </div>
             </div>
           </div>
 
@@ -310,9 +391,20 @@ export function QuickRepliesManagerModal({
                       </span>
                       <span className="font-medium text-foreground">{tpl.title}</span>
                     </div>
-                    <p className="mt-1 whitespace-pre-wrap text-[11px] text-muted-foreground">
-                      {tpl.content}
-                    </p>
+                    {tpl.imageUrl && (
+                      <div className="mt-1.5">
+                        <img
+                          src={tpl.imageUrl}
+                          alt={tpl.title}
+                          className="h-14 w-14 rounded-md border border-border object-cover"
+                        />
+                      </div>
+                    )}
+                    {tpl.content && (
+                      <p className="mt-1 whitespace-pre-wrap text-[11px] text-muted-foreground">
+                        {tpl.content}
+                      </p>
+                    )}
                   </div>
                   <div className="flex shrink-0 items-center gap-1">
                     <button
@@ -323,6 +415,7 @@ export function QuickRepliesManagerModal({
                         setShortcut(tpl.shortcut);
                         setTitle(tpl.title);
                         setContent(tpl.content);
+                        setImageUrl(tpl.imageUrl ?? "");
                       }}
                       className="inline-flex h-7 w-7 items-center justify-center rounded-md text-muted-foreground hover:bg-accent hover:text-foreground"
                     >

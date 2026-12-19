@@ -3016,4 +3016,68 @@ describe("MinAI Boundary & Invariant Test Suite (BUG-001 to BUG-056)", () => {
     assert.equal(res.followupPaused, true);
     assert.equal(leadRepo.findById(lead.id)?.followup_paused, 1);
   });
+
+  it("persists Quick Reply templates with optional imageUrl and optional caption per account", () => {
+    const acc = accountRepo.create("Test Quick Reply Image");
+    const templates = [
+      {
+        id: "qr-qris",
+        shortcut: "qris",
+        title: "QRIS Pembayaran",
+        content: "Silakan transfer ke QRIS ini ya Kak 🙏",
+        imageUrl: "/api/media/qris-test.png",
+      },
+      {
+        id: "qr-img-only",
+        shortcut: "qrispolos",
+        title: "QRIS Polos",
+        content: "",
+        imageUrl: "/api/media/qris-polos.png",
+      },
+    ];
+    settingsRepo.set("quick_replies_json", JSON.stringify(templates), acc.id);
+    const saved = JSON.parse(settingsRepo.get("quick_replies_json", acc.id) || "[]");
+    assert.equal(saved.length, 2);
+    assert.equal(saved[0].imageUrl, "/api/media/qris-test.png");
+    assert.equal(saved[1].content, "");
+    assert.equal(saved[1].imageUrl, "/api/media/qris-polos.png");
+  });
+
+  it("blocks duplicate send_product_image within last 8 messages unless customer explicitly asks to resend", async () => {
+    const acc = accountRepo.create("Test Anti-Duplicate Image");
+    const phone = "6281381029635";
+    const lead = leadRepo.upsertFromIncoming({
+      accountId: acc.id,
+      jid: `${phone}@s.whatsapp.net`,
+      phone,
+      pushName: "pakdedaryono452",
+    });
+
+    const bImg = messageRepo.create({
+      accountId: acc.id,
+      leadId: lead.id,
+      waMessageId: "dup-img-bot-1",
+      senderType: "bot",
+      messageType: "image",
+      content: "Katalog",
+      mediaUrl: "/api/media/catalog-1.png",
+    });
+
+    const dsMod = await import("../dist/llm/deepseek.js");
+    assert.equal(
+      dsMod.shouldSkipDuplicateProductImage("/api/media/catalog-1.png", [bImg], "1pak brp"),
+      true,
+      "Must skip re-sending identical catalog image on follow-up price question"
+    );
+    assert.equal(
+      dsMod.shouldSkipDuplicateProductImage("/api/media/catalog-1.png", [bImg], "kirim ulang katalognya"),
+      false,
+      "Must allow re-sending when customer explicitly asks to resend"
+    );
+    assert.equal(
+      dsMod.shouldSkipDuplicateProductImage("/api/media/real-photo-1.jpg", [bImg], "liat foto aslinya"),
+      false,
+      "Must allow sending a different real product photo"
+    );
+  });
 });

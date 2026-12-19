@@ -55,7 +55,13 @@ export function KnowledgeSimulatorPanel() {
   const [simLoading, setSimLoading] = useState(false);
   const [simError, setSimError] = useState<string | null>(null);
   const [simMessages, setSimMessages] = useState<
-    Array<{ role: "user" | "bot"; text: string; meta?: string }>
+    Array<{
+      role: "user" | "bot";
+      text: string;
+      images?: Array<{ imageUrl: string; caption?: string }>;
+      toolCalls?: string[];
+      meta?: string;
+    }>
   >([]);
 
   // Batch / consistency test state
@@ -70,6 +76,7 @@ export function KnowledgeSimulatorPanel() {
     const text = simInput.trim();
     if (!text || simLoading) return;
 
+    const historySnapshot = simMessages.map((m) => ({ role: m.role, text: m.text }));
     setSimMessages((prev) => [...prev, { role: "user", text }]);
     setSimInput("");
     setSimLoading(true);
@@ -78,12 +85,15 @@ export function KnowledgeSimulatorPanel() {
       const res = await api.testLlmChat({
         message: text,
         adTitle: simAdTitle.trim() || undefined,
+        history: historySnapshot,
       });
       setSimMessages((prev) => [
         ...prev,
         {
           role: "bot",
           text: res.reply || "(Bot tidak mengembalikan teks)",
+          images: res.images,
+          toolCalls: res.toolCalls,
           meta: `${res.model} • ${res.tokensUsed} tokens${res.truncated ? " • ⚠️ Terpotong (naikkan Max Tokens)" : ""}`,
         },
       ]);
@@ -222,6 +232,30 @@ export function KnowledgeSimulatorPanel() {
                           : "border border-border bg-card text-foreground"
                       }`}
                     >
+                      {m.toolCalls && m.toolCalls.length > 0 && (
+                        <div className="mb-1.5 flex flex-wrap gap-1">
+                          {m.toolCalls.map((tc) => (
+                            <span
+                              key={tc}
+                              className="rounded bg-primary/15 px-1.5 py-0.5 font-mono text-[10px] font-medium text-primary"
+                            >
+                              ⚡ {tc}
+                            </span>
+                          ))}
+                        </div>
+                      )}
+                      {m.images && m.images.length > 0 && (
+                        <div className="mb-2 space-y-1.5">
+                          {m.images.map((img, imgIdx) => (
+                            <img
+                              key={`${img.imageUrl}-${imgIdx}`}
+                              src={img.imageUrl}
+                              alt="Simulasi Produk"
+                              className="max-h-40 rounded-md border border-border object-cover"
+                            />
+                          ))}
+                        </div>
+                      )}
                       <p className="whitespace-pre-wrap">{m.text}</p>
                       {m.meta && (
                         <p className="mt-1 text-[10px] text-muted-foreground">{m.meta}</p>

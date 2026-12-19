@@ -429,9 +429,10 @@ export function registerSettingsKnowledgeRoutes(apiRouter: Router, io: SocketIOS
 
   apiRouter.post("/llm/test", async (req, res) => {
     const accountId = parseAccountId(req);
-    const { message, adTitle } = req.body as {
+    const { message, adTitle, history } = req.body as {
       message?: string;
       adTitle?: string;
+      history?: Array<{ role?: string; text?: string }>;
     };
     const text = message?.trim();
     if (!text) {
@@ -439,8 +440,20 @@ export function registerSettingsKnowledgeRoutes(apiRouter: Router, io: SocketIOS
       return;
     }
 
+    const cleanHistory = Array.isArray(history)
+      ? history
+          .filter(
+            (h): h is { role: "user" | "bot" | "assistant"; text: string } =>
+              Boolean(h) &&
+              (h.role === "user" || h.role === "bot" || h.role === "assistant") &&
+              typeof h.text === "string" &&
+              h.text.trim().length > 0
+          )
+          .slice(-20)
+      : undefined;
+
     try {
-      const result = await testKnowledgeChat(text, adTitle, accountId);
+      const result = await testKnowledgeChat(text, adTitle, accountId, cleanHistory);
       res.json(result);
     } catch (err) {
       res.status(400).json({

@@ -35,6 +35,8 @@ export interface RulesData {
   strictEscalateComplaint: boolean;
   extraGuidelines: string;
   orderFormat: string;
+  extraIdentityLines?: string[];
+  extraGuardrailLines?: string[];
 }
 
 export interface FaqItem {
@@ -222,6 +224,20 @@ export function parseRulesMarkdown(md: string): RulesData {
   const toneMatch = md.match(/Gaya Bahasa:\s*(ramah-santai|semi-formal|formal)/i);
   const greetMatch = md.match(/sapa dengan "([^"]+)"/i);
 
+  const identitySectionMatch = md.match(
+    /##\s+1\.\s+Identitas[^\n]*\n([\s\S]*?)(?=\n##\s+2\.|$)/i
+  );
+  const extraIdentityLines = (identitySectionMatch?.[1] ?? "")
+    .split(/\r?\n/)
+    .map((l) => l.trim())
+    .filter(
+      (l) =>
+        Boolean(l) &&
+        !/^-\s+Kamu adalah \*\*/i.test(l) &&
+        !/^-\s+Gaya Bahasa:/i.test(l) &&
+        !/^-\s+Jawaban harus ringkas/i.test(l)
+    );
+
   const focusSectionMatch = md.match(
     /##\s+2\.\s+Fokus Utama[^\n]*\n([\s\S]*?)(?=\n##\s+3\.|$)/i
   );
@@ -231,6 +247,19 @@ export function parseRulesMarkdown(md: string): RulesData {
         .replace(/^-\s+/, "")
         .trim()
     : "";
+
+  const guardrailsSectionMatch = md.match(
+    /##\s+3\.\s+Aturan Ketat[^\n]*\n([\s\S]*?)(?=\n##\s+4\.|$)/i
+  );
+  const extraGuardrailLines = (guardrailsSectionMatch?.[1] ?? "")
+    .split(/\r?\n/)
+    .map((l) => l.trim())
+    .filter(
+      (l) =>
+        Boolean(l) &&
+        !/^-\s+\*\*DILARANG MENGARANG\*\* harga, varian, promo, garansi, atau ongkos kirim/i.test(l) &&
+        !/^-\s+Jika customer komplain berat.*escalate_to_human/i.test(l)
+    );
 
   const orderSection = md.split(/##\s+4\.\s+Alur Pengambilan Order/i)[1] ?? "";
   const orderBodyMatch = orderSection.match(
@@ -251,6 +280,8 @@ export function parseRulesMarkdown(md: string): RulesData {
     orderFormat:
       parsedOrderFormat ||
       "- Nama Penerima:\n- No. WhatsApp Aktif:\n- Alamat Lengkap (termasuk Kecamatan & Kota):\n- Pesanan & Jumlah:\n- Catatan (opsional):",
+    extraIdentityLines,
+    extraGuardrailLines,
   };
 }
 
@@ -268,6 +299,7 @@ export function serializeRulesMarkdown(data: RulesData): string {
     "## 1. Identitas & Gaya Bahasa",
     `- Kamu adalah **${data.csName || "Asisten CS"}**, Customer Service resmi dari **${data.storeName || "Toko Anda"}**.`,
     `- Gaya Bahasa: ${data.tone}. ${toneDesc} Sapa customer dengan "${data.greeting || "Kak"}".`,
+    ...(data.extraIdentityLines ?? []),
     "- Jawaban harus ringkas, jelas, dan mudah dibaca di layar HP.",
     "",
     "## 2. Fokus Utama (Lead Iklan Facebook)",
@@ -285,6 +317,9 @@ export function serializeRulesMarkdown(data: RulesData): string {
     lines.push(
       "- Jika customer komplain berat, minta negosiasi khusus, atau bertanya hal di luar knowledge, katakan dengan sopan akan dibantu tim admin manusia lalu panggil tool `escalate_to_human`."
     );
+  }
+  if (data.extraGuardrailLines && data.extraGuardrailLines.length > 0) {
+    lines.push(...data.extraGuardrailLines);
   }
 
   lines.push(

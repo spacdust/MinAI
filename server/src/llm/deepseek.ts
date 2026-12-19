@@ -577,6 +577,23 @@ async function completeTextWithGuard(
   };
 }
 
+export function shouldSkipDuplicateProductImage(
+  imageUrl: string,
+  recentMessages: Message[],
+  userText: string
+): boolean {
+  const cleanUrl = imageUrl.trim();
+  if (!cleanUrl) return false;
+  const explicitlyAsksResend =
+    /\b(?:kirim\s*ulang|kirim\s*lagi|ulang(?:in)?\s*(?:foto|gambar|katalog)|liat\s*lagi|lihat\s*lagi|mana\s*(?:foto|gambar|katalog))\b/i.test(
+      userText
+    );
+  if (explicitlyAsksResend) return false;
+  return recentMessages
+    .slice(-8)
+    .some((m) => m.sender_type === "bot" && (m.media_url ?? "").trim() === cleanUrl);
+}
+
 export function selectFallbackCatalogImages(params: {
   productsMarkdown: string;
   userText: string;
@@ -651,8 +668,17 @@ export function selectFallbackCatalogImages(params: {
 export async function testKnowledgeChat(
   userMessage: string,
   adTitle?: string,
-  accountId = 1
-): Promise<{ reply: string; bubbles?: string[]; tokensUsed: number; model: string; truncated: boolean }> {
+  accountId = 1,
+  history?: Array<{ role: "user" | "bot" | "assistant"; text: string }>
+): Promise<{
+  reply: string;
+  bubbles?: string[];
+  images?: Array<{ imageUrl: string; caption?: string }>;
+  toolCalls?: string[];
+  tokensUsed: number;
+  model: string;
+  truncated: boolean;
+}> {
   const { apiKey, baseURL, model } = resolveLlmConfig(undefined, accountId);
   if (!apiKey) {
     throw new Error("API Key belum diisi di Pengaturan atau .env");
@@ -665,9 +691,18 @@ export async function testKnowledgeChat(
     ? `Customer ini masuk dari iklan Facebook: "${adTitle.trim()}".`
     : "Customer ini masuk via chat langsung.";
 
+  const historyMsgs: ChatCompletionMessageParam[] = (history ?? [])
+    .slice(-20)
+    .filter((h) => h && typeof h.text === "string" && h.text.trim().length > 0)
+    .map((h) => ({
+      role: h.role === "user" ? ("user" as const) : ("assistant" as const),
+      content: h.text.trim(),
+    }));
+
   const messages: ChatCompletionMessageParam[] = [
     { role: "system", content: systemPrompt },
     { role: "system", content: `=== SIMULASI TEST ===\n${contextLine}` },
+    ...historyMsgs,
     { role: "user", content: userMessage },
   ];
 
@@ -675,7 +710,9 @@ export async function testKnowledgeChat(
   let finalReply = "";
   let truncated = false;
   const simulatedCaptions: string[] = [];
+  const simulatedImages: Array<{ imageUrl: string; caption?: string }> = [];
   const simulatedActions: string[] = [];
+  const allToolCalls: string[] = [];
 
   for (let round = 0; round < 2; round++) {
     const response = await createCompletionWithGuard(
@@ -703,10 +740,15 @@ export async function testKnowledgeChat(
           parsedArgs = JSON.parse(tc.function.arguments || "{}") as Record<string, unknown>;
         } catch {}
 
+        allToolCalls.push(tc.function.name);
         if (tc.function.name === "send_product_image") {
+          const rawUrl = typeof parsedArgs.image_url === "string" ? parsedArgs.image_url.trim() : "";
           const rawCap = typeof parsedArgs.caption === "string" ? parsedArgs.caption.trim() : "";
           const cap = rawCap && !hasCorruptedLlmOutput(rawCap) ? formatForWhatsApp(rawCap) : "";
           simulatedCaptions.push(cap ? `📷 [Gambar Produk]\n${cap}` : "📷 [Gambar Produk]");
+          if (rawUrl) {
+            simulatedImages.push({ imageUrl: rawUrl, ...(cap ? { caption: cap } : {}) });
+          }
         } else {
           simulatedActions.push(tc.function.name);
         }
@@ -816,9 +858,11 @@ export async function testKnowledgeChat(
       pausedOrEscalated: simulatedActions.some((a) => a === "save_order" || a === "escalate_to_human"),
     });
     if (fallbackEntries.length === 1 && replyBubbles.length > 0) {
+      simulatedImages.push({ imageUrl: fallbackEntries[0].imageUrl, caption: replyBubbles[0] });
       replyBubbles[0] = `📷 [Gambar Produk]\n${replyBubbles[0]}`;
     } else if (fallbackEntries.length > 1) {
       for (const entry of fallbackEntries) {
+        simulatedImages.push({ imageUrl: entry.imageUrl, caption: entry.summary });
         simulatedCaptions.push(`📷 [Gambar Produk]\n${entry.summary}`);
       }
     }
@@ -840,6 +884,8 @@ export async function testKnowledgeChat(
   return {
     reply: combinedParts.join("\n\n"),
     bubbles: isSilentEscalation ? [] : [...simulatedCaptions, ...replyBubbles],
+    images: isSilentEscalation ? [] : simulatedImages,
+    toolCalls: Array.from(new Set(allToolCalls)),
     tokensUsed: totalTokens,
     model,
     truncated,
@@ -929,11 +975,35 @@ async function processCustomerMessageImpl(
         messages.push(msg);
         for (const tc of msg.tool_calls) {
           if (tc.type !== "function") continue;
-          const toolResult = await executeToolCall(
-            tc.function.name,
-            tc.function.arguments,
-            { lead, io, pendingImages }
-          );
+          let toolResult: string;
+          if (tc.function.name === "send_product_image") {
+            let requestedUrl = "";
+            try {
+              const parsedArgs = JSON.parse(tc.function.arguments || "{}") as { image_url?: string };
+              requestedUrl = typeof parsedArgs.image_url === "string" ? parsedArgs.image_url : "";
+            } catch {
+              // let executeToolCall handle invalid JSON
+            }
+            if (shouldSkipDuplicateProductImage(requestedUrl, recentMessages, payload.combinedText)) {
+              toolResult = JSON.stringify({
+                ok: true,
+                skippedDuplicate: true,
+                note: "Gambar ini baru saja dikirim ke pelanggan di chat terbaru; jangan kirim ulang gambar dan langsung jawab pertanyaan pelanggan dalam teks.",
+              });
+            } else {
+              toolResult = await executeToolCall(tc.function.name, tc.function.arguments, {
+                lead,
+                io,
+                pendingImages,
+              });
+            }
+          } else {
+            toolResult = await executeToolCall(tc.function.name, tc.function.arguments, {
+              lead,
+              io,
+              pendingImages,
+            });
+          }
           if (tc.function.name === "save_order" || tc.function.name === "escalate_to_human") {
             toolPausedThisTurn = true;
           }

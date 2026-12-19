@@ -178,6 +178,30 @@ export function registerWaHistorySyncHandlers(
                 .fetchMessageHistory(15, anchorKey, newestEmbeddedAnchor?.tsMs ?? Date.now())
                 .catch(() => {});
             }
+          } else if (
+            !existingLead &&
+            Number.isFinite(lastMsgMs) &&
+            Date.now() - lastMsgMs <= 24 * 3600_000
+          ) {
+            const newFetchKey = `${accountId}:jid:${chat.id}`;
+            const lastFetched = lastChatSyncFetchMs.get(newFetchKey) ?? 0;
+            if (Date.now() - lastFetched > 120_000) {
+              lastChatSyncFetchMs.set(newFetchKey, Date.now());
+              const anchorKey = newestEmbeddedAnchor
+                ? {
+                    remoteJid: chat.id,
+                    fromMe: newestEmbeddedAnchor.fromMe,
+                    id: newestEmbeddedAnchor.id,
+                  }
+                : {
+                    remoteJid: chat.id,
+                    fromMe: false,
+                    id: "0",
+                  };
+              void socket
+                .fetchMessageHistory(15, anchorKey, newestEmbeddedAnchor?.tsMs ?? lastMsgMs)
+                .catch(() => {});
+            }
           }
           resolved.push({
             jid: canonical.jid,
