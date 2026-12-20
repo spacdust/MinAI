@@ -25,6 +25,18 @@ Setiap bug yang sudah diperbaiki wajib dicatat menggunakan format berikut:
 
 ## Daftar Bug Teratasi
 
+### [BUG-078] Chat Hilang di Kotak Masuk Saat Filter Label / di Luar 150 Chat Terbaru
+- **Tanggal Ditemukan / Diperbaiki**: 2026-12-20
+- **Komponen**: `client/src/App.tsx`, `client/src/pages/InboxPage.tsx`, `server/src/database/repos/leadRepo.ts`
+- **Tingkat Keparahan**: High
+- **Gejala (Symptom)**: Pada server live (total 324 lead), saat memilih filter label **Prospek** di Kotak Masuk hanya tampil 2 chat (`Meilita`, `Mona - PO 20 Des`), padahal di Data Pelanggan ada 15 lead berlabel **Prospek**. Beberapa chat lama juga tidak muncul di Kotak Masuk meskipun ada di Data Pelanggan.
+- **Akar Masalah (Root Cause)**:
+  1. `App.tsx` hanya memuat `api.getLeads({ limit: 150 })` dan `InboxPage.tsx` hanya memfilter array `leads` di memori klien tanpa memanggil `/api/leads` saat filter label/status/pencarian aktif, sehingga lead di luar 150 terbaru tidak pernah masuk ke Kotak Masuk.
+  2. `leadRepo.query()` di `server/src/database/repos/leadRepo.ts` membatasi `maxLimit` non-ekspor ke `200`.
+  3. `InboxPage.tsx` membuang lead jika `last_message_preview` kosong tanpa mengecek `last_sender`.
+- **Perbaikan (Fix)**: Menaikkan batas `limit` awal di `App.tsx` menjadi `1000` dan `maxLimit` di `leadRepo.ts` menjadi `2000`; menambahkan query backend `api.getLeads()` di `InboxPage.tsx` saat filter label/status/pencarian/dijeda/ke-admin aktif lalu menggabungkannya dengan state live Socket.IO; melonggarkan guard `last_message_preview || last_sender`; serta menambahkan uji regresi `[BUG-078]` di `server/tests/boundary-invariants.test.mjs`.
+- **Status**: Resolved / Verified
+
 ### [BUG-077] Konteks Quote & Pengirim (Pelanggan vs Admin/Bot) Tertukar pada Balasan AI & Saran Isi Otomatis
 - **Tanggal Ditemukan / Diperbaiki**: 2026-12-19
 - **Komponen**: `server/src/llm/promptBuilder.ts`, `server/src/llm/deepseek.ts`, `server/src/api/routes/leadsOrdersRoutes.ts`, `server/src/whatsapp/messageHandler.ts`

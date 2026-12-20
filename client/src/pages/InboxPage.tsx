@@ -154,6 +154,7 @@ export function InboxPage({
   const [statusFilterDropdownOpen, setStatusFilterDropdownOpen] = useState(false);
   const [labelFilterId, setLabelFilterId] = useState<string>("ALL");
   const [labelFilterDropdownOpen, setLabelFilterDropdownOpen] = useState(false);
+  const [serverFilteredLeads, setServerFilteredLeads] = useState<Lead[] | null>(null);
   const [replyText, setReplyText] = useState("");
   const [replyToMessage, setReplyToMessage] = useState<Message | null>(null);
   const replyInputRef = useRef<HTMLTextAreaElement | null>(null);
@@ -218,9 +219,87 @@ export function InboxPage({
   const restoreTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
   const bottomRef = useRef<HTMLDivElement | null>(null);
 
+  useEffect(() => {
+    const trimmedSearch = search.trim();
+    const needsServerQuery =
+      labelFilterId !== "ALL" ||
+      statusFilter !== "ALL" ||
+      trimmedSearch.length > 0 ||
+      filter === "paused" ||
+      filter === "need_human";
+    if (!needsServerQuery) {
+      setServerFilteredLeads(null);
+      return;
+    }
+
+    let cancelled = false;
+    const timer = setTimeout(
+      () => {
+        void api
+          .getLeads({
+            search: trimmedSearch || undefined,
+            status:
+              filter === "need_human"
+                ? "NEED_HUMAN"
+                : statusFilter !== "ALL"
+                  ? statusFilter
+                  : undefined,
+            labelId: labelFilterId !== "ALL" ? labelFilterId : undefined,
+            pausedOnly: filter === "paused" ? true : undefined,
+            limit: 2000,
+          })
+          .then((res) => {
+            if (!cancelled) {
+              setServerFilteredLeads(res.leads);
+            }
+          })
+          .catch(() => {
+            // Fall back to in-memory leads if request fails
+          });
+      },
+      trimmedSearch.length > 0 ? 180 : 0
+    );
+
+    return () => {
+      cancelled = true;
+      clearTimeout(timer);
+    };
+  }, [labelFilterId, statusFilter, search, filter]);
+
+  const mergedLeads = useMemo(() => {
+    if (!serverFilteredLeads) return leads;
+    const liveById = new Map<number, Lead>();
+    for (const l of leads) {
+      liveById.set(l.id, l);
+    }
+    const merged: Lead[] = [];
+    const seen = new Set<number>();
+    for (const sl of serverFilteredLeads) {
+      const live = liveById.get(sl.id);
+      merged.push(
+        live
+          ? {
+              ...sl,
+              ...live,
+              last_sender: live.last_sender ?? sl.last_sender ?? null,
+              last_message_preview: live.last_message_preview ?? sl.last_message_preview ?? null,
+              labels: live.labels ?? sl.labels ?? [],
+            }
+          : sl
+      );
+      seen.add(sl.id);
+    }
+    for (const l of leads) {
+      if (!seen.has(l.id)) {
+        merged.push(l);
+      }
+    }
+    return merged;
+  }, [leads, serverFilteredLeads]);
+
   const selectedLead = useMemo(
-    () => leads.find((l) => l.id === selectedLeadId) ?? null,
-    [leads, selectedLeadId]
+    () => mergedLeads.find((l) => l.id === selectedLeadId) ?? null,
+    [mergedLeads, selectedLeadId]
   );
 
   const { crmLeadIdSet, crmPhoneSet } = useMemo(() => {
@@ -257,8 +336,8 @@ export function InboxPage({
 
   const filteredLeads = useMemo(() => {
     const q = search.trim().toLowerCase();
-    return leads.filter((l) => {
-      if (!l.last_message_preview) return false;
+    return mergedLeads.filter((l) => {
+      if (!l.last_message_preview && !l.last_sender) return false;
       if (filter === "groups") {
         if (!l.jid.endsWith("@g.us")) return false;
       } else if (l.jid.endsWith("@g.us")) {
@@ -298,13 +377,19 @@ export function InboxPage({
         l.phone.includes(q) ||
         (l.ad_title ?? "").toLowerCase().includes(q)
       );
-    }).sort((a, b) => (b.is_pinned ? 1 : 0) - (a.is_pinned ? 1 : 0));
-  }, [leads, search, filter, statusFilter, labelFilterId, crmLeadIdSet, crmPhoneSet]);
+    }).sort((a, b) => {
+      const pinDiff = (b.is_pinned ? 1 : 0) - (a.is_pinned ? 1 : 0);
+      if (pinDiff !== 0) return pinDiff;
+      return (b.last_message_at || b.created_at || "").localeCompare(
+        a.last_message_at || a.created_at || ""
+      );
+    });
+  }, [mergedLeads, search, filter, statusFilter, labelFilterId, crmLeadIdSet, crmPhoneSet]);
 
   const tabAlertCounts = useMemo(() => {
     const counts: Partial<Record<InboxFilter, number>> = {};
     for (const l of leads) {
-      if (!l.last_message_preview) continue;
+      if (!l.last_message_preview && !l.last_sender) continue;
       if (l.status === "HISTORY_CHAT") continue;
       const hasUnread = Boolean(l.is_unread);
       if (!hasUnread) continue;
@@ -343,7 +428,7 @@ export function InboxPage({
 
   useEffect(() => {
     if (!selectedLeadId && leads.length > 0) {
-      const firstWithChat = leads.find((l) => Boolean(l.last_message_preview));
+      const firstWithChat = leads.find((l) => Boolean(l.last_message_preview || l.last_sender));
       if (firstWithChat) {
         setSelectedLeadId(firstWithChat.id);
       }

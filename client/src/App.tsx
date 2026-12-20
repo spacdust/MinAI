@@ -211,7 +211,7 @@ function DashboardShell() {
         })
         .catch(() => {});
       void api
-        .getLeads({ limit: 150 })
+        .getLeads({ limit: 1000 })
         .then((r) => {
           if (!isStale()) setLeads(r.leads);
         })
@@ -426,7 +426,7 @@ function DashboardShell() {
       if ((payload.accountId ?? activeAccountId) !== activeAccountId) return;
       if (historySyncTimer) clearTimeout(historySyncTimer);
       historySyncTimer = setTimeout(() => {
-        void api.getLeads({ limit: 150 }).then((r) => setLeads(r.leads)).catch(() => {});
+        void api.getLeads({ limit: 1000 }).then((r) => setLeads(r.leads)).catch(() => {});
         refreshStats();
       }, 450);
 

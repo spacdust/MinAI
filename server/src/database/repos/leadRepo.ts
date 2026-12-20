@@ -197,7 +197,7 @@ export const leadRepo = {
       .get(...params) as { cnt: number };
     const total = countRow.cnt;
 
-    const maxLimit = opts.forExport ? 50000 : 200;
+    const maxLimit = opts.forExport ? 50000 : 2000;
     const limit = Math.min(maxLimit, Math.max(1, opts.limit ?? 50));
     const totalPages = Math.max(1, Math.ceil(total / limit));
     const page = Math.min(totalPages, Math.max(1, opts.page ?? 1));

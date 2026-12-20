@@ -3161,4 +3161,52 @@ describe("MinAI Boundary & Invariant Test Suite (BUG-001 to BUG-056)", () => {
     assert.match(draftAdminTask, /quote\) pesan ADMIN\/BOT SENDIRI sebelumnya/);
     assert.match(draftAdminTask, /BUKAN ucapan pelanggan/);
   });
+
+  it("returns >200 leads and older labeled leads beyond rank 150 via leadRepo.query ([BUG-078])", () => {
+    const acc = accountRepo.create("Test Inbox Label Beyond 150");
+    labelRepo.upsert({
+      accountId: acc.id,
+      id: "lbl-prospek-1",
+      name: "Prospek",
+      color: 2,
+      deleted: false,
+    });
+
+    // Create 10 older leads with label Prospek, then 220 newer leads without that label
+    const prospekIds = [];
+    for (let i = 0; i < 10; i++) {
+      const phone = `628199000${String(i).padStart(3, "0")}`;
+      const lead = leadRepo.upsertFromIncoming({
+        accountId: acc.id,
+        jid: `${phone}@s.whatsapp.net`,
+        phone,
+        pushName: `Prospek Lama ${i}`,
+      });
+      labelRepo.attachToLead(lead.id, "lbl-prospek-1", acc.id);
+      prospekIds.push(lead.id);
+    }
+
+    for (let i = 0; i < 220; i++) {
+      const phone = `628188000${String(i).padStart(3, "0")}`;
+      leadRepo.upsertFromIncoming({
+        accountId: acc.id,
+        jid: `${phone}@s.whatsapp.net`,
+        phone,
+        pushName: `Newer Lead ${i}`,
+      });
+    }
+
+    // Without label filter, limit 1000 must NOT be capped at 200 (must return all 230)
+    const allRes = leadRepo.query({ accountId: acc.id, limit: 1000 });
+    assert.equal(allRes.total, 230);
+    assert.equal(allRes.leads.length, 230, "leadRepo.query must allow limit > 200 for Inbox");
+
+    // With labelId filter, must return all 10 Prospek leads even though they are ranked > 220
+    const labelRes = leadRepo.query({ accountId: acc.id, labelId: "lbl-prospek-1", limit: 2000 });
+    assert.equal(labelRes.total, 10);
+    assert.equal(labelRes.leads.length, 10);
+    for (const id of prospekIds) {
+      assert.ok(labelRes.leads.some((l) => l.id === id));
+    }
+  });
 });
