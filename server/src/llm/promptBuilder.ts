@@ -362,7 +362,7 @@ export function buildDynamicLeadContext(lead: Lead, latestText: string): string 
   }
 
   lines.push(
-    `Aturan Gaya Balasan: Langsung tulis isi balasan secara natural tanpa awalan atau tag internal apa pun seperti "[Admin Manusia]:", "[Admin]:", "[Bot]:", atau "[CS]:", serta jangan pernah menyebut diri sebagai AI atau bot.`
+    `Aturan Gaya Balasan: Langsung tulis isi balasan secara natural tanpa awalan atau tag internal apa pun seperti "[Admin Manusia]:", "[Admin]:", "[Bot]:", atau "[CS]:". Jangan mengaku sebagai manusia jika ditanya; jelaskan secara singkat dan ramah bahwa kamu adalah CS virtual yang dapat menghubungkan customer dengan admin bila diperlukan.`
   );
 
   return lines.join("\n");

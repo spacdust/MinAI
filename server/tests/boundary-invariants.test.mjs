@@ -1510,10 +1510,21 @@ describe("MinAI Boundary & Invariant Test Suite (BUG-001 to BUG-056)", () => {
     const { splitReplyIntoNaturalBubbles } = await import("../dist/llm/deepseek.js");
     const { buildDeepSeekMessages } = await import("../dist/llm/promptBuilder.js");
 
-    // 1. Short reply stays 1 bubble
+    // 1. Short single-paragraph reply stays 1 bubble
     assert.deepEqual(
       splitReplyIntoNaturalBubbles("Halo Kak 😊 Paket 2 Cup Rp 197.000 free ongkir Jabodetabek ya."),
       ["Halo Kak 😊 Paket 2 Cup Rp 197.000 free ongkir Jabodetabek ya."]
+    );
+
+    // 1b. Short 2-paragraph Answer + Contextual Question splits into 2 bubbles (Pola 2 Bubble V2.5)
+    assert.deepEqual(
+      splitReplyIntoNaturalBubbles(
+        "Bisa COD ya Kak, bayar saat kurir sampai.\n\nKakak di kecamatan mana? Biar Anin cek jadwal kirimnya."
+      ),
+      [
+        "Bisa COD ya Kak, bayar saat kurir sampai.",
+        "Kakak di kecamatan mana? Biar Anin cek jadwal kirimnya.",
+      ]
     );
 
     // 2. Long reply with Order Form keeps the entire CS : Anin ... Share Lokasi block intact in bubble 2

@@ -78,7 +78,6 @@ export function splitReplyIntoNaturalBubbles(
 ): string[] {
   const clean = text.replace(/\r\n/g, "\n").trim();
   if (!clean) return [];
-  if (clean.length <= maxBubbleChars) return [clean];
 
   // Keep any Order Form block (CS : ... through Nama Pemesan / Alamat / Share Lokasi) intact inside ONE bubble
   const formMatch = clean.match(
@@ -94,11 +93,29 @@ export function splitReplyIntoNaturalBubbles(
     return [clean];
   }
 
-  // Prefer splitting cleanly on a paragraph boundary (\n\n) closest to the midpoint
+  // Pola 2 Bubble (Answer + Contextual Question): if the reply has 2+ paragraphs and the
+  // final paragraph is a short standalone question (not a bullet list), split it cleanly
+  // even when total length is under maxBubbleChars.
   const paragraphs = clean
     .split(/\n\s*\n+/)
     .map((p) => p.trim())
     .filter(Boolean);
+  if (paragraphs.length >= 2) {
+    const lastPara = paragraphs[paragraphs.length - 1];
+    const beforeLast = paragraphs.slice(0, -1).join("\n\n");
+    const isShortContextualQuestion =
+      lastPara.includes("?") &&
+      lastPara.length >= 12 &&
+      lastPara.length <= 160 &&
+      !/^[•\-*]\s/m.test(lastPara);
+    if (isShortContextualQuestion && beforeLast.length >= 15) {
+      return [beforeLast, lastPara];
+    }
+  }
+
+  if (clean.length <= maxBubbleChars) return [clean];
+
+  // Prefer splitting cleanly on a paragraph boundary (\n\n) closest to the midpoint
   if (paragraphs.length >= 2) {
     const mid = clean.length / 2;
     let bestIdx = -1;
@@ -150,6 +167,18 @@ export function splitReplyIntoNaturalBubbles(
   }
 
   return [clean];
+}
+
+function canSendSecondaryAiBubble(accountId: number, leadId: number): boolean {
+  const latestLead = leadRepo.findById(leadId);
+  if (!latestLead) return false;
+  const policy = evaluateLeadPolicy(accountId, latestLead);
+  if (!policy.canAutoReplyAi) return false;
+  const latestMsg = messageRepo.getRecentForContext(leadId, 1)[0];
+  if (latestMsg && latestMsg.sender_type === "customer") {
+    return false;
+  }
+  return true;
 }
 
 export interface ResolvedLlmConfig {
@@ -1202,6 +1231,10 @@ async function processCustomerMessageImpl(
 
         if (replyBubbles.length > 0) {
           for (let bIdx = 0; bIdx < replyBubbles.length; bIdx++) {
+            if (bIdx > 0 && !canSendSecondaryAiBubble(accountId, lead.id)) {
+              logger.info({ accountId, leadId: lead.id }, "Aborted secondary AI bubble due to new message or state change");
+              break;
+            }
             const bubbleText = replyBubbles[bIdx];
             const waMessageId = await sendWhatsAppText(payload.jid, bubbleText, true, accountId, undefined, aiGuard);
             const savedReply = messageRepo.create({
@@ -1256,6 +1289,10 @@ async function processCustomerMessageImpl(
         }
 
         for (const extraBubble of replyBubbles.slice(1)) {
+          if (!canSendSecondaryAiBubble(accountId, lead.id)) {
+            logger.info({ accountId, leadId: lead.id }, "Aborted secondary AI bubble due to new message or state change");
+            break;
+          }
           const followId = await sendWhatsAppText(payload.jid, extraBubble, true, accountId, undefined, aiGuard);
           const savedFollow = messageRepo.create({
             accountId,
@@ -1274,6 +1311,10 @@ async function processCustomerMessageImpl(
         ? splitReplyIntoNaturalBubbles(finalReply)
         : [finalReply.trim()];
       for (let bIdx = 0; bIdx < replyBubbles.length; bIdx++) {
+        if (bIdx > 0 && !canSendSecondaryAiBubble(accountId, lead.id)) {
+          logger.info({ accountId, leadId: lead.id }, "Aborted secondary AI bubble due to new message or state change");
+          break;
+        }
         const bubbleText = replyBubbles[bIdx];
         const waMessageId = await sendWhatsAppText(payload.jid, bubbleText, true, accountId, undefined, aiGuard);
         const savedReply = messageRepo.create({
