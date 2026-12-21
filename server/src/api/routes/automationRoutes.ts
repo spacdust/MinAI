@@ -310,6 +310,25 @@ export function registerAutomationRoutes(apiRouter: Router, io: SocketIOServer):
     res.json({ ok: true, updated });
   });
 
+  apiRouter.post("/crm/contacts/bulk-enabled", (req, res) => {
+    const accountId = parseAccountId(req);
+    const { ids, crm_enabled } = req.body as { ids?: number[]; crm_enabled?: boolean };
+    if (!Array.isArray(ids) || ids.length === 0 || typeof crm_enabled !== "boolean") {
+      res.status(400).json({ error: "Pilih minimal 1 kontak CRM dan tentukan status aktif/jeda" });
+      return;
+    }
+    const updated = crmRepo.bulkUpdateEnabled(ids, crm_enabled, accountId);
+    io.emit("crm:updated", { accountId, source: "bulk_enabled" });
+    logActivity({
+      accountId,
+      actor: "admin",
+      category: "crm",
+      action: crm_enabled ? "bulk_resume_crm" : "bulk_pause_crm",
+      summary: `Admin ${crm_enabled ? "melanjutkan" : "menjeda"} CRM untuk ${updated} kontak terpilih`,
+    });
+    res.json({ ok: true, updated, crm_enabled });
+  });
+
   async function unenrollCrmContactsWithLabelCleanup(
     ids: number[],
     removeTriggerLabel = true

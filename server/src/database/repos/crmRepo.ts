@@ -434,6 +434,20 @@ export const crmRepo = {
     return Number(res.changes ?? 0);
   },
 
+  bulkUpdateEnabled(ids: number[], crmEnabled: boolean, accountId = 1): number {
+    const cleanIds = ids.map((n) => Number(n)).filter((n) => Number.isInteger(n) && n > 0);
+    if (cleanIds.length === 0) return 0;
+    const placeholders = cleanIds.map(() => "?").join(",");
+    const res = getDb()
+      .prepare(
+        `UPDATE crm_contacts
+         SET crm_enabled = ?
+         WHERE account_id = ? AND id IN (${placeholders})`
+      )
+      .run(crmEnabled ? 1 : 0, accountId, ...cleanIds);
+    return Number(res.changes ?? 0);
+  },
+
   deleteById(id: number): boolean {
     const res = getDb().prepare(`DELETE FROM crm_contacts WHERE id = ?`).run(id);
     return Number(res.changes) > 0;

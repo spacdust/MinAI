@@ -999,6 +999,72 @@ export function CrmPage({ onOpenInInbox }: { onOpenInInbox?: (leadId: number) =>
                 <Button
                   type="button"
                   size="sm"
+                  variant="outline"
+                  disabled={applyingBulkStep || sendingBulkCrm}
+                  onClick={async () => {
+                    setApplyingBulkStep(true);
+                    try {
+                      const res = await api.bulkUpdateCrmEnabled(selectedIds, false);
+                      const idSet = new Set(selectedIds);
+                      setContacts((prev) =>
+                        prev.map((c) => (idSet.has(c.id) ? { ...c, crm_enabled: 0 } : c))
+                      );
+                      setSelectedIds([]);
+                      toast({
+                        type: "success",
+                        title: `${res.updated} kontak CRM dijeda`,
+                      });
+                    } catch (err) {
+                      toast({
+                        type: "error",
+                        title: "Gagal menjeda CRM terpilih",
+                        description: err instanceof Error ? err.message : undefined,
+                      });
+                    } finally {
+                      setApplyingBulkStep(false);
+                    }
+                  }}
+                  className="h-8 border-amber-500/40 text-xs text-amber-600 hover:bg-amber-500/10 dark:text-amber-400"
+                >
+                  <Pause className="h-3.5 w-3.5" />
+                  Jeda CRM
+                </Button>
+                <Button
+                  type="button"
+                  size="sm"
+                  variant="outline"
+                  disabled={applyingBulkStep || sendingBulkCrm}
+                  onClick={async () => {
+                    setApplyingBulkStep(true);
+                    try {
+                      const res = await api.bulkUpdateCrmEnabled(selectedIds, true);
+                      const idSet = new Set(selectedIds);
+                      setContacts((prev) =>
+                        prev.map((c) => (idSet.has(c.id) ? { ...c, crm_enabled: 1 } : c))
+                      );
+                      setSelectedIds([]);
+                      toast({
+                        type: "success",
+                        title: `${res.updated} kontak CRM dilanjutkan`,
+                      });
+                    } catch (err) {
+                      toast({
+                        type: "error",
+                        title: "Gagal melanjutkan CRM terpilih",
+                        description: err instanceof Error ? err.message : undefined,
+                      });
+                    } finally {
+                      setApplyingBulkStep(false);
+                    }
+                  }}
+                  className="h-8 border-emerald-500/40 text-xs text-emerald-600 hover:bg-emerald-500/10 dark:text-emerald-400"
+                >
+                  <Play className="h-3.5 w-3.5" />
+                  Lanjutkan CRM
+                </Button>
+                <Button
+                  type="button"
+                  size="sm"
                   disabled={applyingBulkStep || sendingBulkCrm}
                   onClick={async () => {
                     setSendingBulkCrm(true);

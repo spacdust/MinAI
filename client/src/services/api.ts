@@ -607,6 +607,11 @@ export const api = {
       method: "POST",
       body: JSON.stringify({ accountId: activeAccountId, ids, crm_step }),
     }),
+  bulkUpdateCrmEnabled: (ids: number[], crm_enabled: boolean) =>
+    requestJson<{ ok: boolean; updated: number; crm_enabled: boolean }>("/api/crm/contacts/bulk-enabled", {
+      method: "POST",
+      body: JSON.stringify({ accountId: activeAccountId, ids, crm_enabled }),
+    }),
   bulkUnenrollCrmContacts: (ids: number[], removeLabel = true) =>
     requestJson<{ ok: boolean; deleted: number }>("/api/crm/contacts/bulk-unenroll", {
       method: "POST",

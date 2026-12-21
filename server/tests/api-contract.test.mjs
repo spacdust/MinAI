@@ -547,4 +547,44 @@ describe("MinAI HTTP API & Socket.IO Contract Suite", () => {
     });
     assert.equal(recentDisconnected.status, 400);
   });
+
+  it("validates POST /api/crm/contacts/bulk-enabled (400 invalid & 200 bulk pause/resume with account isolation)", async () => {
+    const { accountRepo } = await import("../dist/database/repositories.js");
+    const accA = accountRepo.create("CRM Bulk Pause A").id;
+    const accB = accountRepo.create("CRM Bulk Pause B").id;
+    const c1 = crmRepo.upsertFromOrder({ accountId: accA, phone: "628199000111", name: "CRM A1" });
+    const c2 = crmRepo.upsertFromOrder({ accountId: accA, phone: "628199000222", name: "CRM A2" });
+    const cB = crmRepo.upsertFromOrder({ accountId: accB, phone: "628199000333", name: "CRM B1" });
+
+    // 400 on missing crm_enabled or empty ids
+    const badRes = await fetch(`${baseUrl}/api/crm/contacts/bulk-enabled?accountId=${accA}`, {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ ids: [], crm_enabled: false }),
+    });
+    assert.equal(badRes.status, 400);
+
+    // 200 pause selected in accA, accB untouched
+    const pauseRes = await fetch(`${baseUrl}/api/crm/contacts/bulk-enabled`, {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ accountId: accA, ids: [c1.id, c2.id, cB.id], crm_enabled: false }),
+    });
+    assert.equal(pauseRes.status, 200);
+    const pauseBody = await pauseRes.json();
+    assert.equal(pauseBody.updated, 2);
+    assert.equal(crmRepo.findById(c1.id).crm_enabled, 0);
+    assert.equal(crmRepo.findById(c2.id).crm_enabled, 0);
+    assert.equal(crmRepo.findById(cB.id).crm_enabled, 1, "Cross-account CRM contact must stay untouched");
+
+    // 200 resume c1
+    const resumeRes = await fetch(`${baseUrl}/api/crm/contacts/bulk-enabled`, {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ accountId: accA, ids: [c1.id], crm_enabled: true }),
+    });
+    assert.equal(resumeRes.status, 200);
+    assert.equal(crmRepo.findById(c1.id).crm_enabled, 1);
+    assert.equal(crmRepo.findById(c2.id).crm_enabled, 0);
+  });
 });
