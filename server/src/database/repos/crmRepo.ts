@@ -511,12 +511,13 @@ export const crmRepo = {
 
     const existing = this.findByPhone(lead.phone, accountId);
     if (!existing) {
+      // Anchor CRM countdown to when the trigger label ("Order Selesai") is attached,
+      // NOT when the initial "Order baru" row was created days/hours earlier.
       this.upsertFromOrder({
         accountId,
         phone: lead.phone,
         name: lead.custom_name || lead.push_name || lead.phone,
         leadId: lead.id,
-        ...(latestOrder?.created_at ? { orderedAt: latestOrder.created_at } : {}),
       });
       return true;
     } else if (existing.crm_step === 0) {
@@ -524,8 +525,8 @@ export const crmRepo = {
       // labels.association on reconnect/app-state sync; only advance if a newer order exists.
       if (latestOrder && (!existing.last_order_at || latestOrder.created_at > existing.last_order_at)) {
         db.prepare(
-          `UPDATE crm_contacts SET last_order_at = ?, lead_id = COALESCE(lead_id, ?) WHERE id = ?`
-        ).run(latestOrder.created_at, lead.id, existing.id);
+          `UPDATE crm_contacts SET last_order_at = datetime('now'), lead_id = COALESCE(lead_id, ?) WHERE id = ?`
+        ).run(lead.id, existing.id);
         return true;
       } else if (!existing.lead_id) {
         db.prepare(`UPDATE crm_contacts SET lead_id = ? WHERE id = ?`).run(lead.id, existing.id);
@@ -536,9 +537,9 @@ export const crmRepo = {
       if (latestOrder && (!existing.last_order_at || latestOrder.created_at > existing.last_order_at)) {
         db.prepare(
           `UPDATE crm_contacts
-           SET last_order_at = ?, crm_step = 0, last_crm_at = NULL, crm_enabled = 1, lead_id = COALESCE(lead_id, ?)
+           SET last_order_at = datetime('now'), crm_step = 0, last_crm_at = NULL, crm_enabled = 1, lead_id = COALESCE(lead_id, ?)
            WHERE id = ?`
-        ).run(latestOrder.created_at, lead.id, existing.id);
+        ).run(lead.id, existing.id);
         return true;
       }
       return false;

@@ -25,6 +25,15 @@ Setiap bug yang sudah diperbaiki wajib dicatat menggunakan format berikut:
 
 ## Daftar Bug Teratasi
 
+### [BUG-079] Hitungan Hari CRM Mengikuti Tanggal `Order baru` Bukan Tanggal Pemasangan Label `Order Selesai`
+- **Tanggal Ditemukan / Diperbaiki**: 2026-12-21
+- **Komponen**: `server/src/database/repos/crmRepo.ts`
+- **Tingkat Keparahan**: High
+- **Gejala (Symptom)**: Saat customer sudah punya `Order baru` dari kemarin lalu hari ini baru dipasangi label `Order Selesai`, jadwal CRM Hari ke-1 (`delayDays: 1`) langsung menganggap `last_order_at` = kemarin sehingga bisa langsung terkirim hari ini, bukan besok (H+1 sejak `Order Selesai`).
+- **Akar Masalah (Root Cause)**: `crmRepo.enrollOnTriggerLabel()` mengambil `latestOrder.created_at` dari tabel `orders` dan mengirimkannya sebagai `orderedAt` ke `upsertFromOrder()`, sehingga `last_order_at` memakai waktu pembuatan `Order baru` bukan waktu pemasangan label `Order Selesai`.
+- **Perbaikan (Fix)**: Menghapus override `orderedAt: latestOrder.created_at` pada pendaftaran baru di `enrollOnTriggerLabel()` (serta memakai `datetime('now')` saat transisi ke siklus order baru), sambil mempertahankan guard idempoten `[BUG-062]` saat reconnect Baileys. Menambahkan uji regresi `[BUG-079]` di `server/tests/boundary-invariants.test.mjs`.
+- **Status**: Resolved / Verified
+
 ### [BUG-078] Chat Hilang di Kotak Masuk Saat Filter Label / di Luar 150 Chat Terbaru
 - **Tanggal Ditemukan / Diperbaiki**: 2026-12-20
 - **Komponen**: `client/src/App.tsx`, `client/src/pages/InboxPage.tsx`, `server/src/database/repos/leadRepo.ts`

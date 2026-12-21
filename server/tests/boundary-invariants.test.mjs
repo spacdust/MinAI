@@ -3395,4 +3395,45 @@ describe("MinAI Boundary & Invariant Test Suite (BUG-001 to BUG-056)", () => {
     assert.equal(pendingImages.length, 0);
     assert.equal(typeof executeToolCall, "function");
   });
+
+  it("anchors CRM last_order_at to Order Selesai label attachment time, not yesterday's Order baru ([BUG-079])", () => {
+    const acc = accountRepo.create("Test CRM Order Selesai Anchor");
+    settingsRepo.set("auto_crm_require_label", "Order Selesai", acc.id);
+    const phone = "628199555444";
+    const lead = leadRepo.upsertFromIncoming({
+      accountId: acc.id,
+      jid: `${phone}@s.whatsapp.net`,
+      phone,
+      pushName: "Customer PO Kemarin",
+    });
+
+    // Order baru recorded yesterday
+    const order = orderRepo.create({
+      accountId: acc.id,
+      leadId: lead.id,
+      customerName: "Customer PO Kemarin",
+      phone,
+      address: "Jl. Test Kemarin No. 1",
+      itemsSummary: "Montong 2 Cup (197)",
+    });
+    const yesterdaySql = new Date(Date.now() - 25 * 60 * 60 * 1000)
+      .toISOString()
+      .slice(0, 19)
+      .replace("T", " ");
+    getDb().prepare(`UPDATE orders SET created_at = ? WHERE id = ?`).run(yesterdaySql, order.id);
+
+    // Must NOT be in CRM yet before Order Selesai label
+    assert.equal(crmRepo.findByPhone(phone, acc.id), undefined);
+
+    // Today: attach Order Selesai label
+    const enrolled = crmRepo.enrollOnTriggerLabel(lead, "Order Selesai");
+    assert.equal(enrolled, true);
+
+    const crmContact = crmRepo.findByPhone(phone, acc.id);
+    assert.ok(crmContact, "Must enroll in CRM when Order Selesai is attached");
+    assert.ok(
+      crmContact.last_order_at > yesterdaySql,
+      `CRM last_order_at (${crmContact.last_order_at}) must be anchored to today when Order Selesai was attached, not yesterday (${yesterdaySql})`
+    );
+  });
 });
