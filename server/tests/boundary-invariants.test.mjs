@@ -3279,4 +3279,69 @@ describe("MinAI Boundary & Invariant Test Suite (BUG-001 to BUG-056)", () => {
     );
     assert.ok(styleSys, "buildDeepSeekMessages must include strict anti-fact-leakage header for style-bank");
   });
+
+  it("guarantees zero fact/price/product leakage in style-bank.md under multi-store 100-turn stress matrix", async () => {
+    const styleBank = fs.readFileSync(path.join(serverDir, "..", "knowledge", "style-bank.md"), "utf-8");
+
+    // 1. Static audit: style-bank.md must contain ZERO hardcoded prices, hours, weights, or store-specific claims
+    assert.equal(/\bRp\s*\d/i.test(styleBank), false, "style-bank.md must not hardcode Rp <digits>");
+    assert.equal(/\b\d+\s*(ribu|rb)\b/i.test(styleBank), false, "style-bank.md must not hardcode <N> ribu");
+    assert.equal(/\b(127|197|287|98\.500|500\s*gram|1\s*kg)\b/i.test(styleBank), false, "style-bank.md must not hardcode prices or weights");
+    assert.equal(/\b(08\.00|16\.00|Jabodetabek|Montong|Palu|Bali)\b/i.test(styleBank), false, "style-bank.md must not hardcode hours, area, or product origin");
+
+    // 2. Multi-store isolation stress matrix (Store B = Mangga Alpukat, Bandung Raya, no COD, 09.00-17.00)
+    const { updateKnowledgeFile } = await import("../dist/knowledge/loader.js");
+    const storeB = accountRepo.create("Store B Mangga Stress");
+    updateKnowledgeFile(
+      "products.md",
+      `# Produk Store B\n### 1. Mangga Alpukat\n- Paket 1 Kg | Harga Normal: Rp 85.000 | Stok: Tersedia\n- Paket 2 Kg | Harga Normal: Rp 155.000 | Stok: Tersedia\n- Area Pengiriman: Bandung Raya\n- Metode Pembayaran: Transfer Bank\n- Jam Operasional Pengiriman: 09.00 - 17.00 WIB\n`,
+      storeB.id
+    );
+    updateKnowledgeFile(
+      "faq.md",
+      `# FAQ Store B\n**Q: Bisa COD?**\nA: Saat ini pembayaran hanya melalui Transfer Bank.\n`,
+      storeB.id
+    );
+    updateKnowledgeFile("style-bank.md", styleBank, storeB.id);
+
+    const leadB = leadRepo.upsertFromIncoming({
+      accountId: storeB.id,
+      jid: "628199777666@s.whatsapp.net",
+      phone: "628199777666",
+      pushName: "Tester Store B",
+    });
+
+    const prompts = [
+      "Halo, ada katalog?",
+      "Harga berapa kak?",
+      "Bisa COD nggak?",
+      "Mahal banget",
+      "Ada promo diskon?",
+      "Kirim ke Bandung bisa hari ini?",
+      "Ada foto aslinya?",
+      "Lihat dulu ya",
+      "Mau pesan 2 paket",
+      "Tidak berminat, jangan chat lagi",
+    ];
+
+    const t0 = Date.now();
+    for (let round = 0; round < 10; round++) {
+      for (const p of prompts) {
+        const msgs = promptMod.buildDeepSeekMessages(leadB, [], p);
+        const sysJoined = msgs
+          .filter((m) => m.role === "system" && typeof m.content === "string")
+          .map((m) => m.content)
+          .join("\n");
+        assert.ok(sysJoined.includes("Mangga Alpukat") && sysJoined.includes("Rp 85.000"));
+        assert.ok(sysJoined.includes("BUKAN SUMBER HARGA/PROMO/STOK/FAKTA"));
+        assert.equal(
+          /\b(127\.?000|197\.?000|287\.?000|08\.00|16\.00|Jabodetabek|Montong)\b/i.test(sysJoined),
+          false,
+          `Prompt leaked Store A fact on Store B for "${p}"`
+        );
+      }
+    }
+    const elapsedMs = Date.now() - t0;
+    assert.ok(elapsedMs < 2000, `100-turn stress matrix took too long: ${elapsedMs}ms`);
+  });
 });
