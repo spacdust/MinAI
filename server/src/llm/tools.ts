@@ -540,7 +540,7 @@ export async function executeToolCall(
         ok: true,
         queued: true,
         note: catalogTemplate
-          ? "Gambar + Template Teks Katalog sudah masuk antrean sebagai Bubble 1. JANGAN mengulang daftar harga atau menulis ulang 'Ini daftar harga resmi...' di balasan teks — cukup tulis penutup singkat (mis. info ongkir/garansi sesuai Knowledge) atau 1 pertanyaan lanjutan yang relevan (dan jawab pertanyaan lain pelanggan bila ada)."
+          ? "Gambar + Template Teks Katalog sudah masuk antrean sebagai Bubble 1 yang lengkap. JANGAN menulis 'Ini katalognya...', 'Ini daftar harga...', atau kalimat pengantar katalog lagi. Cukup tulis HANYA 1 pertanyaan lanjutan singkat maksimal 12 kata (mis. menanyakan kecamatan jika belum diketahui), kecuali ada pertanyaan spesifik lain dari pelanggan yang belum terjawab."
           : effectiveCaption
             ? "Gambar + caption produk ini sudah masuk antrean dan akan dikirim sebagai 1 bubble khusus produk ini."
             : "Gambar akan otomatis dikirim bersama teks balasan akhirmu dalam 1 bubble.",

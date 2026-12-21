@@ -1209,6 +1209,16 @@ async function processCustomerMessageImpl(
             : [];
 
       if (hasPerImageCaptions) {
+        if (
+          (settingsRepo.get("catalog_caption_template", accountId) ?? "").trim() &&
+          replyBubbles.length >= 2 &&
+          /^(?:ini\s+(?:dia\s+)?(?:katalog|daftar\s+harga|pilihan|harga)|berikut\s+(?:katalog|daftar\s+harga))/i.test(
+            replyBubbles[0].trim()
+          ) &&
+          replyBubbles[replyBubbles.length - 1].includes("?")
+        ) {
+          replyBubbles.splice(0, replyBubbles.length - 1);
+        }
         for (let idx = 0; idx < pendingImages.length; idx++) {
           const img = pendingImages[idx];
           const captionText =
