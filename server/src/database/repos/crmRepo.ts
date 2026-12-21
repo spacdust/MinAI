@@ -42,6 +42,22 @@ function hasCrmTriggerLabel(
   return Boolean(row);
 }
 
+function normalizeSqlTimestamp(raw?: string | null): string | null {
+  if (typeof raw !== "string") return null;
+  const trimmed = raw.trim();
+  if (!trimmed) return null;
+  if (/^\d{4}-\d{2}-\d{2}$/.test(trimmed)) {
+    return `${trimmed} 00:00:00`;
+  }
+  if (/^\d{4}-\d{2}-\d{2} \d{2}:\d{2}:\d{2}$/.test(trimmed)) {
+    const parsed = new Date(trimmed.replace(" ", "T") + "Z");
+    return Number.isNaN(parsed.getTime()) ? null : trimmed;
+  }
+  const parsed = new Date(trimmed);
+  if (Number.isNaN(parsed.getTime())) return null;
+  return parsed.toISOString().slice(0, 19).replace("T", " ");
+}
+
 export const crmRepo = {
   list(opts: { accountId?: number; search?: string; filter?: "all" | "active" | "paused" } = {}): CrmContact[] {
     const accountId = opts.accountId ?? 1;
@@ -182,7 +198,7 @@ export const crmRepo = {
   },
 
   upsertBulk(
-    items: Array<{ phone: string; name?: string }>,
+    items: Array<{ phone: string; name?: string; crm_step?: number; last_order_at?: string }>,
     source: "import" | "manual" = "import",
     accountId = 1
   ): { added: number; updated: number } {
@@ -195,18 +211,32 @@ export const crmRepo = {
       if (phone.length < 9) continue;
       const existing = this.findByPhone(phone, accountId);
       const cleanName = item.name?.trim() || existing?.name || phone;
+      const hasStep = item.crm_step !== undefined && Number.isFinite(Number(item.crm_step));
+      const nextStep = hasStep ? Math.max(0, Math.floor(Number(item.crm_step))) : undefined;
+      const customOrderAt = normalizeSqlTimestamp(item.last_order_at);
 
       if (!existing) {
         const linkedLead = leadRepo.findByPhone(phone, accountId);
-        db.prepare(
-          `INSERT INTO crm_contacts (account_id, phone, name, source, lead_id, last_order_at)
-           VALUES (?, ?, ?, ?, ?, datetime('now'))`
-        ).run(accountId, phone, cleanName, source, linkedLead?.id ?? null);
+        if (customOrderAt) {
+          db.prepare(
+            `INSERT INTO crm_contacts (account_id, phone, name, source, lead_id, crm_step, last_order_at)
+             VALUES (?, ?, ?, ?, ?, ?, ?)`
+          ).run(accountId, phone, cleanName, source, linkedLead?.id ?? null, nextStep ?? 0, customOrderAt);
+        } else {
+          db.prepare(
+            `INSERT INTO crm_contacts (account_id, phone, name, source, lead_id, crm_step, last_order_at)
+             VALUES (?, ?, ?, ?, ?, ?, datetime('now'))`
+          ).run(accountId, phone, cleanName, source, linkedLead?.id ?? null, nextStep ?? 0);
+        }
         added++;
       } else {
         db.prepare(
-          `UPDATE crm_contacts SET name = ? WHERE id = ?`
-        ).run(cleanName, existing.id);
+          `UPDATE crm_contacts
+           SET name = ?,
+               crm_step = COALESCE(?, crm_step),
+               last_order_at = COALESCE(?, last_order_at)
+           WHERE id = ?`
+        ).run(cleanName, nextStep ?? null, customOrderAt, existing.id);
         updated++;
       }
     }
@@ -391,7 +421,7 @@ export const crmRepo = {
 
   update(
     id: number,
-    patch: { name?: string; crm_enabled?: boolean; crm_step?: number }
+    patch: { name?: string; crm_enabled?: boolean; crm_step?: number; last_order_at?: string }
   ): CrmContact | undefined {
     const existing = this.findById(id);
     if (!existing) return undefined;
@@ -402,15 +432,30 @@ export const crmRepo = {
       patch.crm_step !== undefined
         ? Math.max(0, Math.floor(Number(patch.crm_step) || 0))
         : existing.crm_step;
+    const customOrderAt = normalizeSqlTimestamp(patch.last_order_at);
 
     if (patch.crm_step !== undefined) {
+      if (customOrderAt) {
+        getDb()
+          .prepare(
+            `UPDATE crm_contacts
+             SET name = ?, crm_enabled = ?, crm_step = ?, last_order_at = ?
+             WHERE id = ?`
+          )
+          .run(nextName, nextEnabled, nextStep, customOrderAt, id);
+      } else {
+        getDb()
+          .prepare(
+            `UPDATE crm_contacts
+             SET name = ?, crm_enabled = ?, crm_step = ?, last_order_at = datetime('now')
+             WHERE id = ?`
+          )
+          .run(nextName, nextEnabled, nextStep, id);
+      }
+    } else if (customOrderAt) {
       getDb()
-        .prepare(
-          `UPDATE crm_contacts
-           SET name = ?, crm_enabled = ?, crm_step = ?, last_order_at = datetime('now')
-           WHERE id = ?`
-        )
-        .run(nextName, nextEnabled, nextStep, id);
+        .prepare(`UPDATE crm_contacts SET name = ?, crm_enabled = ?, last_order_at = ? WHERE id = ?`)
+        .run(nextName, nextEnabled, customOrderAt, id);
     } else {
       getDb()
         .prepare(`UPDATE crm_contacts SET name = ?, crm_enabled = ? WHERE id = ?`)

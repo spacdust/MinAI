@@ -587,4 +587,44 @@ describe("MinAI HTTP API & Socket.IO Contract Suite", () => {
     assert.equal(crmRepo.findById(c1.id).crm_enabled, 1);
     assert.equal(crmRepo.findById(c2.id).crm_enabled, 0);
   });
+
+  it("supports optional last_order_at & crm_step in POST /api/crm/contacts/import and PATCH /api/crm/contacts/:id", async () => {
+    const { accountRepo } = await import("../dist/database/repositories.js");
+    const accId = accountRepo.create("CRM Dated Import").id;
+
+    const importRes = await fetch(`${baseUrl}/api/crm/contacts/import?accountId=${accId}`, {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({
+        contacts: [
+          { phone: "628199000777", name: "Dewi Historis", crm_step: 7, last_order_at: "2026-10-24" },
+          { phone: "628199000888", name: "Latif Hari Ini", crm_step: 0, last_order_at: "2026-12-21" },
+        ],
+      }),
+    });
+    assert.equal(importRes.status, 200);
+    const dewi = crmRepo.findByPhone("628199000777", accId);
+    assert.ok(dewi);
+    assert.equal(dewi.crm_step, 7);
+    assert.equal(dewi.last_order_at, "2026-10-24 00:00:00");
+
+    // 400 on invalid last_order_at in PATCH
+    const badPatch = await fetch(`${baseUrl}/api/crm/contacts/${dewi.id}`, {
+      method: "PATCH",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ crm_step: 5, last_order_at: "bukan-tanggal" }),
+    });
+    assert.equal(badPatch.status, 400);
+
+    // 200 on valid last_order_at in PATCH (does not overwrite with datetime('now'))
+    const okPatch = await fetch(`${baseUrl}/api/crm/contacts/${dewi.id}`, {
+      method: "PATCH",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ crm_step: 4, last_order_at: "2026-12-03" }),
+    });
+    assert.equal(okPatch.status, 200);
+    const patchBody = await okPatch.json();
+    assert.equal(patchBody.contact.crm_step, 4);
+    assert.equal(patchBody.contact.last_order_at, "2026-12-03 00:00:00");
+  });
 });

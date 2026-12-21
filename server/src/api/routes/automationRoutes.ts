@@ -228,7 +228,7 @@ export function registerAutomationRoutes(apiRouter: Router, io: SocketIOServer):
   apiRouter.post("/crm/contacts/import", (req, res) => {
     const accountId = parseAccountId(req);
     const { contacts } = req.body as {
-      contacts?: Array<{ phone: string; name?: string }>;
+      contacts?: Array<{ phone: string; name?: string; crm_step?: number; last_order_at?: string }>;
     };
     if (!Array.isArray(contacts)) {
       res.status(400).json({ error: "Payload contacts harus berupa array" });
@@ -269,12 +269,22 @@ export function registerAutomationRoutes(apiRouter: Router, io: SocketIOServer):
 
   apiRouter.patch("/crm/contacts/:id", (req, res) => {
     const id = Number(req.params.id);
-    const { name, crm_enabled, crm_step } = req.body as {
+    const { name, crm_enabled, crm_step, last_order_at } = req.body as {
       name?: string;
       crm_enabled?: boolean;
       crm_step?: number;
+      last_order_at?: string;
     };
-    const updated = crmRepo.update(id, { name, crm_enabled, crm_step });
+    if (last_order_at !== undefined && typeof last_order_at === "string" && last_order_at.trim() !== "") {
+      const normalized = /^\d{4}-\d{2}-\d{2}$/.test(last_order_at.trim())
+        ? new Date(`${last_order_at.trim()}T00:00:00Z`)
+        : new Date(last_order_at.trim().replace(" ", "T"));
+      if (Number.isNaN(normalized.getTime())) {
+        res.status(400).json({ error: "Format last_order_at tidak valid" });
+        return;
+      }
+    }
+    const updated = crmRepo.update(id, { name, crm_enabled, crm_step, last_order_at });
     if (!updated) {
       res.status(404).json({ error: "Kontak CRM tidak ditemukan" });
       return;
