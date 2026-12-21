@@ -36,6 +36,7 @@ import {
   resolveCrmCatalogPromptOptions,
   type CatalogProductImageEntry,
 } from "./promptBuilder.js";
+import { retrieveStyleBankContext } from "./styleBankRetriever.js";
 import { DEEPSEEK_TOOLS, executeToolCall, loadPendingProductImage, type PendingProductImage } from "./tools.js";
 
 export const DEFAULT_DEEPSEEK_BASE_URL = "https://api.deepseek.com";
@@ -1384,9 +1385,26 @@ export async function generateFollowUpMessage(
     content: formatMessageContentWithQuote(m),
   }));
 
+  const styleRef = retrieveStyleBankContext({
+    styleBank: getKnowledge(accountId).styleBank,
+    recentMessages,
+    isFollowUp: true,
+    followUpStep: layerIndex,
+  });
+
   const messages: ChatCompletionMessageParam[] = [
     { role: "system", content: buildStaticSystemPrompt({ accountId: lead.account_id ?? 1 }) },
     { role: "system", content: buildDynamicLeadContext(lead, "") },
+    ...(styleRef.text
+      ? [
+          {
+            role: "system" as const,
+            content:
+              `=== REFERENSI GAYA KALIMAT FOLLOW-UP (HANYA GAYA BAHASA, MAKS 12 KATA, 1 BUBBLE) ===\n` +
+              `PERHATIAN: Jangan mengambil angka harga/promo/stok dari contoh ini — seluruh fakta wajib dari PRODUCT KNOWLEDGE & FAQ aktif.\n${styleRef.text}`,
+          },
+        ]
+      : []),
     ...history,
     {
       role: "system",

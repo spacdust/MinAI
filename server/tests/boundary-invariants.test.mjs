@@ -3220,4 +3220,63 @@ describe("MinAI Boundary & Invariant Test Suite (BUG-001 to BUG-056)", () => {
       assert.ok(labelRes.leads.some((l) => l.id === id));
     }
   });
+
+  it("retrieves only relevant style-bank.md categories per customer intent & FU step within token budget", async () => {
+    const styleBank = fs.readFileSync(path.join(serverDir, "..", "knowledge", "style-bank.md"), "utf-8");
+    const { parseStyleBankSections, retrieveStyleBankContext } = await import(
+      "../dist/llm/styleBankRetriever.js"
+    );
+
+    const sections = parseStyleBankSections(styleBank);
+    assert.ok(sections.length >= 20, `Expected >=20 style bank categories, got ${sections.length}`);
+
+    const matrixCases = [
+      { latestText: "Halo, ada katalog Montong?", expectAny: ["1", "6A"] },
+      { latestText: "Takut ketipu kalau transfer, bisa COD?", expectAny: ["7"] },
+      { latestText: "Mahal banget satu cup 127 ribu", expectAny: ["10"] },
+      { latestText: "Ada promo atau diskon?", expectAny: ["11"] },
+      { latestText: "Daerah Bekasi bisa kirim hari ini?", expectAny: ["2", "12"] },
+      { latestText: "Ada foto aslinya kak? Kayak gimana bentuknya", expectAny: ["13"] },
+      { latestText: "Lihat dulu ya kak, mikir dulu", expectAny: ["14"] },
+      { latestText: "Ada bijinya atau tanpa biji? Berapa gram?", expectAny: ["9", "4"] },
+      { latestText: "Mau order 2 cup COD ya", expectAny: ["20", "19"] },
+      { latestText: "Tidak berminat, jangan chat lagi", expectAny: ["22"] },
+    ];
+
+    for (const c of matrixCases) {
+      const res = retrieveStyleBankContext({ styleBank, latestText: c.latestText });
+      assert.ok(res.matchedIds.length >= 1 && res.matchedIds.length <= 3, `Matched IDs count out of range for "${c.latestText}"`);
+      assert.ok(
+        c.expectAny.some((id) => res.matchedIds.includes(id)),
+        `Expected one of [${c.expectAny.join(",")}] for "${c.latestText}", got [${res.matchedIds.join(",")}]`
+      );
+      assert.ok(res.text.length <= 4800, `Retrieved text exceeded 4800 chars (${res.text.length})`);
+      assert.ok(res.text.length < styleBank.length * 0.25, "Must save >75% tokens compared to full bank");
+    }
+
+    // Follow-Up step retrieval matrix (FU1->15, FU2->16, FU3->17, FU4->18)
+    for (let step = 0; step < 4; step++) {
+      const fuRes = retrieveStyleBankContext({
+        styleBank,
+        isFollowUp: true,
+        followUpStep: step,
+        recentMessages: [{ sender_type: "customer", content: "Bisa COD?" }],
+      });
+      assert.ok(fuRes.matchedIds.includes(String(15 + step)), `FU step ${step} must include category ${15 + step}`);
+      assert.ok(fuRes.text.length <= 4800);
+    }
+
+    // Verify buildDeepSeekMessages injects anti-fact-leakage guardrail alongside style-bank
+    const sampleLead = leadRepo.upsertFromIncoming({
+      accountId,
+      jid: "628199888777@s.whatsapp.net",
+      phone: "628199888777",
+      pushName: "Tester Gaya",
+    });
+    const built = promptMod.buildDeepSeekMessages(sampleLead, [], "Ada promo kak?");
+    const styleSys = built.find(
+      (m) => m.role === "system" && typeof m.content === "string" && m.content.includes("BUKAN SUMBER HARGA/PROMO/STOK/FAKTA")
+    );
+    assert.ok(styleSys, "buildDeepSeekMessages must include strict anti-fact-leakage header for style-bank");
+  });
 });

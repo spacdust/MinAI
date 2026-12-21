@@ -46,13 +46,14 @@ import {
 } from "@/utils/knowledgeParser";
 import { downloadProductBackupJson, parseProductBackupFile } from "@/utils/productBackup";
 
-type KnowledgeFileTab = "products.md" | "system-rules.md" | "faq.md" | "ads-mapping.json";
+type KnowledgeFileTab = "products.md" | "system-rules.md" | "faq.md" | "ads-mapping.json" | "style-bank.md";
 type KnowledgeTab = KnowledgeFileTab | "instructions";
 
 const TAB_LABELS: Array<{ id: KnowledgeTab; label: string }> = [
   { id: "products.md", label: "Produk & Harga" },
   { id: "system-rules.md", label: "Aturan CS" },
   { id: "instructions", label: "Instruksi AI" },
+  { id: "style-bank.md", label: "Bank Kalimat" },
   { id: "faq.md", label: "Tanya Jawab (FAQ)" },
   { id: "ads-mapping.json", label: "Pemetaan Iklan FB" },
 ];
@@ -206,6 +207,7 @@ export function KnowledgePage() {
     if (file === "products.md") return serializeProductsMarkdown(productsData);
     if (file === "system-rules.md") return serializeRulesMarkdown(rulesData);
     if (file === "faq.md") return serializeFaqMarkdown(faqItems);
+    if (file === "style-bank.md") return rawDraft;
     return serializeAdsMappingJson(adsItems);
   };
 
@@ -473,6 +475,18 @@ export function KnowledgePage() {
                 onChange={(e) => setRawDraft(e.target.value)}
                 className="min-h-[460px] font-mono text-xs leading-relaxed"
               />
+            ) : activeTab === "style-bank.md" ? (
+              <div className="space-y-3">
+                <div className="rounded-lg border border-emerald-500/20 bg-emerald-500/5 px-3 py-2 text-xs text-muted-foreground">
+                  Bank Kalimat &amp; Simulasi Percakapan diambil otomatis per topik yang paling relevan dengan chat pelanggan (hemat token, tidak mengirim seluruh file setiap chat). Gunakan subjudul <code className="text-emerald-400">### 1. Judul</code> s/d <code className="text-emerald-400">### 22. Judul</code>.
+                </div>
+                <Textarea
+                  value={rawDraft}
+                  onChange={(e) => setRawDraft(e.target.value)}
+                  className="min-h-[460px] font-mono text-xs leading-relaxed"
+                  placeholder="Tempel Bank Kalimat Persuasif & Simulasi Percakapan di sini..."
+                />
+              </div>
             ) : activeTab === "products.md" ? (
               <div className="space-y-6">
                 <div className="flex items-center justify-between">

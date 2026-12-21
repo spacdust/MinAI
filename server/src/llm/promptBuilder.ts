@@ -9,6 +9,7 @@ import {
   type Message,
 } from "../database/repositories.js";
 import { getKnowledge } from "../knowledge/loader.js";
+import { retrieveStyleBankContext } from "./styleBankRetriever.js";
 
 function extractShippingPaymentSection(productsMd: string): string {
   const match = productsMd.match(/(?:^|\n)(##\s*Informasi Pengiriman[^\n]*[\s\S]*?)(?=\n##\s+|$)/i);
@@ -381,9 +382,24 @@ export function buildDeepSeekMessages(
     isCrm,
     crmContact?.crm_step ?? 0
   );
+  const styleRef = retrieveStyleBankContext({
+    styleBank: getKnowledge(accountId).styleBank,
+    latestText,
+    recentMessages,
+  });
   const result: ChatCompletionMessageParam[] = [
     { role: "system", content: buildStaticSystemPrompt(catalogOptions) },
     { role: "system", content: buildDynamicLeadContext(lead, latestText) },
+    ...(styleRef.text
+      ? [
+          {
+            role: "system" as const,
+            content:
+              `=== REFERENSI GAYA BAHASA SAJA (BUKAN SUMBER HARGA/PROMO/STOK/FAKTA) ===\n` +
+              `PERHATIAN: Bagian ini HANYA referensi gaya bahasa & pola 2 bubble. DILARANG mengambil angka harga, nominal diskon/hemat, promo, garansi, atau klaim stok dari contoh di bawah — seluruh fakta WAJIB mengikuti PRODUCT KNOWLEDGE & FAQ aktif di atas.\n${styleRef.text}`,
+          },
+        ]
+      : []),
   ];
 
   for (const msg of recentMessages) {

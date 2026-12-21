@@ -8,6 +8,7 @@ export const ALLOWED_KNOWLEDGE_FILES = [
   "products.md",
   "faq.md",
   "ads-mapping.json",
+  "style-bank.md",
 ] as const;
 
 export type KnowledgeFilename = (typeof ALLOWED_KNOWLEDGE_FILES)[number];
@@ -22,6 +23,7 @@ export interface KnowledgeBundle {
   systemRules: string;
   products: string;
   faq: string;
+  styleBank: string;
   adsMapping: AdCampaignRule[];
   rawFiles: Record<KnowledgeFilename, string>;
 }
@@ -79,6 +81,7 @@ export function loadKnowledge(accountId = 1): KnowledgeBundle {
     systemRules: rawFiles["system-rules.md"],
     products: rawFiles["products.md"],
     faq: rawFiles["faq.md"],
+    styleBank: rawFiles["style-bank.md"],
     adsMapping,
     rawFiles,
   };
@@ -142,6 +145,7 @@ export function initAccountKnowledge(
       "system-rules.md": "# Aturan & Persona CS\n",
       "faq.md": "# Tanya Jawab (FAQ)\n",
       "ads-mapping.json": JSON.stringify({ campaigns: [] }, null, 2),
+      "style-bank.md": "# Bank Kalimat & Simulasi Percakapan\n",
     };
     for (const file of ALLOWED_KNOWLEDGE_FILES) {
       fs.writeFileSync(path.join(dir, file), freshTemplates[file], "utf-8");
