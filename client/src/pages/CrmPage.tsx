@@ -1269,7 +1269,7 @@ export function CrmPage({ onOpenInInbox }: { onOpenInInbox?: (leadId: number) =>
                                   <span className="text-muted-foreground">Belum ada pesan</span>
                                 )}
                               </div>
-                              {c.last_message_at && (
+                              {c.last_message_at && !c.last_message_at.startsWith("1970-") && (
                                 <div className="mt-0.5 font-mono text-[10px] text-muted-foreground">
                                   {new Date(
                                     c.last_message_at.includes("T")
