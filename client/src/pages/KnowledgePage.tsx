@@ -173,6 +173,7 @@ export function KnowledgePage() {
   const [autoEscalateLocation, setAutoEscalateLocation] = useState(false);
   const [autoEscalateSilent, setAutoEscalateSilent] = useState(true);
   const [aiSplitLongReply, setAiSplitLongReply] = useState(true);
+  const [catalogCaptionTemplate, setCatalogCaptionTemplate] = useState("");
   const [instructionsFreeTextMode, setInstructionsFreeTextMode] = useState(false);
   const [guidelineCards, setGuidelineCards] = useState<string[]>([]);
   const [pendingDeleteRuleIdx, setPendingDeleteRuleIdx] = useState<number | null>(null);
@@ -221,6 +222,7 @@ export function KnowledgePage() {
       setAutoEscalateLocation(settings.auto_escalate_location === "true");
       setAutoEscalateSilent(settings.auto_escalate_silent !== "false");
       setAiSplitLongReply(settings.ai_split_long_reply !== "false");
+      setCatalogCaptionTemplate(settings.catalog_caption_template ?? "");
     };
 
     const loadAll = () => {
@@ -351,6 +353,9 @@ export function KnowledgePage() {
     const file = getFileNameForTab(activeTab);
     try {
       const res = await api.updateKnowledge(file, contentToSave);
+      if (file === "products.md") {
+        await api.updateSettings({ catalog_caption_template: catalogCaptionTemplate });
+      }
       setRawFiles(res.rawFiles);
       setRawDraft(contentToSave);
       toast({
@@ -990,6 +995,20 @@ export function KnowledgePage() {
                         }
                         placeholder="Contoh: Setiap hari pukul 09.00 – 17.00"
                       />
+                    </div>
+                    <div className="space-y-1">
+                      <label className="text-xs font-medium">
+                        Template Teks Katalog (Opsional)
+                      </label>
+                      <Textarea
+                        value={catalogCaptionTemplate}
+                        onChange={(e) => setCatalogCaptionTemplate(e.target.value)}
+                        className="min-h-[96px] font-mono text-xs"
+                        placeholder={`Kosongkan jika ingin AI menyusun otomatis.\nContoh:\n✅ Paket 1 Cup Harga perCup Rp127.000\n✅ Paket 2 Cup Harga perCup 98.500 *syarat beli 2 cup\n✅ Paket 3 Cup Harga PerCup 95.666 *syarat beli 3 cup`}
+                      />
+                      <p className="text-[11px] text-muted-foreground">
+                        Jika diisi, setiap pengiriman gambar katalog dan daftar harga akan memakai format ini persis apa adanya.
+                      </p>
                     </div>
                   </div>
                 </div>

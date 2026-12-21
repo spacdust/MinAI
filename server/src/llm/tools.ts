@@ -502,7 +502,18 @@ export async function executeToolCall(
         resolvedRequestedUrl = matchedEntry.catalogImageUrl;
       }
     }
-    const loaded = loadPendingProductImage(resolvedRequestedUrl, caption);
+    const isCatalogImageSend =
+      !wantsRealPhoto &&
+      (!matchedEntry ||
+        matchedEntry.catalogImageUrl === resolvedRequestedUrl ||
+        !matchedEntry.realImageUrls.includes(resolvedRequestedUrl));
+    const catalogTemplate =
+      isCatalogImageSend && catalogEntries.length <= 1
+        ? (settingsRepo.get("catalog_caption_template", accountId) ?? "").replace(/\r\n/g, "\n").trim()
+        : "";
+    const effectiveCaption = catalogTemplate || caption;
+
+    const loaded = loadPendingProductImage(resolvedRequestedUrl, effectiveCaption);
     if (!loaded.image) {
       return JSON.stringify({ ok: false, error: loaded.error ?? "Gambar produk tidak tersedia" });
     }
@@ -524,11 +535,11 @@ export async function executeToolCall(
           }
         }
       }
-      logger.info({ leadId: ctx.lead.id, mediaUrl, hasCaption: Boolean(caption) }, "Queued product image for reply");
+      logger.info({ leadId: ctx.lead.id, mediaUrl, hasCaption: Boolean(effectiveCaption) }, "Queued product image for reply");
       return JSON.stringify({
         ok: true,
         queued: true,
-        note: caption
+        note: effectiveCaption
           ? "Gambar + caption produk ini sudah masuk antrean dan akan dikirim sebagai 1 bubble khusus produk ini."
           : "Gambar akan otomatis dikirim bersama teks balasan akhirmu dalam 1 bubble.",
       });
@@ -537,7 +548,7 @@ export async function executeToolCall(
     const waMessageId = await sendWhatsAppImage(
       ctx.lead.jid,
       buffer,
-      caption || undefined,
+      effectiveCaption || undefined,
       accountId,
       undefined,
       { channel: "ai_reply", leadId: ctx.lead.id }
