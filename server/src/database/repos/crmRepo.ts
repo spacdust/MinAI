@@ -84,7 +84,7 @@ export const crmRepo = {
                 (SELECT m.content FROM messages m WHERE m.lead_id = l.id ORDER BY m.created_at DESC, m.id DESC LIMIT 1) as last_message_preview
          FROM crm_contacts c
          LEFT JOIN leads l ON l.id = COALESCE(
-           c.lead_id,
+           (SELECT l1.id FROM leads l1 WHERE l1.id = c.lead_id AND l1.account_id = c.account_id LIMIT 1),
            (SELECT l2.id FROM leads l2
             WHERE l2.account_id = c.account_id AND l2.phone = c.phone
             ORDER BY l2.id DESC LIMIT 1)
@@ -230,13 +230,15 @@ export const crmRepo = {
         }
         added++;
       } else {
+        const linkedLead = leadRepo.findByPhone(phone, accountId);
         db.prepare(
           `UPDATE crm_contacts
            SET name = ?,
+               lead_id = COALESCE(?, lead_id),
                crm_step = COALESCE(?, crm_step),
                last_order_at = COALESCE(?, last_order_at)
            WHERE id = ?`
-        ).run(cleanName, nextStep ?? null, customOrderAt, existing.id);
+        ).run(cleanName, linkedLead?.id ?? null, nextStep ?? null, customOrderAt, existing.id);
         updated++;
       }
     }
@@ -528,7 +530,7 @@ export const crmRepo = {
         `SELECT c.*
          FROM crm_contacts c
          LEFT JOIN leads l ON l.id = COALESCE(
-           c.lead_id,
+           (SELECT l1.id FROM leads l1 WHERE l1.id = c.lead_id AND l1.account_id = c.account_id LIMIT 1),
            (SELECT l2.id FROM leads l2
             WHERE l2.account_id = c.account_id AND l2.phone = c.phone
             ORDER BY l2.id DESC LIMIT 1)

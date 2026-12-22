@@ -3521,4 +3521,32 @@ describe("MinAI Boundary & Invariant Test Suite (BUG-001 to BUG-056)", () => {
     assert.equal(res2.length, 1);
     assert.equal(res2[0].imageUrl, "/api/media/real-1.jpg");
   });
+
+  it("recovers crmRepo.list visibility when crm_contacts.lead_id is dangling/deleted by falling back to phone", async () => {
+    const { accountRepo, crmRepo, labelRepo } = await import("../dist/database/repositories.js");
+    const { getDb } = await import("../dist/database/db.js");
+    const accId = accountRepo.create("Dangling CRM LeadId").id;
+    settingsRepo.set("auto_crm_require_label", "Order Selesai", accId);
+    const lbl = labelRepo.upsert({ id: "lbl-selesai-dang", name: "Order Selesai", color: 2, accountId: accId });
+
+    const lead = leadRepo.upsertFromIncoming({
+      accountId: accId,
+      jid: "6281199988877@s.whatsapp.net",
+      phone: "6281199988877",
+      pushName: "Kak Manda Test",
+    });
+    labelRepo.attachToLead(lead.id, lbl.id, accId);
+
+    // Insert CRM row pointing to a non-existent/deleted lead_id (e.g. 999999)
+    getDb()
+      .prepare(
+        `INSERT INTO crm_contacts (account_id, phone, name, source, lead_id, crm_step)
+         VALUES (?, ?, ?, 'order', ?, 2)`
+      )
+      .run(accId, "6281199988877", "Kak Manda Test", 999999);
+
+    const list = crmRepo.list({ accountId: accId, filter: "all" });
+    assert.equal(list.length, 1, "CRM contact with dangling lead_id must still resolve active lead by phone");
+    assert.equal(list[0].phone, "6281199988877");
+  });
 });
