@@ -3436,4 +3436,53 @@ describe("MinAI Boundary & Invariant Test Suite (BUG-001 to BUG-056)", () => {
       `CRM last_order_at (${crmContact.last_order_at}) must be anchored to today when Order Selesai was attached, not yesterday (${yesterdaySql})`
     );
   });
+
+  it("skips missing-key records in Baileys decodeSyncdSnapshot so remaining labels decode cleanly", async () => {
+    const crypto = await import("node:crypto");
+    const { proto, encodeSyncdPatch, decodeSyncdSnapshot } = await import("@whiskeysockets/baileys");
+
+    const validKeyId = Buffer.from("VALIDKEY");
+    const validKeyData = crypto.randomBytes(32);
+    const missingKeyId = Buffer.from("ABQAABCz");
+
+    const { patch } = await encodeSyncdPatch(
+      {
+        type: "regular",
+        index: ["label_edit", "42"],
+        syncAction: {
+          labelEditAction: { name: "Label Dari HP", color: 3, deleted: false },
+          timestamp: Date.now(),
+        },
+        apiVersion: 3,
+        operation: proto.SyncdMutation.SyncdOperation.SET,
+      },
+      validKeyId.toString("base64"),
+      { version: 1, hash: Buffer.alloc(128), indexValueMap: {} },
+      async (id) => (id === validKeyId.toString("base64") ? { keyData: validKeyData } : undefined)
+    );
+
+    const poisonedRecord = {
+      index: { blob: crypto.randomBytes(32) },
+      value: { blob: crypto.randomBytes(64) },
+      keyId: { id: missingKeyId },
+    };
+
+    const snapshot = {
+      version: { version: 2 },
+      records: [poisonedRecord, patch.mutations[0].record],
+      keyId: { id: validKeyId },
+    };
+
+    const { mutationMap } = await decodeSyncdSnapshot(
+      "regular",
+      snapshot,
+      async (id) => (id === validKeyId.toString("base64") ? { keyData: validKeyData } : undefined),
+      undefined,
+      false
+    );
+
+    const decoded = Object.values(mutationMap);
+    assert.equal(decoded.length, 1, "Must skip missing-key record and decode valid label");
+    assert.equal(decoded[0].syncAction.value?.labelEditAction?.name, "Label Dari HP");
+  });
 });
