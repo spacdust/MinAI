@@ -46,11 +46,17 @@ import {
 import type { Lead, LeadStatus, Order, WaLabel } from "@/types";
 
 interface LeadsOrdersPageProps {
+  isActive?: boolean;
   onOrderUpdated: (order: Order) => void;
   onOpenInInbox?: (leadId: number) => void;
 }
 
-export function LeadsOrdersPage({ onOpenInInbox }: LeadsOrdersPageProps) {
+export function LeadsOrdersPage({ isActive = true, onOpenInInbox }: LeadsOrdersPageProps) {
+  const isActiveRef = useRef(isActive);
+  const dirtyRef = useRef(false);
+  useEffect(() => {
+    isActiveRef.current = isActive;
+  }, [isActive]);
   const { toast } = useToast();
   const [search, setSearch] = useState("");
   const [dateRange, setDateRange] = useState<"today" | "7d" | "30d" | "all" | "custom">("all");
@@ -173,10 +179,21 @@ export function LeadsOrdersPage({ onOpenInInbox }: LeadsOrdersPageProps) {
   }, []);
 
   useEffect(() => {
+    if (isActive && dirtyRef.current) {
+      dirtyRef.current = false;
+      void fetchData();
+    }
+  }, [isActive, fetchData]);
+
+  useEffect(() => {
     const socket = getSocket();
     let timer: ReturnType<typeof setTimeout> | null = null;
     const scheduleRefresh = (payload?: { accountId?: number }) => {
       if (payload?.accountId !== undefined && payload.accountId !== getActiveAccountId()) return;
+      if (!isActiveRef.current) {
+        dirtyRef.current = true;
+        return;
+      }
       if (timer) clearTimeout(timer);
       timer = setTimeout(() => {
         void fetchData();
@@ -191,7 +208,7 @@ export function LeadsOrdersPage({ onOpenInInbox }: LeadsOrdersPageProps) {
             })
             .catch(() => {});
         }
-      }, 200);
+      }, 650);
     };
     const onLabelsUpdated = ({ accountId, labels }: { accountId?: number; labels: WaLabel[] }) => {
       if (accountId !== undefined && accountId !== getActiveAccountId()) return;

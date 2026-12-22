@@ -198,7 +198,12 @@ function CrmStepDropdown({
   );
 }
 
-export function CrmPage({ onOpenInInbox }: { onOpenInInbox?: (leadId: number) => void }) {
+export function CrmPage({ isActive = true, onOpenInInbox }: { isActive?: boolean; onOpenInInbox?: (leadId: number) => void }) {
+  const isActiveRef = useRef(isActive);
+  const dirtyRef = useRef(false);
+  useEffect(() => {
+    isActiveRef.current = isActive;
+  }, [isActive]);
   const { toast } = useToast();
   const [subTab, setSubTab] = useState<"dashboard" | "contacts" | "layers" | "config" | "catalog">(
     "dashboard"
@@ -472,6 +477,14 @@ export function CrmPage({ onOpenInInbox }: { onOpenInInbox?: (leadId: number) =>
   }, [fetchMetrics]);
 
   useEffect(() => {
+    if (isActive && dirtyRef.current) {
+      dirtyRef.current = false;
+      void fetchContacts();
+      void fetchMetrics();
+    }
+  }, [isActive, fetchContacts, fetchMetrics]);
+
+  useEffect(() => {
     const applySettings = (settings: Record<string, string>) => {
       setAutoCrmEnabled(settings.auto_crm_enabled === "true");
       setCrmAiEnabled(settings.crm_ai_enabled !== "false");
@@ -546,11 +559,15 @@ export function CrmPage({ onOpenInInbox }: { onOpenInInbox?: (leadId: number) =>
     let timer: ReturnType<typeof setTimeout> | null = null;
     const scheduleContactsRefresh = (payload?: { accountId?: number }) => {
       if (payload?.accountId !== undefined && payload.accountId !== getActiveAccountId()) return;
+      if (!isActiveRef.current) {
+        dirtyRef.current = true;
+        return;
+      }
       if (timer) clearTimeout(timer);
       timer = setTimeout(() => {
         void fetchContacts();
         void fetchMetrics();
-      }, 200);
+      }, 650);
     };
 
     const onLabelsUpdated = ({

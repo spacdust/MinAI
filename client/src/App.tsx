@@ -150,14 +150,18 @@ function DashboardShell() {
   useEffect(() => {
     let disposed = false;
 
+    let statsTimer: ReturnType<typeof setTimeout> | null = null;
     const refreshStats = () => {
-      const seq = activeLoadSeqRef.current;
-      void api
-        .getStats()
-        .then((s) => {
-          if (!disposed && seq === activeLoadSeqRef.current) setStats(s);
-        })
-        .catch(() => {});
+      if (statsTimer) clearTimeout(statsTimer);
+      statsTimer = setTimeout(() => {
+        const seq = activeLoadSeqRef.current;
+        void api
+          .getStats()
+          .then((s) => {
+            if (!disposed && seq === activeLoadSeqRef.current) setStats(s);
+          })
+          .catch(() => {});
+      }, 800);
     };
 
     const syncAll = () => {
@@ -827,6 +831,7 @@ function DashboardShell() {
             <div className={activeTab === "leads" ? "animate-page-enter" : "hidden"}>
               <LeadsOrdersPage
                 key={activeAccountId}
+                isActive={activeTab === "leads"}
                 onOrderUpdated={handleOrderUpdated}
                 onOpenInInbox={(leadId) => {
                   setFocusedInboxLeadId(leadId);
@@ -840,6 +845,7 @@ function DashboardShell() {
             <div className={activeTab === "followup" ? "animate-page-enter" : "hidden"}>
               <FollowUpPage
                 key={activeAccountId}
+                isActive={activeTab === "followup"}
                 onOpenInInbox={(leadId) => {
                   setFocusedInboxLeadId(leadId);
                   setActiveTab("inbox");
@@ -852,6 +858,7 @@ function DashboardShell() {
             <div className={activeTab === "crm" ? "animate-page-enter" : "hidden"}>
               <CrmPage
                 key={activeAccountId}
+                isActive={activeTab === "crm"}
                 onOpenInInbox={(leadId) => {
                   setFocusedInboxLeadId(leadId);
                   setActiveTab("inbox");

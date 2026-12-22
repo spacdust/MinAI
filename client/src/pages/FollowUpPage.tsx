@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useMemo, useState } from "react";
+import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import {
   ArrowUpDown,
   BarChart3,
@@ -59,7 +59,12 @@ import {
 import type { FollowUpMetrics, MetricsDateRange, WaLabel } from "@/types";
 import { formatLayerSentAt, LEAD_STATUS_LABELS } from "@/utils/labels";
 
-export function FollowUpPage({ onOpenInInbox }: { onOpenInInbox?: (leadId: number) => void }) {
+export function FollowUpPage({ isActive = true, onOpenInInbox }: { isActive?: boolean; onOpenInInbox?: (leadId: number) => void }) {
+  const isActiveRef = useRef(isActive);
+  const dirtyRef = useRef(false);
+  useEffect(() => {
+    isActiveRef.current = isActive;
+  }, [isActive]);
   const { toast } = useToast();
   const [subTab, setSubTab] = useState<"dashboard" | "queue" | "layers" | "config">("dashboard");
   const [drawerLeadId, setDrawerLeadId] = useState<number | null>(null);
@@ -318,6 +323,13 @@ export function FollowUpPage({ onOpenInInbox }: { onOpenInInbox?: (leadId: numbe
   }, [filteredQueue, safeQueuePage, queuePageSize]);
 
   useEffect(() => {
+    if (isActive && dirtyRef.current) {
+      dirtyRef.current = false;
+      void fetchMetrics();
+    }
+  }, [isActive, fetchMetrics]);
+
+  useEffect(() => {
     const applySettings = (settings: Record<string, string>) => {
       setAutoFollowUpEnabled(settings.auto_followup_enabled === "true");
       if (settings.followup_cooldown_seconds) {
@@ -379,10 +391,14 @@ export function FollowUpPage({ onOpenInInbox }: { onOpenInInbox?: (leadId: numbe
     let timer: ReturnType<typeof setTimeout> | null = null;
     const scheduleRefresh = (payload?: { accountId?: number }) => {
       if (payload?.accountId !== undefined && payload.accountId !== getActiveAccountId()) return;
+      if (!isActiveRef.current) {
+        dirtyRef.current = true;
+        return;
+      }
       if (timer) clearTimeout(timer);
       timer = setTimeout(() => {
         void fetchMetrics();
-      }, 250);
+      }, 650);
     };
     const onSettingsUpdated = ({
       accountId,
