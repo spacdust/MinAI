@@ -644,11 +644,37 @@ export function selectFallbackCatalogImages(params: {
   const adAsksCatalog = Boolean(
     params.adTitle && /(?:katalog|promo|daftar\s*harga|produk)/i.test(params.adTitle) && !hasBotHistory
   );
-  if (!isCatalogOrPriceInquiry(params.userText) && !adAsksCatalog) {
+  const replyClaimsRealPhoto =
+    /\b(?:ini\s+(?:dia\s+)?foto\s+asli|berikut\s+foto\s+asli|foto\s+asli(?:nya)?\s+(?:sudah|udah)?\s*(?:[\w]{2,15}\s+)?(?:kirim|terkirim)|penampakan\s+asli(?:nya)?\s+(?:ini|berikut|ya))\b/i.test(
+      params.finalReply
+    );
+  const replyClaimsCatalog =
+    /\b(?:ini\s+(?:dia\s+)?(?:katalog|daftar\s*harga|foto\s*produk)|katalog(?:nya)?\s+(?:sudah|udah)?\s*(?:[\w]{2,15}\s+)?kirim)\b/i.test(
+      params.finalReply
+    );
+  const lastBotMessages = (params.recentMessages ?? [])
+    .filter((m) => m.sender_type === "bot")
+    .slice(-4);
+  const userAcceptedPhotoOffer =
+    /^(?:boleh|iya+|ya+|mau|ok+|oke+|sip+|gas+|kirim(?:\s+aja)?|mana|coba\s*liat|liat)\b/i.test(
+      params.userText.trim()
+    ) &&
+    lastBotMessages.some((m) => /\b(?:foto\s+asli|penampakan\s+asli|kirim\s+foto)\b/i.test(m.content || ""));
+
+  if (
+    !isCatalogOrPriceInquiry(params.userText) &&
+    !adAsksCatalog &&
+    !replyClaimsRealPhoto &&
+    !replyClaimsCatalog &&
+    !userAcceptedPhotoOffer
+  ) {
     return [];
   }
   const hasExplicitCatalogWord =
     isRealProductPhotoInquiry(params.userText) ||
+    replyClaimsRealPhoto ||
+    replyClaimsCatalog ||
+    userAcceptedPhotoOffer ||
     /\b(?:cek\s*harga|daftar\s*harga|price\s*list|pricelist|katalog|menu|brosur|gambar|foto|lihat\s+produk|harga|varian|paket)\b/i.test(
       params.userText
     );
@@ -656,7 +682,8 @@ export function selectFallbackCatalogImages(params: {
   if (!hasExplicitCatalogWord && !replyHasPriceOrCatalog) {
     return [];
   }
-  const wantsRealPhoto = isRealProductPhotoInquiry(params.userText);
+  const wantsRealPhoto =
+    isRealProductPhotoInquiry(params.userText) || replyClaimsRealPhoto || userAcceptedPhotoOffer;
   const rawCatalogEntries = extractCatalogProductImages(params.productsMarkdown);
   const catalogEntries: CatalogProductImageEntry[] = [];
   for (const entry of rawCatalogEntries) {

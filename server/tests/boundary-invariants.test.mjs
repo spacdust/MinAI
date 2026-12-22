@@ -3485,4 +3485,40 @@ describe("MinAI Boundary & Invariant Test Suite (BUG-001 to BUG-056)", () => {
     assert.equal(decoded.length, 1, "Must skip missing-key record and decode valid label");
     assert.equal(decoded[0].syncAction.value?.labelEditAction?.name, "Label Dari HP");
   });
+
+  it("triggers real product photo fallback when user accepts photo offer ('Boleh') or bot claims photo sent", async () => {
+    const { selectFallbackCatalogImages } = await import("../dist/llm/deepseek.js");
+    const productsMd = [
+      "### 1. Produk Test",
+      "- **Gambar Produk**: /api/media/catalog.png",
+      "- **Foto Produk Asli**: /api/media/real-1.jpg",
+      "- **Paket 1**: Rp 100.000",
+    ].join("\n");
+
+    const recentMessages = [
+      { sender_type: "bot", content: "Kalau mau lihat foto aslinya, Anin kirim ya Kak?" },
+    ];
+
+    const res1 = selectFallbackCatalogImages({
+      productsMarkdown: productsMd,
+      userText: "Boleh",
+      finalReply: "Siap Kak, ini foto asli produknya ya 😊",
+      alreadyQueuedCount: 0,
+      pausedOrEscalated: false,
+      recentMessages,
+    });
+    assert.equal(res1.length, 1);
+    assert.equal(res1[0].imageUrl, "/api/media/real-1.jpg");
+
+    const res2 = selectFallbackCatalogImages({
+      productsMarkdown: productsMd,
+      userText: "oke",
+      finalReply: "Ini foto asli produknya ya Kak 😊",
+      alreadyQueuedCount: 0,
+      pausedOrEscalated: false,
+      recentMessages: [],
+    });
+    assert.equal(res2.length, 1);
+    assert.equal(res2[0].imageUrl, "/api/media/real-1.jpg");
+  });
 });
