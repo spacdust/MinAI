@@ -347,7 +347,21 @@ async function executeWaLabelResync(rt: AccountRuntime, accountId: number, force
     if (rt.authKeysRef && (force || rt.hasSyncedLabelsSinceConnect)) {
       await rt.authKeysRef.set({ "app-state-sync-version": { regular: null } });
     }
-    await rt.sock.resyncAppState(["regular"], true);
+    const RESYNC_TIMEOUT_MS = 25_000;
+    let resyncTimer: NodeJS.Timeout | undefined;
+    try {
+      await Promise.race([
+        rt.sock.resyncAppState(["regular"], true),
+        new Promise<never>((_, reject) => {
+          resyncTimer = setTimeout(
+            () => reject(new Error("Sinkronisasi label WhatsApp timeout (>25 detik). Coba lagi beberapa saat.")),
+            RESYNC_TIMEOUT_MS
+          );
+        }),
+      ]);
+    } finally {
+      if (resyncTimer) clearTimeout(resyncTimer);
+    }
     if (rt.pendingAssocPromises.size > 0) {
       await Promise.allSettled(Array.from(rt.pendingAssocPromises));
     }
