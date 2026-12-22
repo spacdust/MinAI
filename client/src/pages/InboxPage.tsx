@@ -155,6 +155,7 @@ export function InboxPage({
   const [labelFilterId, setLabelFilterId] = useState<string>("ALL");
   const [labelFilterDropdownOpen, setLabelFilterDropdownOpen] = useState(false);
   const [serverFilteredLeads, setServerFilteredLeads] = useState<Lead[] | null>(null);
+  const [visibleLeadCount, setVisibleLeadCount] = useState(60);
   const [replyText, setReplyText] = useState("");
   const [replyToMessage, setReplyToMessage] = useState<Message | null>(null);
   const replyInputRef = useRef<HTMLTextAreaElement | null>(null);
@@ -394,6 +395,15 @@ export function InboxPage({
       );
     });
   }, [mergedLeads, search, filter, statusFilter, labelFilterId, crmByLeadId, crmByPhone]);
+
+  useEffect(() => {
+    setVisibleLeadCount(60);
+  }, [search, filter, statusFilter, labelFilterId]);
+
+  const visibleLeads = useMemo(
+    () => filteredLeads.slice(0, visibleLeadCount),
+    [filteredLeads, visibleLeadCount]
+  );
 
   const tabAlertCounts = useMemo(() => {
     const counts: Partial<Record<InboxFilter, number>> = {};
@@ -1551,7 +1561,16 @@ export function InboxPage({
           </div>
         </div>
 
-        <div className="flex-1 divide-y divide-border overflow-y-auto">
+        <div
+          className="flex-1 divide-y divide-border overflow-y-auto"
+          onScroll={(e) => {
+            if (visibleLeadCount >= filteredLeads.length) return;
+            const el = e.currentTarget;
+            if (el.scrollHeight - el.scrollTop - el.clientHeight < 180) {
+              setVisibleLeadCount((prev) => Math.min(filteredLeads.length, prev + 60));
+            }
+          }}
+        >
           {filteredLeads.length === 0 && search.trim().length < 2 ? (
             <div className="flex flex-col items-center justify-center gap-2 p-8 text-center">
               <MessageSquare className="h-7 w-7 text-muted-foreground/40" />
@@ -1564,7 +1583,7 @@ export function InboxPage({
                   Chat ({filteredLeads.length})
                 </div>
               )}
-              {filteredLeads.map((lead) => {
+              {visibleLeads.map((lead) => {
               const active = lead.id === selectedLeadId;
               const displayName = lead.custom_name || lead.push_name || lead.phone;
               const isUnread = Boolean(lead.is_unread);
