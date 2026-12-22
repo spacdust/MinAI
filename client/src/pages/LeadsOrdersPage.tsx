@@ -361,14 +361,28 @@ export function LeadsOrdersPage({ onOpenInInbox }: LeadsOrdersPageProps) {
     let failedCount = 0;
     let lastError = "";
 
-    for (const id of selectedIds) {
-      try {
-        const res = await api.saveLeadContact(id);
-        setLeads((prev) => prev.map((l) => (l.id === id ? { ...l, ...res.lead } : l)));
-        savedCount += 1;
-      } catch (err) {
-        failedCount += 1;
-        lastError = err instanceof Error ? err.message : "Gagal menyimpan";
+    for (let i = 0; i < selectedIds.length; i += 1) {
+      const id = selectedIds[i];
+      let done = false;
+      for (let attempt = 0; attempt < 2 && !done; attempt += 1) {
+        try {
+          const res = await api.saveLeadContact(id);
+          setLeads((prev) => prev.map((l) => (l.id === id ? { ...l, ...res.lead } : l)));
+          savedCount += 1;
+          done = true;
+        } catch (err) {
+          const msg = err instanceof Error ? err.message : "Gagal menyimpan";
+          const isTransient = /failed to fetch|network|timeout|502|503|504/i.test(msg);
+          if (attempt === 0 && isTransient) {
+            await new Promise((r) => setTimeout(r, 450));
+            continue;
+          }
+          failedCount += 1;
+          lastError = msg;
+        }
+      }
+      if (i < selectedIds.length - 1) {
+        await new Promise((r) => setTimeout(r, 120));
       }
     }
 

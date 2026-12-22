@@ -1455,12 +1455,25 @@ export async function saveWhatsAppContact(
   if (!cleanName) {
     throw new Error("Nama kontak tidak boleh kosong");
   }
-  await rt.sock.addOrEditContact(targetJid, {
-    fullName: cleanName,
-    firstName: cleanName,
-    saveOnPrimaryAddressbook,
-    ...(lidJid && lidJid.endsWith("@lid") ? { lidJid } : {}),
-  });
+  let saveTimer: NodeJS.Timeout | undefined;
+  try {
+    await Promise.race([
+      rt.sock.addOrEditContact(targetJid, {
+        fullName: cleanName,
+        firstName: cleanName,
+        saveOnPrimaryAddressbook,
+        ...(lidJid && lidJid.endsWith("@lid") ? { lidJid } : {}),
+      }),
+      new Promise<never>((_, reject) => {
+        saveTimer = setTimeout(
+          () => reject(new Error("Simpan kontak WhatsApp timeout (>15 detik). Coba lagi sebentar.")),
+          15_000
+        );
+      }),
+    ]);
+  } finally {
+    if (saveTimer) clearTimeout(saveTimer);
+  }
 }
 
 export async function removeWhatsAppContact(
