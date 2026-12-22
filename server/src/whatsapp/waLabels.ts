@@ -329,12 +329,13 @@ export async function syncAssignChatLabel(
   return labels;
 }
 
-async function executeWaLabelResync(rt: AccountRuntime, accountId: number): Promise<WaLabel[]> {
+async function executeWaLabelResync(rt: AccountRuntime, accountId: number, force = false): Promise<WaLabel[]> {
   if (!rt.sock || rt.state.status !== "connected") {
     throw new Error("WhatsApp belum terhubung");
   }
   if (rt.rateLimitUntilMs > Date.now()) {
-    throw new Error("Sinkronisasi label sedang jeda sementara (rate-limit WhatsApp). Coba lagi 1 menit.");
+    const waitSec = Math.max(1, Math.ceil((rt.rateLimitUntilMs - Date.now()) / 1000));
+    throw new Error(`Sinkronisasi label sedang jeda sementara (${waitSec} detik) karena rate-limit/antre kunci WhatsApp.`);
   }
   try {
     const existingActiveLabelsCount = labelRepo.listActive(accountId).length;
@@ -343,7 +344,7 @@ async function executeWaLabelResync(rt: AccountRuntime, accountId: number): Prom
     rt.resyncSnapshotActiveLabelCount = 0;
     rt.resyncAssocEventsCount = 0;
     rt.resyncBlockedOrFailed = false;
-    if (rt.authKeysRef) {
+    if (rt.authKeysRef && (force || rt.hasSyncedLabelsSinceConnect)) {
       await rt.authKeysRef.set({ "app-state-sync-version": { regular: null } });
     }
     await rt.sock.resyncAppState(["regular"], true);
@@ -363,6 +364,10 @@ async function executeWaLabelResync(rt: AccountRuntime, accountId: number): Prom
       (snapshotActiveLabelCount > 0 || (existingActiveLabelsCount === 0 && snapshotLabelIds.size > 0));
 
     if (!isSnapshotUsable) {
+      if (rt.resyncBlockedOrFailed) {
+        // Backoff 5 minutes so WA phone can deliver missing app-state-sync-key without hitting 429 rate-overlimit
+        rt.rateLimitUntilMs = Date.now() + 5 * 60_000;
+      }
       logger.warn(
         {
           accountId,
@@ -452,7 +457,7 @@ export async function resyncWaLabels(accountId = 1, force = false): Promise<WaLa
     return existingLabels;
   }
 
-  const run = executeWaLabelResync(rt, accountId).finally(() => {
+  const run = executeWaLabelResync(rt, accountId, force).finally(() => {
     if (rt.inFlightLabelSync === run) {
       rt.inFlightLabelSync = null;
     }
