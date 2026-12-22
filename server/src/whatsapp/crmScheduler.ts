@@ -55,6 +55,30 @@ export function parseCrmRules(raw: string | undefined): CrmLayerRule[] {
   }
 }
 
+function resolveLinkedLeadForCrm(
+  contact: { lead_id?: number | null; phone: string },
+  accountId: number,
+  requireLabel?: string
+) {
+  const cleanPhone = contact.phone.replace(/\D/g, "");
+  const byId = contact.lead_id ? leadRepo.findById(contact.lead_id) : undefined;
+  const validById = byId && (byId.account_id ?? 1) === accountId ? byId : undefined;
+  const byPhone = cleanPhone ? leadRepo.findByPhone(cleanPhone, accountId) : undefined;
+  if (requireLabel && validById && byPhone && validById.id !== byPhone.id) {
+    const reqLower = requireLabel.toLowerCase();
+    const byIdHasTrigger = labelRepo
+      .getForLead(validById.id)
+      .some((lb) => lb.name.trim().toLowerCase() === reqLower);
+    if (!byIdHasTrigger) {
+      const byPhoneHasTrigger = labelRepo
+        .getForLead(byPhone.id)
+        .some((lb) => lb.name.trim().toLowerCase() === reqLower);
+      if (byPhoneHasTrigger) return byPhone;
+    }
+  }
+  return validById ?? byPhone;
+}
+
 export async function sendCrmLayerToContact(
   contactId: number,
   layerIndex: number,
@@ -69,9 +93,8 @@ export async function sendCrmLayerToContact(
   const cleanPhone = fresh.phone.replace(/\D/g, "");
   if (!cleanPhone) return;
 
-  const linkedLead =
-    (fresh.lead_id ? leadRepo.findById(fresh.lead_id) : undefined) ??
-    leadRepo.findByPhone(cleanPhone, accountId);
+  const requireLabel = settingsRepo.get("auto_crm_require_label", accountId)?.trim();
+  const linkedLead = resolveLinkedLeadForCrm(fresh, accountId, requireLabel);
 
   if (linkedLead) {
     const initialPolicy = evaluateLeadPolicy(accountId, linkedLead, { crmContact: fresh });
@@ -79,7 +102,6 @@ export async function sendCrmLayerToContact(
       return;
     }
   } else {
-    const requireLabel = settingsRepo.get("auto_crm_require_label", accountId)?.trim();
     if (!opts?.manual && requireLabel && fresh.source === "order") {
       return;
     }
@@ -409,10 +431,7 @@ async function runCrmTick(io: SocketIOServer): Promise<void> {
         if (daysElapsedLocal > maxDaysAge) continue;
 
         if (requireLabel && contact.source === "order") {
-          const cleanPhone = contact.phone.replace(/\D/g, "");
-          const linkedLead =
-            (contact.lead_id ? leadRepo.findById(contact.lead_id) : undefined) ??
-            (cleanPhone ? leadRepo.findByPhone(cleanPhone, accountId) : undefined);
+          const linkedLead = resolveLinkedLeadForCrm(contact, accountId, requireLabel);
           if (!linkedLead) continue;
           const hasTrigger = labelRepo
             .getForLead(linkedLead.id)
