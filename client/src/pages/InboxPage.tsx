@@ -302,31 +302,38 @@ export function InboxPage({
     [mergedLeads, selectedLeadId]
   );
 
-  const { crmLeadIdSet, crmPhoneSet } = useMemo(() => {
-    const idSet = new Set<number>();
-    const phoneSet = new Set<string>();
+  const { crmByLeadId, crmByPhone } = useMemo(() => {
+    const byId = new Map<number, CrmContact>();
+    const byPhone = new Map<string, CrmContact>();
     const normalizePhone = (raw: string) => {
       const digits = raw.replace(/\D/g, "");
       if (!digits) return "";
       return digits.startsWith("0") ? `62${digits.slice(1)}` : digits;
     };
     for (const c of crmContacts) {
-      if (c.lead_id) idSet.add(c.lead_id);
+      if (c.lead_id) byId.set(c.lead_id, c);
       const digits = normalizePhone(c.phone);
-      if (digits) phoneSet.add(digits);
+      if (digits) byPhone.set(digits, c);
     }
-    return { crmLeadIdSet: idSet, crmPhoneSet: phoneSet };
+    return { crmByLeadId: byId, crmByPhone: byPhone };
   }, [crmContacts]);
+
+  const getCrmContactForLead = (lead: Lead | null | undefined): CrmContact | null => {
+    if (!lead) return null;
+    const byId = crmByLeadId.get(lead.id);
+    if (byId) return byId;
+    const digits = lead.phone.replace(/\D/g, "");
+    const normDigits = digits.startsWith("0") ? `62${digits.slice(1)}` : digits;
+    return (normDigits && crmByPhone.get(normDigits)) || null;
+  };
 
   const isLeadInCrm = (lead: Lead | null | undefined): boolean => {
     if (!lead) return false;
     if (lead.status === "CRM_NEED_HUMAN") return true;
-    if (crmLeadIdSet.has(lead.id)) return true;
-    const digits = lead.phone.replace(/\D/g, "");
-    const normDigits = digits.startsWith("0") ? `62${digits.slice(1)}` : digits;
-    return Boolean(normDigits && crmPhoneSet.has(normDigits));
+    return Boolean(getCrmContactForLead(lead));
   };
 
+  const selectedCrmContact = getCrmContactForLead(selectedLead);
   const selectedIsCrm = isLeadInCrm(selectedLead);
   const globalAiOffForSelected = Boolean(
     selectedLead &&
@@ -384,7 +391,7 @@ export function InboxPage({
         a.last_message_at || a.created_at || ""
       );
     });
-  }, [mergedLeads, search, filter, statusFilter, labelFilterId, crmLeadIdSet, crmPhoneSet]);
+  }, [mergedLeads, search, filter, statusFilter, labelFilterId, crmByLeadId, crmByPhone]);
 
   const tabAlertCounts = useMemo(() => {
     const counts: Partial<Record<InboxFilter, number>> = {};
@@ -412,7 +419,7 @@ export function InboxPage({
       }
     }
     return counts;
-  }, [leads, crmLeadIdSet, crmPhoneSet]);
+  }, [leads, crmByLeadId, crmByPhone]);
 
   useEffect(() => {
     if (focusedLeadId) {
@@ -1649,6 +1656,32 @@ export function InboxPage({
                             FU #{lead.followup_step}
                           </span>
                         )}
+                        {(() => {
+                          const crm = getCrmContactForLead(lead);
+                          if (!crm) return null;
+                          return (
+                            <>
+                              {!crm.crm_enabled && (
+                                <span
+                                  title="CRM otomatis dijeda untuk kontak ini"
+                                  className="shrink-0 rounded bg-amber-500/15 px-1.5 py-0.5 text-[9px] font-medium leading-none text-amber-700 dark:text-amber-300"
+                                >
+                                  CRM dijeda
+                                </span>
+                              )}
+                              <span
+                                title={
+                                  crm.crm_step > 0
+                                    ? `Sudah terkirim CRM layer #${crm.crm_step}`
+                                    : "Terdaftar di CRM (Menunggu Layer #1)"
+                                }
+                                className="shrink-0 text-[10px] font-semibold leading-none text-violet-600 dark:text-violet-400"
+                              >
+                                CRM #{crm.crm_step}
+                              </span>
+                            </>
+                          );
+                        })()}
                         {lead.ad_title && (
                           <span
                             title={`Iklan FB: ${lead.ad_title}`}
@@ -1832,6 +1865,28 @@ export function InboxPage({
                           className="rounded-md bg-sky-500/10 px-1.5 py-0.5 text-[10px] font-semibold text-sky-600 dark:text-sky-400"
                         >
                           Follow-Up #{selectedLead.followup_step}
+                        </span>
+                      )}
+                      {selectedCrmContact && (
+                        <span
+                          title={
+                            selectedCrmContact.crm_step > 0
+                              ? `Sudah terkirim CRM Layer #${selectedCrmContact.crm_step}`
+                              : "Terdaftar di CRM (Menunggu Layer #1)"
+                          }
+                          className="rounded-md bg-violet-500/10 px-1.5 py-0.5 text-[10px] font-semibold text-violet-600 dark:text-violet-400"
+                        >
+                          {selectedCrmContact.crm_step > 0
+                            ? `CRM #${selectedCrmContact.crm_step}`
+                            : "CRM Menunggu #1"}
+                        </span>
+                      )}
+                      {selectedCrmContact && !selectedCrmContact.crm_enabled && (
+                        <span
+                          title="CRM otomatis dijeda untuk kontak ini"
+                          className="rounded-md bg-amber-500/15 px-1.5 py-0.5 text-[10px] font-semibold text-amber-700 dark:text-amber-300"
+                        >
+                          CRM dijeda
                         </span>
                       )}
                       {Boolean(selectedLead.followup_paused) &&
