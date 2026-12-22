@@ -374,7 +374,9 @@ export function InboxPage({
       if (filter === "crm" && !isLeadInCrm(l)) {
         return false;
       }
-      if (labelFilterId !== "ALL" && !(l.labels ?? []).some((lb) => lb.id === labelFilterId)) {
+      if (labelFilterId === "NONE") {
+        if ((l.labels ?? []).length > 0) return false;
+      } else if (labelFilterId !== "ALL" && !(l.labels ?? []).some((lb) => lb.id === labelFilterId)) {
         return false;
       }
       if (!q) return true;
@@ -1456,7 +1458,11 @@ export function InboxPage({
                       <Tag className="h-3.5 w-3.5 shrink-0 text-muted-foreground" />
                     )}
                     <span className="truncate">
-                      {activeLabel ? activeLabel.name : "Semua Label WA"}
+                      {activeLabel
+                        ? activeLabel.name
+                        : labelFilterId === "NONE"
+                          ? "Tanpa Label"
+                          : "Semua Label WA"}
                     </span>
                   </span>
                   <ChevronDown
@@ -1490,6 +1496,24 @@ export function InboxPage({
                           Semua Label WA
                         </span>
                         {labelFilterId === "ALL" && <Check className="h-3.5 w-3.5 text-primary" />}
+                      </button>
+
+                      <button
+                        type="button"
+                        onClick={() => {
+                          setLabelFilterId("NONE");
+                          setLabelFilterDropdownOpen(false);
+                        }}
+                        className={cn(
+                          "flex w-full items-center justify-between rounded-md px-2.5 py-1.5 text-left text-xs transition-colors hover:bg-accent",
+                          labelFilterId === "NONE" && "bg-primary/10 font-medium text-primary"
+                        )}
+                      >
+                        <span className="flex items-center gap-2">
+                          <Tag className="h-3 w-3 text-muted-foreground/70" />
+                          Tanpa Label
+                        </span>
+                        {labelFilterId === "NONE" && <Check className="h-3.5 w-3.5 text-primary" />}
                       </button>
 
                       {waLabels.map((lb) => {

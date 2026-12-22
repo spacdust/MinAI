@@ -627,4 +627,31 @@ describe("MinAI HTTP API & Socket.IO Contract Suite", () => {
     assert.equal(patchBody.contact.crm_step, 4);
     assert.equal(patchBody.contact.last_order_at, "2026-12-03 00:00:00");
   });
+
+  it("filters leads with no active labels when labelId=NONE in GET /api/leads", async () => {
+    const { accountRepo, labelRepo } = await import("../dist/database/repositories.js");
+    const accId = accountRepo.create("No Label Filter Acc").id;
+    const lbl = labelRepo.upsert({ id: "lbl-test-1", name: "Prospek", color: 1, accountId: accId });
+
+    const withLbl = leadRepo.upsertFromIncoming({
+      accountId: accId,
+      jid: "628111222333@s.whatsapp.net",
+      phone: "628111222333",
+      pushName: "Berlabel",
+    });
+    labelRepo.attachToLead(withLbl.id, lbl.id, accId);
+
+    const noLbl = leadRepo.upsertFromIncoming({
+      accountId: accId,
+      jid: "628111222444@s.whatsapp.net",
+      phone: "628111222444",
+      pushName: "Tanpa Label",
+    });
+
+    const res = await fetch(`${baseUrl}/api/leads?accountId=${accId}&labelId=NONE`);
+    assert.equal(res.status, 200);
+    const body = await res.json();
+    assert.equal(body.leads.length, 1);
+    assert.equal(body.leads[0].id, noLbl.id);
+  });
 });

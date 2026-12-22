@@ -167,7 +167,15 @@ export const leadRepo = {
       conditions.push(`l.status = ?`);
       params.push(opts.status);
     }
-    if (opts.labelId && opts.labelId !== "ALL") {
+    if (opts.labelId === "NONE") {
+      conditions.push(
+        `NOT EXISTS (
+          SELECT 1 FROM lead_labels ll
+          JOIN wa_labels wl ON wl.account_id = ll.account_id AND wl.id = ll.label_id AND wl.deleted = 0
+          WHERE ll.account_id = l.account_id AND ll.lead_id = l.id
+        )`
+      );
+    } else if (opts.labelId && opts.labelId !== "ALL") {
       conditions.push(
         `EXISTS (SELECT 1 FROM lead_labels ll WHERE ll.account_id = l.account_id AND ll.lead_id = l.id AND ll.label_id = ?)`
       );

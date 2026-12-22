@@ -823,6 +823,7 @@ export function LeadsOrdersPage({ onOpenInInbox }: LeadsOrdersPageProps) {
             className="bg-muted/40"
             options={[
               { value: "ALL", label: "Semua Label WA" },
+              { value: "NONE", label: "Tanpa Label" },
               ...waLabels.map((lb) => ({
                 value: lb.id,
                 label: `Label: ${lb.name}`,
