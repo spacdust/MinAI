@@ -3801,4 +3801,76 @@ describe("MinAI Boundary & Invariant Test Suite (BUG-001 to BUG-056)", () => {
       rt.state.status = "disconnected";
     }
   });
+
+  it("dispatches Follow-Up scheduler in strict FIFO order (oldest dueAtMs first, no batch-50 starvation) ([BUG-081])", async () => {
+    const { accountRepo } = await import("../dist/database/repositories.js");
+    const { getDb } = await import("../dist/database/db.js");
+    const { getRuntime } = await import("../dist/whatsapp/waRuntime.js");
+    const { setOutboundTestTransport } = await import("../dist/whatsapp/client.js");
+    const { runFollowUpTick } = await import("../dist/whatsapp/followUpScheduler.js");
+
+    const accId = accountRepo.create("FIFO FU Acc").id;
+    const rt = getRuntime(accId);
+    rt.state.status = "connected";
+    settingsRepo.set("bot_enabled", "true", accId);
+    settingsRepo.set("auto_followup_enabled", "true", accId);
+    settingsRepo.set("auto_followup_hours_enabled", "false", accId);
+    settingsRepo.set("followup_skip_labeled_leads", "false", accId);
+    settingsRepo.set("send_cooldown_enabled", "false", accId);
+    settingsRepo.set("followup_pending_hold_seconds", "0", accId);
+    settingsRepo.set(
+      "auto_followup_rules",
+      JSON.stringify([
+        { id: "r1", delayMinutes: 10, mode: "manual", message: "FU1 {nama}" },
+      ]),
+      accId
+    );
+
+    // Insert newer lead FIRST (lower id) and older overdue lead SECOND (higher id)
+    const newerLead = leadRepo.upsertFromIncoming({
+      accountId: accId,
+      jid: "628111000881@s.whatsapp.net",
+      phone: "628111000881",
+      pushName: "Newer Lead",
+    });
+    messageRepo.create({
+      accountId: accId,
+      leadId: newerLead.id,
+      senderType: "bot",
+      messageType: "text",
+      content: "Halo baru",
+    });
+
+    const olderLead = leadRepo.upsertFromIncoming({
+      accountId: accId,
+      jid: "628111000882@s.whatsapp.net",
+      phone: "628111000882",
+      pushName: "Older Lead",
+    });
+    messageRepo.create({
+      accountId: accId,
+      leadId: olderLead.id,
+      senderType: "bot",
+      messageType: "text",
+      content: "Halo lama",
+    });
+
+    const db = getDb();
+    db.prepare(`UPDATE leads SET last_message_at = datetime('now', '-20 minutes'), created_at = datetime('now', '-20 minutes') WHERE id = ?`).run(newerLead.id);
+    db.prepare(`UPDATE leads SET last_message_at = datetime('now', '-180 minutes'), created_at = datetime('now', '-180 minutes') WHERE id = ?`).run(olderLead.id);
+
+    const sentPhones = [];
+    setOutboundTestTransport(async ({ jid }) => {
+      sentPhones.push(jid.split("@")[0]);
+    });
+
+    try {
+      await runFollowUpTick({ emit: () => {} });
+      await new Promise((r) => setTimeout(r, 80));
+      assert.deepEqual(sentPhones, ["628111000882", "628111000881"]);
+    } finally {
+      setOutboundTestTransport(null);
+      rt.state.status = "disconnected";
+    }
+  });
 });

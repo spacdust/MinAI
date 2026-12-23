@@ -25,6 +25,18 @@ Setiap bug yang sudah diperbaiki wajib dicatat menggunakan format berikut:
 
 ## Daftar Bug Teratasi
 
+### [BUG-081] Antrean Scheduler Follow-Up & CRM Tidak FIFO (Kontak Lama Terlewat di Belakang Batch 50)
+- **Tanggal Ditemukan / Diperbaiki**: 2026-12-23
+- **Komponen**: `server/src/database/repos/leadRepo.ts`, `server/src/whatsapp/followUpScheduler.ts`, `crmScheduler.ts`
+- **Tingkat Keparahan**: High
+- **Gejala (Symptom)**: Pada halaman Follow-Up (`ANGEL`), kontak yang sudah "Siap kirim" sejak 10:20 WIB masih tertahan di bagian bawah antrean selama berjam-jam, sementara kontak yang baru jatuh tempo pukul 12:21 / 12:53 WIB justru terkirim lebih dulu.
+- **Akar Masalah (Root Cause)**: Query `leadRepo.listFollowUpCandidates()` tidak memiliki klausa `ORDER BY`, dan `followUpScheduler.ts` (serta `crmScheduler.ts`) langsung memotong `enqueuedCount >= 50` berdasarkan urutan scan SQLite / `c.id ASC`, bukan berdasarkan waktu jatuh tempo paling awal (`dueAtMs ASC`). Akibatnya kontak yang lebih baru atau ber-ID lebih kecil dapat mendahului dan membuat kontak lama *starving*.
+- **Perbaikan (Fix)**:
+  - `leadRepo.ts`: Menambahkan `ORDER BY COALESCE(l.last_followup_at, l.last_message_at) ASC, l.id ASC` pada `listFollowUpCandidates()`.
+  - `followUpScheduler.ts`: Mengumpulkan semua kandidat yang sudah jatuh tempo terlebih dahulu, mengurutkannya secara ketat berdasarkan `dueAtMs ASC` (FIFO — paling lama jatuh tempo dikirim paling dulu), baru mengambil batch 50 teratas.
+  - `crmScheduler.ts`: Mengurutkan kontak CRM yang sudah jatuh tempo berdasarkan `dueLocalDay ASC, baseMs ASC, contact.id ASC` sebelum memotong batch 50.
+- **Status**: Resolved / Verified
+
 ### [BUG-080] Label WA (mis. `Orderan selesai` / `New order`) Terhapus Sendiri Saat Loop Sinkronisasi 5 Menitan
 - **Tanggal Ditemukan / Diperbaiki**: 2026-12-23
 - **Komponen**: `server/src/whatsapp/waLabels.ts`, `client.ts`, `waRuntime.ts`

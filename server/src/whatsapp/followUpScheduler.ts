@@ -317,10 +317,14 @@ export async function runFollowUpTick(io: SocketIOServer): Promise<void> {
         allowWhenPaused,
         sendAfterAdminReply,
       });
-      let enqueuedCount = 0;
+      const dueCandidates: Array<{
+        lead: Lead;
+        step: number;
+        rule: (typeof rules)[number];
+        dueAtMs: number;
+      }> = [];
 
       for (const lead of candidates) {
-        if (enqueuedCount >= 50) break;
         if (inFlightLeadIds.has(lead.id)) continue;
         if (!isEligibleForScheduledFollowUp(lead, accountId, allowWhenPaused)) continue;
         if (skipLabeled) {
@@ -350,11 +354,17 @@ export async function runFollowUpTick(io: SocketIOServer): Promise<void> {
               : (lastFuMs ?? lastMsgMs);
         if (refMs === null) continue;
 
-        const elapsedMs = nowMs - refMs;
-        if (elapsedMs < Math.max(pendingHoldMs, rule.delayMinutes * 60_000)) continue;
+        const dueAtMs = refMs + Math.max(pendingHoldMs, rule.delayMinutes * 60_000);
+        if (nowMs < dueAtMs) continue;
 
+        dueCandidates.push({ lead, step, rule, dueAtMs });
+      }
+
+      // FIFO: prioritize leads that became due earliest so older overdue leads never starve
+      dueCandidates.sort((a, b) => a.dueAtMs - b.dueAtMs || a.lead.id - b.lead.id);
+
+      for (const { lead, step, rule } of dueCandidates.slice(0, 50)) {
         inFlightLeadIds.add(lead.id);
-        enqueuedCount += 1;
         void enqueueFollowUp(async () => {
           if (!allowWhenPaused && settingsRepo.get("bot_enabled", accountId) === "false") return;
           if (settingsRepo.get("auto_followup_enabled", accountId) !== "true") return;

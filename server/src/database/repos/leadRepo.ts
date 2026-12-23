@@ -818,7 +818,8 @@ export const leadRepo = {
     const stmt = getDb().prepare(
       `SELECT l.*
        FROM leads l
-       WHERE ${conditions.join("\n         AND ")}`
+       WHERE ${conditions.join("\n         AND ")}
+       ORDER BY COALESCE(l.last_followup_at, l.last_message_at) ASC, l.id ASC`
     );
     return stmt.all(...params) as unknown as Lead[];
   },

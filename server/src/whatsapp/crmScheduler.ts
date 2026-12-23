@@ -412,10 +412,15 @@ async function runCrmTick(io: SocketIOServer): Promise<void> {
 
       const requireLabel = settingsRepo.get("auto_crm_require_label", accountId)?.trim();
       const contacts = crmRepo.listActiveForScheduler(accountId, rules.length);
-      let enqueuedCount = 0;
+      const dueContacts: Array<{
+        contact: (typeof contacts)[number];
+        step: number;
+        rule: (typeof rules)[number];
+        dueLocalDay: number;
+        baseMs: number;
+      }> = [];
 
       for (const contact of contacts) {
-        if (enqueuedCount >= 50) break;
         if (inFlightCrmIds.has(contact.id)) continue;
         const step = contact.crm_step ?? 0;
         if (step < 0 || step >= rules.length) continue;
@@ -424,7 +429,8 @@ async function runCrmTick(io: SocketIOServer): Promise<void> {
         const baseMs = parseSqliteUtcMs(contact.last_order_at);
         if (baseMs === null) continue;
 
-        const daysElapsedLocal = todayLocalDay - getLocalDayEpoch(baseMs, offsetHours);
+        const orderLocalDay = getLocalDayEpoch(baseMs, offsetHours);
+        const daysElapsedLocal = todayLocalDay - orderLocalDay;
         if (daysElapsedLocal < rule.delayDays) continue;
 
         // Skip contacts older than configured maxDaysAge since last_order_at
@@ -439,8 +445,22 @@ async function runCrmTick(io: SocketIOServer): Promise<void> {
           if (!hasTrigger) continue;
         }
 
+        dueContacts.push({
+          contact,
+          step,
+          rule,
+          dueLocalDay: orderLocalDay + rule.delayDays,
+          baseMs,
+        });
+      }
+
+      // FIFO: prioritize CRM contacts whose due day/order timestamp is oldest
+      dueContacts.sort(
+        (a, b) => a.dueLocalDay - b.dueLocalDay || a.baseMs - b.baseMs || a.contact.id - b.contact.id
+      );
+
+      for (const { contact, step, rule } of dueContacts.slice(0, 50)) {
         inFlightCrmIds.add(contact.id);
-        enqueuedCount += 1;
         void enqueueCrm(async () => {
           if (settingsRepo.get("auto_crm_enabled", accountId) !== "true") return;
           if (getWaState(accountId).status !== "connected") return;
