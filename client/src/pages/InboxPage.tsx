@@ -90,7 +90,16 @@ interface InboxPageProps {
   onClearQuickFilter?: () => void;
 }
 
-type InboxFilter = "all" | "need_human" | "ai" | "paused" | "followup" | "crm" | "groups" | "whitelist";
+type InboxFilter =
+  | "all"
+  | "need_human"
+  | "ai"
+  | "paused"
+  | "followup"
+  | "crm"
+  | "non_fb_ads"
+  | "groups"
+  | "whitelist";
 
 const FUNNEL_STATUSES: LeadStatus[] = [
   "HISTORY_CHAT",
@@ -375,6 +384,12 @@ export function InboxPage({
       if (filter === "crm" && !isLeadInCrm(l)) {
         return false;
       }
+      if (
+        filter === "non_fb_ads" &&
+        ((l.ad_title ?? "").trim() !== "" || (l.ad_source ?? "").trim() !== "")
+      ) {
+        return false;
+      }
       if (labelFilterId === "NONE") {
         if ((l.labels ?? []).length > 0) return false;
       } else if (labelFilterId !== "ALL" && !(l.labels ?? []).some((lb) => lb.id === labelFilterId)) {
@@ -428,6 +443,9 @@ export function InboxPage({
       }
       if (isLeadInCrm(l)) {
         counts.crm = (counts.crm ?? 0) + 1;
+      }
+      if (!(l.ad_title ?? "").trim() && !(l.ad_source ?? "").trim()) {
+        counts.non_fb_ads = (counts.non_fb_ads ?? 0) + 1;
       }
     }
     return counts;
@@ -1339,7 +1357,7 @@ export function InboxPage({
               <RefreshCw className="h-3.5 w-3.5" />
             </Button>
           </div>
-          <div className="grid grid-cols-4 gap-1">
+          <div className="grid grid-cols-3 gap-1">
             {(
               [
                 { id: "all", label: "Pelanggan" },
@@ -1348,6 +1366,7 @@ export function InboxPage({
                 { id: "paused", label: "Dijeda" },
                 { id: "followup", label: "Follow-Up" },
                 { id: "crm", label: "CRM" },
+                { id: "non_fb_ads", label: "Non FB Ads" },
                 { id: "groups", label: "Grup" },
                 { id: "whitelist", label: "Whitelist" },
               ] as const
