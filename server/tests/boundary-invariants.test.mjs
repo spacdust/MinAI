@@ -3582,4 +3582,51 @@ describe("MinAI Boundary & Invariant Test Suite (BUG-001 to BUG-056)", () => {
     assert.equal(order[1], "ai-1", "High-priority AI reply must jump ahead of queued background tasks");
     assert.ok(order.indexOf("crm-1") < order.indexOf("fu-2"), `CRM must alternate with Follow-Up, got: ${order.join(",")}`);
   });
+
+  it("keeps app-state-sync-version intact and skips destructive reconcile on periodic incremental resyncWaLabels ([BUG-080])", async () => {
+    const { accountRepo, labelRepo, leadRepo } = await import("../dist/database/repositories.js");
+    const { getRuntime } = await import("../dist/whatsapp/waRuntime.js");
+    const { resyncWaLabels } = await import("../dist/whatsapp/waLabels.js");
+
+    const accId = accountRepo.create("Incremental Label Acc").id;
+    labelRepo.upsert({ id: "11", name: "\u200eOrderan selesai", color: 5, accountId: accId });
+    const lead = leadRepo.upsertFromIncoming({
+      accountId: accId,
+      jid: "628128116126@s.whatsapp.net",
+      phone: "628128116126",
+      pushName: "Husein",
+    });
+    labelRepo.upsertChatLabelMapping(accId, ["628128116126@s.whatsapp.net"], "11");
+    labelRepo.attachToLead(lead.id, "11", accId);
+
+    const rt = getRuntime(accId);
+    const authSetCalls = [];
+    const resyncCalls = [];
+    rt.state.status = "connected";
+    rt.hasSyncedLabelsSinceConnect = true;
+    rt.authKeysRef = {
+      get: async () => ({}),
+      set: async (patch) => {
+        authSetCalls.push(patch);
+      },
+    };
+    rt.sock = {
+      resyncAppState: async (collections, isInitialSync) => {
+        resyncCalls.push({ collections, isInitialSync });
+      },
+    };
+
+    try {
+      await resyncWaLabels(accId, false);
+      assert.equal(authSetCalls.length, 0, "Periodic incremental resync must NOT wipe app-state-sync-version.regular");
+      assert.deepEqual(resyncCalls, [{ collections: ["regular"], isInitialSync: false }]);
+      const remaining = labelRepo.getForLead(lead.id);
+      assert.equal(remaining.length, 1, "Existing label must not be wiped by incremental resync");
+      assert.equal(remaining[0].id, "11");
+    } finally {
+      rt.sock = null;
+      rt.authKeysRef = null;
+      rt.state.status = "disconnected";
+    }
+  });
 });

@@ -230,6 +230,13 @@ function createBaileysLogger(
             : "";
       if (!text) continue;
       if (
+        text.includes("forcing snapshot retry") ||
+        text.includes("retrying with snapshot") ||
+        text.includes("restored state of regular from snapshot")
+      ) {
+        rt.internalSnapshotUntilMs = Date.now() + 8_000;
+      }
+      if (
         rt.resyncSnapshotAssocs !== null &&
         (text.includes("blocked on missing key") ||
           text.includes("failed to sync regular") ||
@@ -249,7 +256,7 @@ function createBaileysLogger(
 
   return new Proxy(base, {
     get(target, prop, receiver) {
-      if (prop === "warn" || prop === "error") {
+      if (prop === "info" || prop === "warn" || prop === "error") {
         return (...args: unknown[]) => {
           inspectLogArgs(args);
           return (target[prop] as (...a: unknown[]) => void).apply(target, args);
@@ -732,8 +739,9 @@ export async function startWhatsApp(
       if (rt.resyncSnapshotAssocs !== null) {
         rt.resyncAssocEventsCount += 1;
       }
-      if (rt.resyncSnapshotAssocs !== null && type !== "add") {
-        // Ignore labeled:false tombstones during full snapshot replay:
+      const isInternalSnapshot = rt.internalSnapshotUntilMs > Date.now();
+      if ((rt.resyncSnapshotAssocs !== null || isInternalSnapshot) && type !== "add") {
+        // Ignore labeled:false tombstones during full snapshot replay or internal Baileys snapshot fallback:
         // a chat can hold an active `add` on PN (@s.whatsapp.net) and a stale `remove`
         // tombstone on @lid (or vice versa). Skipping `remove` during replay prevents
         // tombstones from wiping active sibling labels, while reconcileAccountChatLabels()

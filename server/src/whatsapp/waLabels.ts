@@ -337,21 +337,32 @@ async function executeWaLabelResync(rt: AccountRuntime, accountId: number, force
     const waitSec = Math.max(1, Math.ceil((rt.rateLimitUntilMs - Date.now()) / 1000));
     throw new Error(`Sinkronisasi label sedang jeda sementara (${waitSec} detik) karena rate-limit/antre kunci WhatsApp.`);
   }
+  const shouldForceSnapshot = force || !rt.hasSyncedLabelsSinceConnect;
+  let resyncPromise: Promise<void> | null = null;
+  let resyncSettled = true;
   try {
     const existingActiveLabelsCount = labelRepo.listActive(accountId).length;
-    rt.resyncSnapshotAssocs = new Set<string>();
-    rt.resyncSnapshotLabels = new Set<string>();
-    rt.resyncSnapshotActiveLabelCount = 0;
-    rt.resyncAssocEventsCount = 0;
-    rt.resyncBlockedOrFailed = false;
-    if (rt.authKeysRef && (force || rt.hasSyncedLabelsSinceConnect)) {
-      await rt.authKeysRef.set({ "app-state-sync-version": { regular: null } });
+    if (shouldForceSnapshot) {
+      rt.resyncSnapshotAssocs = new Set<string>();
+      rt.resyncSnapshotLabels = new Set<string>();
+      rt.resyncSnapshotActiveLabelCount = 0;
+      rt.resyncAssocEventsCount = 0;
+      rt.resyncBlockedOrFailed = false;
+      // Only wipe app-state-sync-version.regular on explicit forced resyncs (manual sync or initial connect),
+      // never on the 5-minute background loop, to avoid racing with Baileys' own server_sync / appPatch.
+      if (rt.authKeysRef && force) {
+        await rt.authKeysRef.set({ "app-state-sync-version": { regular: null } });
+      }
     }
     const RESYNC_TIMEOUT_MS = 25_000;
     let resyncTimer: NodeJS.Timeout | undefined;
+    resyncSettled = false;
+    resyncPromise = rt.sock.resyncAppState(["regular"], shouldForceSnapshot).finally(() => {
+      resyncSettled = true;
+    });
     try {
       await Promise.race([
-        rt.sock.resyncAppState(["regular"], true),
+        resyncPromise,
         new Promise<never>((_, reject) => {
           resyncTimer = setTimeout(
             () => reject(new Error("Sinkronisasi label WhatsApp timeout (>25 detik). Coba lagi beberapa saat.")),
@@ -367,64 +378,66 @@ async function executeWaLabelResync(rt: AccountRuntime, accountId: number, force
     }
     rt.hasSyncedLabelsSinceConnect = true;
 
-    const snapshotLabelIds = rt.resyncSnapshotLabels;
-    const snapshotActiveLabelCount = rt.resyncSnapshotActiveLabelCount;
-    const snapshotAssocs = rt.resyncSnapshotAssocs;
-    const assocEventsCount = rt.resyncAssocEventsCount;
-    const existingChatLabelCount = labelRepo.countChatLabels(accountId);
+    if (shouldForceSnapshot) {
+      const snapshotLabelIds = rt.resyncSnapshotLabels ?? new Set<string>();
+      const snapshotActiveLabelCount = rt.resyncSnapshotActiveLabelCount;
+      const snapshotAssocs = rt.resyncSnapshotAssocs ?? new Set<string>();
+      const assocEventsCount = rt.resyncAssocEventsCount;
+      const existingChatLabelCount = labelRepo.countChatLabels(accountId);
 
-    const isSnapshotUsable =
-      !rt.resyncBlockedOrFailed &&
-      (snapshotActiveLabelCount > 0 || (existingActiveLabelsCount === 0 && snapshotLabelIds.size > 0));
+      const isSnapshotUsable =
+        !rt.resyncBlockedOrFailed &&
+        (snapshotActiveLabelCount > 0 || (existingActiveLabelsCount === 0 && snapshotLabelIds.size > 0));
 
-    if (!isSnapshotUsable) {
-      if (rt.resyncBlockedOrFailed) {
-        // Backoff 5 minutes so WA phone can deliver missing app-state-sync-key without hitting 429 rate-overlimit
-        rt.rateLimitUntilMs = Date.now() + 5 * 60_000;
-      }
-      logger.warn(
-        {
-          accountId,
-          blockedOrFailed: rt.resyncBlockedOrFailed,
-          snapshotLabels: snapshotLabelIds.size,
-          snapshotActiveLabels: snapshotActiveLabelCount,
-          assocEventsCount,
-          assocKeys: snapshotAssocs.size,
-          existingActiveLabelsCount,
-          existingChatLabelCount,
-        },
-        "Skipped WA label reconciliation because regular app-state snapshot was incomplete or blocked"
-      );
-    } else {
-      const labelReconciled = labelRepo.reconcileAccountLabels(accountId, snapshotLabelIds);
-      const chatReconciled = labelRepo.reconcileAccountChatLabels(accountId, snapshotAssocs);
-
-      logger.info(
-        {
-          accountId,
-          snapshotLabels: snapshotLabelIds.size,
-          snapshotActiveLabels: snapshotActiveLabelCount,
-          assocEventsCount,
-          assocKeys: snapshotAssocs.size,
-          removedLabels: labelReconciled.removedLabels,
-          removedLabelNames: labelReconciled.removedNames,
-          ...chatReconciled,
-        },
-        "Completed WA label & chat-label resync reconciliation"
-      );
-
-      const allAffectedLeadIds = Array.from(
-        new Set([...labelReconciled.affectedLeadIds, ...chatReconciled.affectedLeadIds])
-      );
-      for (const leadId of allAffectedLeadIds) {
-        const lead = leadRepo.findById(leadId);
-        if (lead) {
-          const labels = labelRepo.getForLead(lead.id);
-          ioRef?.emit("lead:updated", { accountId, lead: { ...lead, labels } });
+      if (!isSnapshotUsable) {
+        if (rt.resyncBlockedOrFailed) {
+          // Backoff 5 minutes so WA phone can deliver missing app-state-sync-key without hitting 429 rate-overlimit
+          rt.rateLimitUntilMs = Date.now() + 5 * 60_000;
         }
-      }
-      if (chatReconciled.crmUnenrolled || labelReconciled.affectedLeadIds.length > 0) {
-        ioRef?.emit("crm:updated", { accountId, source: "label_reconcile" });
+        logger.warn(
+          {
+            accountId,
+            blockedOrFailed: rt.resyncBlockedOrFailed,
+            snapshotLabels: snapshotLabelIds.size,
+            snapshotActiveLabels: snapshotActiveLabelCount,
+            assocEventsCount,
+            assocKeys: snapshotAssocs.size,
+            existingActiveLabelsCount,
+            existingChatLabelCount,
+          },
+          "Skipped WA label reconciliation because regular app-state snapshot was incomplete or blocked"
+        );
+      } else {
+        const labelReconciled = labelRepo.reconcileAccountLabels(accountId, snapshotLabelIds);
+        const chatReconciled = labelRepo.reconcileAccountChatLabels(accountId, snapshotAssocs);
+
+        logger.info(
+          {
+            accountId,
+            snapshotLabels: snapshotLabelIds.size,
+            snapshotActiveLabels: snapshotActiveLabelCount,
+            assocEventsCount,
+            assocKeys: snapshotAssocs.size,
+            removedLabels: labelReconciled.removedLabels,
+            removedLabelNames: labelReconciled.removedNames,
+            ...chatReconciled,
+          },
+          "Completed WA label & chat-label resync reconciliation"
+        );
+
+        const allAffectedLeadIds = Array.from(
+          new Set([...labelReconciled.affectedLeadIds, ...chatReconciled.affectedLeadIds])
+        );
+        for (const leadId of allAffectedLeadIds) {
+          const lead = leadRepo.findById(leadId);
+          if (lead) {
+            const labels = labelRepo.getForLead(lead.id);
+            ioRef?.emit("lead:updated", { accountId, lead: { ...lead, labels } });
+          }
+        }
+        if (chatReconciled.crmUnenrolled || labelReconciled.affectedLeadIds.length > 0) {
+          ioRef?.emit("crm:updated", { accountId, source: "label_reconcile" });
+        }
       }
     }
 
@@ -449,11 +462,25 @@ async function executeWaLabelResync(rt: AccountRuntime, accountId: number, force
     }
     throw err;
   } finally {
-    rt.resyncSnapshotAssocs = null;
-    rt.resyncSnapshotLabels = null;
-    rt.resyncSnapshotActiveLabelCount = 0;
-    rt.resyncAssocEventsCount = 0;
-    rt.resyncBlockedOrFailed = false;
+    const clearResyncBuffers = () => {
+      rt.resyncSnapshotAssocs = null;
+      rt.resyncSnapshotLabels = null;
+      rt.resyncSnapshotActiveLabelCount = 0;
+      rt.resyncAssocEventsCount = 0;
+      rt.resyncBlockedOrFailed = false;
+    };
+    if (!resyncSettled && resyncPromise) {
+      void resyncPromise
+        .catch(() => {})
+        .finally(async () => {
+          if (rt.pendingAssocPromises.size > 0) {
+            await Promise.allSettled(Array.from(rt.pendingAssocPromises));
+          }
+          clearResyncBuffers();
+        });
+    } else {
+      clearResyncBuffers();
+    }
   }
 }
 

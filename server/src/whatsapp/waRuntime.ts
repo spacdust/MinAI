@@ -49,6 +49,7 @@ export interface AccountRuntime {
   resyncSnapshotActiveLabelCount: number;
   resyncAssocEventsCount: number;
   resyncBlockedOrFailed: boolean;
+  internalSnapshotUntilMs: number;
   pendingAssocPromises: Set<Promise<void>>;
   knownLidsByLeadId: Map<number, Set<string>>;
   appPendingLabelOps: Map<string, number>;
@@ -102,6 +103,7 @@ export function getRuntime(accountId = 1): AccountRuntime {
       resyncSnapshotActiveLabelCount: 0,
       resyncAssocEventsCount: 0,
       resyncBlockedOrFailed: false,
+      internalSnapshotUntilMs: 0,
       pendingAssocPromises: new Set<Promise<void>>(),
       knownLidsByLeadId: new Map<number, Set<string>>(),
       appPendingLabelOps: new Map<string, number>(),

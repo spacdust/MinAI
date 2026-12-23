@@ -25,6 +25,17 @@ Setiap bug yang sudah diperbaiki wajib dicatat menggunakan format berikut:
 
 ## Daftar Bug Teratasi
 
+### [BUG-080] Label WA (mis. `Orderan selesai` / `New order`) Terhapus Sendiri Saat Loop Sinkronisasi 5 Menitan
+- **Tanggal Ditemukan / Diperbaiki**: 2026-12-23
+- **Komponen**: `server/src/whatsapp/waLabels.ts`, `client.ts`, `waRuntime.ts`
+- **Tingkat Keparahan**: High
+- **Gejala (Symptom)**: Label yang baru dipasang dari HP Utama (mis. `Orderan selesai` atau `New order` pada Husein) ikut terhapus otomatis ~1–3 menit kemudian tepat saat siklus resync label 5 menitan (`executeWaLabelResync`) berjalan, disertai log `HP Utama menghapus label ...` (`wa_label_assoc_remove`).
+- **Akar Masalah (Root Cause)**: `executeWaLabelResync()` selalu mereset `app-state-sync-version.regular = null` di luar transaksi Baileys pada setiap loop 5 menitan. Jika `server_sync` atau `appPatch` internal Baileys berjalan berdekatan (atau `executeWaLabelResync` timeout 25 detik lebih dulu sebelum `resyncAppState` selesai), Baileys menjalankan snapshot + patch replay dengan `rt.resyncSnapshotAssocs === null`. Tombstone `remove` lama dari patch history lalu dianggap sebagai pelepasan live dari HP Utama, dan `client.ts` memanggil `socket.removeChatLabel(siblingJid, labelId)` ke WhatsApp sehingga menghapus label aktif di server WhatsApp.
+- **Perbaikan (Fix)**:
+  - `waLabels.ts`: Menghentikan reset `app-state-sync-version.regular = null` pada loop 5 menitan (`force = false`); loop berkala kini hanya melakukan sinkronisasi inkremental `resyncAppState(["regular"], false)` tanpa rekonsiliasi destruktif, dan `clearResyncBuffers()` ditunda sampai `resyncPromise` benar-benar selesai bila terjadi timeout.
+  - `waRuntime.ts` & `client.ts`: Menambahkan `internalSnapshotUntilMs` lewat `createBaileysLogger` (mendeteksi log snapshot internal Baileys `"forcing snapshot retry"` / `"retrying with snapshot"` / `"restored state of regular from snapshot"`) agar event `labels.association` `remove` selama snapshot internal ikut diabaikan dan tidak memicu `removeChatLabel` lintas alias.
+- **Status**: Resolved / Verified
+
 ### [BUG-079] Hitungan Hari CRM Mengikuti Tanggal `Order baru` Bukan Tanggal Pemasangan Label `Order Selesai`
 - **Tanggal Ditemukan / Diperbaiki**: 2026-12-21
 - **Komponen**: `server/src/database/repos/crmRepo.ts`
