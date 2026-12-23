@@ -3563,4 +3563,23 @@ describe("MinAI Boundary & Invariant Test Suite (BUG-001 to BUG-056)", () => {
     const active = labelRepo.listActive(accId);
     assert.equal(active[0].id, "11", "Orderan selesai with U+200E must sort before Zebra");
   });
+
+  it("alternates Follow-Up and CRM in sendQueue so CRM is never starved while high-priority AI stays first", async () => {
+    const { accountRepo } = await import("../dist/database/repositories.js");
+    const { enqueueAutoReply, enqueueFollowUp, enqueueCrm } = await import("../dist/whatsapp/sendQueue.js");
+    const accId = accountRepo.create("Queue Fairness Acc").id;
+    settingsRepo.set("send_cooldown_enabled", "false", accId);
+
+    const order = [];
+    const p1 = enqueueFollowUp(async () => { order.push("fu-1"); }, accId);
+    const p2 = enqueueFollowUp(async () => { order.push("fu-2"); }, accId);
+    const p3 = enqueueCrm(async () => { order.push("crm-1"); }, accId);
+    const p4 = enqueueCrm(async () => { order.push("crm-2"); }, accId);
+    const p5 = enqueueAutoReply(async () => { order.push("ai-1"); }, accId);
+
+    await Promise.all([p1, p2, p3, p4, p5]);
+    // First task starts immediately (fu-1), then ai-1 jumps ahead, then crm-1 alternates before fu-2
+    assert.equal(order[1], "ai-1", "High-priority AI reply must jump ahead of queued background tasks");
+    assert.ok(order.indexOf("crm-1") < order.indexOf("fu-2"), `CRM must alternate with Follow-Up, got: ${order.join(",")}`);
+  });
 });

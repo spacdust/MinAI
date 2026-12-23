@@ -17,6 +17,7 @@ const accountQueues = new Map<
     normalQueue: QueueItem[];
     crmQueue: QueueItem[];
     isDraining: boolean;
+    lastBackgroundPriority: "normal" | "crm";
     lastCompletedAtMs: number;
     lastFollowUpCompletedAtMs: number;
     lastCrmCompletedAtMs: number;
@@ -31,6 +32,7 @@ function getAccountQueue(accountId: number) {
       normalQueue: [],
       crmQueue: [],
       isDraining: false,
+      lastBackgroundPriority: "crm",
       lastCompletedAtMs: 0,
       lastFollowUpCompletedAtMs: 0,
       lastCrmCompletedAtMs: 0,
@@ -96,7 +98,25 @@ async function drainQueue(accountId: number): Promise<void> {
 
   try {
     while (q.highQueue.length > 0 || q.normalQueue.length > 0 || q.crmQueue.length > 0) {
-      const next = q.highQueue.shift() ?? q.normalQueue.shift() ?? q.crmQueue.shift();
+      let next: QueueItem | undefined;
+      if (q.highQueue.length > 0) {
+        next = q.highQueue.shift();
+      } else if (q.normalQueue.length > 0 && q.crmQueue.length > 0) {
+        // Alternate fairly between Follow-Up (normal) and CRM so neither starves the other
+        if (q.lastBackgroundPriority === "normal") {
+          next = q.crmQueue.shift();
+          q.lastBackgroundPriority = "crm";
+        } else {
+          next = q.normalQueue.shift();
+          q.lastBackgroundPriority = "normal";
+        }
+      } else if (q.normalQueue.length > 0) {
+        next = q.normalQueue.shift();
+        q.lastBackgroundPriority = "normal";
+      } else {
+        next = q.crmQueue.shift();
+        q.lastBackgroundPriority = "crm";
+      }
       if (!next) break;
 
       const waitMs = getCooldownMs(accountId, next.priority);
