@@ -4,11 +4,18 @@ import { leadRepo } from "./leadRepo.js";
 import { normalizeIndoPhone } from "./shared.js";
 import type { WaLabel } from "./types.js";
 
+function normalizeLabelKey(raw: string): string {
+  return raw.replace(/[\u200e\u200f\u202a-\u202e\u2066-\u2069\ufeff]/g, "").trim().toLowerCase();
+}
+
 export const labelRepo = {
   listActive(accountId = 1): WaLabel[] {
-    return getDb()
-      .prepare(`SELECT * FROM wa_labels WHERE account_id = ? AND deleted = 0 ORDER BY name COLLATE NOCASE ASC`)
+    const rows = getDb()
+      .prepare(`SELECT * FROM wa_labels WHERE account_id = ? AND deleted = 0`)
       .all(accountId) as unknown as WaLabel[];
+    return rows.sort((a, b) =>
+      normalizeLabelKey(a.name).localeCompare(normalizeLabelKey(b.name), "id")
+    );
   },
 
   findById(id: string, accountId = 1): WaLabel | undefined {
@@ -18,9 +25,9 @@ export const labelRepo = {
   },
 
   findByName(name: string, accountId = 1): WaLabel | undefined {
-    return getDb()
-      .prepare(`SELECT * FROM wa_labels WHERE account_id = ? AND deleted = 0 AND LOWER(name) = LOWER(?) LIMIT 1`)
-      .get(accountId, name.trim()) as WaLabel | undefined;
+    const target = normalizeLabelKey(name);
+    if (!target) return undefined;
+    return this.listActive(accountId).find((row) => normalizeLabelKey(row.name) === target);
   },
 
   upsert(input: { accountId?: number; id: string; name: string; color: number; deleted?: boolean }): WaLabel {

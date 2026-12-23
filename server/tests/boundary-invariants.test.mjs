@@ -3549,4 +3549,18 @@ describe("MinAI Boundary & Invariant Test Suite (BUG-001 to BUG-056)", () => {
     assert.equal(list.length, 1, "CRM contact with dangling lead_id must still resolve active lead by phone");
     assert.equal(list[0].phone, "6281199988877");
   });
+
+  it("matches WA labels ignoring invisible bidi marks (U+200E) in findByName and sorts listActive naturally", async () => {
+    const { accountRepo, labelRepo } = await import("../dist/database/repositories.js");
+    const accId = accountRepo.create("Bidi Label Acc").id;
+    labelRepo.upsert({ id: "11", name: "\u200eOrderan selesai", color: 5, accountId: accId });
+    labelRepo.upsert({ id: "99", name: "Zebra", color: 1, accountId: accId });
+
+    const found = labelRepo.findByName("Orderan Selesai", accId);
+    assert.ok(found, "findByName must match \\u200eOrderan selesai");
+    assert.equal(found.id, "11");
+
+    const active = labelRepo.listActive(accId);
+    assert.equal(active[0].id, "11", "Orderan selesai with U+200E must sort before Zebra");
+  });
 });
