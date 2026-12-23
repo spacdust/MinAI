@@ -1234,28 +1234,59 @@ export function InboxPage({
 
   const handleSendReply = async (e: React.FormEvent) => {
     e.preventDefault();
-    if (!selectedLead || !replyText.trim() || sending) return;
-    setSending(true);
+    const trimmedText = replyText.trim();
+    if (!selectedLead || !trimmedText) return;
+    const targetLeadId = selectedLead.id;
+    const replyTo = replyToMessage;
+    const tempId = -(Date.now() + Math.floor(Math.random() * 1000));
+    const optimisticMsg: Message = {
+      id: tempId,
+      account_id: selectedLead.account_id,
+      lead_id: targetLeadId,
+      wa_message_id: null,
+      sender_type: "admin",
+      message_type: "text",
+      content: trimmedText,
+      tokens_used: 0,
+      quoted_wa_message_id: replyTo?.wa_message_id ?? null,
+      quoted_sender: replyTo
+        ? replyTo.sender_type === "customer"
+          ? selectedLead.custom_name || selectedLead.push_name || selectedLead.phone
+          : "Anda"
+        : null,
+      quoted_content: replyTo ? replyTo.content : null,
+      wa_ack: 0,
+      created_at: new Date().toISOString(),
+    };
+
+    setReplyText("");
+    setReplyToMessage(null);
+    setMessages((prev) => [...prev, optimisticMsg]);
+
     try {
       const res = await api.sendAdminReply(
-        selectedLead.id,
-        replyText.trim(),
-        replyToMessage?.id ?? null
+        targetLeadId,
+        trimmedText,
+        replyTo?.id ?? null
       );
-      setReplyText("");
-      setReplyToMessage(null);
       onLeadUpdated(res.lead);
-      setMessages((prev) =>
-        prev.some((m) => m.id === res.message.id) ? prev : [...prev, res.message]
-      );
+      setMessages((prev) => {
+        if (prev.some((m) => m.id === res.message.id)) {
+          return prev.filter((m) => m.id !== tempId);
+        }
+        if (prev.some((m) => m.id === tempId)) {
+          return prev.map((m) => (m.id === tempId ? res.message : m));
+        }
+        return prev;
+      });
     } catch (err) {
+      setMessages((prev) => prev.filter((m) => m.id !== tempId));
+      setReplyText((curr) => (curr.trim() ? curr : trimmedText));
       toast({
         type: "error",
         title: "Gagal mengirim pesan WhatsApp",
         description: err instanceof Error ? err.message : undefined,
       });
-    } finally {
-      setSending(false);
     }
   };
 
@@ -3257,10 +3288,10 @@ export function InboxPage({
                     ? "Menyusun saran balasan AI..."
                     : "Ketik pesan (Enter kirim, Shift+Enter baris baru, / balasan cepat)..."
                 }
-                disabled={sending || draftingAi}
+                disabled={draftingAi}
                 className="max-h-32 min-h-[38px] min-w-0 flex-1 resize-none rounded-md border border-input bg-background px-3 py-2 text-sm leading-snug outline-none placeholder:text-muted-foreground focus-visible:ring-1 focus-visible:ring-ring disabled:opacity-50"
               />
-              <Button type="submit" className="shrink-0" disabled={sending || draftingAi || !replyText.trim()}>
+              <Button type="submit" className="shrink-0" disabled={draftingAi || !replyText.trim()}>
                 <Send className="h-4 w-4" />
                 Kirim
               </Button>

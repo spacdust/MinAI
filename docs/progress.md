@@ -4,7 +4,7 @@ Dokumen ini mencatat status pengerjaan aktual dari proyek **MinAI (Admin AI)**.
 
 ## Status Saat Ini
 - **Fase Aktif**: Fase 6 Selesai + Audit Enterprise, Stress Test, & Log Aktivitas JSONL per Nomor
-- **Tanggal Update**: 2026-12-21
+- **Tanggal Update**: 2026-12-23
 
 ---
 
@@ -53,6 +53,7 @@ Dokumen ini mencatat status pengerjaan aktual dari proyek **MinAI (Admin AI)**.
 ---
 
 ## Catatan Update
+- **2026-12-23 (Optimistic Send pada Balasan Manual Kotak Masuk)**: Memperbarui `handleSendReply` dan composer teks di `client/src/pages/InboxPage.tsx` agar saat admin mengirim balasan teks, input langsung dikosongkan (`0ms`) dan bubble pesan optimistik langsung tampil tanpa mengunci `textarea`/tombol Kirim selama menunggu round-trip WhatsApp/Baileys (terutama saat antrean Signal `assertSessions` atau burst Follow-Up berjalan), dengan rekonsiliasi otomatis terhadap respons HTTP & event Socket.IO `chat:message` serta rollback + pemulihan teks bila gagal kirim.
 - **2026-12-18 (Fix Timestamp Anchor `fetchMessageHistory` & Auto-Reload `InboxPage` Saat `history:synced`)**: Memperbaiki `syncLeadHistoryFromWa()` dan `catchUpRecentLeadsHistory()` di `client.ts` agar mengirim timestamp asli pesan anchor (`anchor.created_at` dalam ms, bukan `Date.now()`) sesuai protokol PDO WhatsApp `HISTORY_SYNC_ON_DEMAND`, serta menambahkan listener `history:synced` di `InboxPage.tsx` agar jendela chat aktif otomatis memuat pesan yang baru dipulihkan.
 - **2026-12-18 (Kecualikan `WHITELIST` & Grup `@g.us` dari Statistik Dashboard)**: Memperbarui seluruh query `leadRepo.getStats()` (`totalLeads`, `leadsToday`, `pausedCount`, `fbLeadsTotal`, `campaigns`, `funnel`, `dailyTrend`, dan `orders`) serta fallback client `OverviewPage.tsx` (termasuk daftar Lead Terbaru dan dependency `activeStats?.campaigns`) agar kontak `WHITELIST` dan grup `@g.us` tidak pernah ikut terhitung dalam metrik Dashboard, dilengkapi unit test di `boundary-invariants.test.mjs`. Memperbarui seluruh query `leadRepo.getStats()` (`totalLeads`, `leadsToday`, `pausedCount`, `fbLeadsTotal`, `campaigns`, `funnel`, `dailyTrend`, dan `orders`) serta fallback client `OverviewPage.tsx` (termasuk daftar Lead Terbaru dan dependency `activeStats?.campaigns`) agar kontak `WHITELIST` dan grup `@g.us` tidak pernah ikut terhitung dalam metrik Dashboard, dilengkapi unit test di `boundary-invariants.test.mjs`.
 - **2026-12-18 (Catch-Up 24 Jam Pasca-Mati Listrik, Embedded `chats.upsert`, & Tombol Global Sinkronisasi)**: Memperluas `catchUpRecentLeadsHistory()` (`client.ts`) agar menyinkronkan hingga 25 chat aktif dalam 24 jam terakhir saat reconnect, mengekspor `syncRecentAccountChatsFromWa()` + endpoint `POST /api/leads/sync-recent-history` (`leadsOrdersRoutes.ts`), menambahkan tombol global sinkronisasi 24 jam di header sidebar `InboxPage.tsx`, serta mengekstrak `chat.messages` tertanam saat `chats.upsert` di `waHistorySync.ts` sebagai anchor pemulihan pesan setelah server mati berjam-jam, dilengkapi uji kontrak API & boundary.
