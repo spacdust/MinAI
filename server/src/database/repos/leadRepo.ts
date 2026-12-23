@@ -871,6 +871,48 @@ export const leadRepo = {
     return this.findById(id);
   },
 
+  setFollowUpStep(id: number, step: number): Lead | undefined {
+    const safeStep = Math.max(0, Math.floor(Number(step) || 0));
+    if (safeStep === 0) {
+      return this.resetFollowUpStep(id);
+    }
+    getDb()
+      .prepare(
+        `UPDATE leads
+         SET followup_step = ?,
+             last_followup_at = datetime('now')
+         WHERE id = ?`
+      )
+      .run(safeStep, id);
+    return this.findById(id);
+  },
+
+  bulkUpdateFollowUpStep(ids: number[], step: number, accountId = 1): number {
+    const cleanIds = Array.from(new Set(ids.map((n) => Number(n)).filter((n) => Number.isInteger(n) && n > 0)));
+    if (cleanIds.length === 0) return 0;
+    const safeStep = Math.max(0, Math.floor(Number(step) || 0));
+    const placeholders = cleanIds.map(() => "?").join(", ");
+    const res =
+      safeStep === 0
+        ? getDb()
+            .prepare(
+              `UPDATE leads
+               SET followup_step = 0,
+                   last_followup_at = NULL
+               WHERE account_id = ? AND id IN (${placeholders})`
+            )
+            .run(accountId, ...cleanIds)
+        : getDb()
+            .prepare(
+              `UPDATE leads
+               SET followup_step = ?,
+                   last_followup_at = datetime('now')
+               WHERE account_id = ? AND id IN (${placeholders})`
+            )
+            .run(safeStep, accountId, ...cleanIds);
+    return Number(res.changes ?? 0);
+  },
+
   setFollowUpPaused(id: number, paused: boolean): Lead | undefined {
     getDb()
       .prepare(`UPDATE leads SET followup_paused = ? WHERE id = ?`)

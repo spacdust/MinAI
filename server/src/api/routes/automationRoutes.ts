@@ -154,6 +154,63 @@ export function registerAutomationRoutes(apiRouter: Router, io: SocketIOServer):
     res.json({ ok: true, lead: updated });
   });
 
+  apiRouter.patch("/leads/:id/followup-step", (req, res) => {
+    const leadId = Number(req.params.id);
+    const lead = leadRepo.findById(leadId);
+    if (!lead) {
+      res.status(404).json({ error: "Prospek tidak ditemukan" });
+      return;
+    }
+    const rawStep = (req.body as { followup_step?: unknown })?.followup_step;
+    const parsedStep = Number(rawStep);
+    if (rawStep === undefined || rawStep === null || !Number.isFinite(parsedStep) || parsedStep < 0) {
+      res.status(400).json({ error: "Nilai followup_step tidak valid" });
+      return;
+    }
+    const safeStep = Math.floor(parsedStep);
+    const updated = leadRepo.setFollowUpStep(leadId, safeStep);
+    if (updated) {
+      io.emit("lead:updated", {
+        accountId: updated.account_id,
+        lead: { ...updated, labels: labelRepo.getForLead(updated.id) },
+      });
+      logActivity({
+        accountId: updated.account_id,
+        actor: "admin",
+        category: "followup",
+        action: "update_followup_step",
+        summary: `Admin mengubah tahap Follow-Up ${updated.custom_name || updated.push_name || updated.phone} ke Layer #${safeStep}`,
+        target: updated.phone,
+      });
+    }
+    res.json({ ok: true, lead: updated });
+  });
+
+  apiRouter.post("/leads/followup-bulk-step", (req, res) => {
+    const accountId = parseAccountId(req);
+    const { ids, followup_step } = req.body as { ids?: number[]; followup_step?: unknown };
+    if (!Array.isArray(ids) || ids.length === 0) {
+      res.status(400).json({ error: "Pilih minimal 1 kontak follow-up" });
+      return;
+    }
+    const parsedStep = Number(followup_step);
+    if (followup_step === undefined || followup_step === null || !Number.isFinite(parsedStep) || parsedStep < 0) {
+      res.status(400).json({ error: "Nilai followup_step tidak valid" });
+      return;
+    }
+    const safeStep = Math.floor(parsedStep);
+    const updated = leadRepo.bulkUpdateFollowUpStep(ids, safeStep, accountId);
+    io.emit("followup:updated", { accountId, source: "bulk_step" });
+    logActivity({
+      accountId,
+      actor: "admin",
+      category: "followup",
+      action: "bulk_update_followup_step",
+      summary: `Admin mengubah tahap ${updated} kontak Follow-Up ke Layer #${safeStep}`,
+    });
+    res.json({ ok: true, updated });
+  });
+
   apiRouter.post("/crm/preview-ai", async (req, res) => {
     const accountId = parseAccountId(req);
     const { dayNumber, guideline, contactId, layerNumber } = req.body as {

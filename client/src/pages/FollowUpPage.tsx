@@ -1,8 +1,11 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
+import { createPortal } from "react-dom";
 import {
   ArrowUpDown,
   BarChart3,
   Bot,
+  Check,
+  ChevronDown,
   ChevronLeft,
   ChevronRight,
   Clock,
@@ -48,6 +51,142 @@ import { Textarea } from "@/components/ui/textarea";
 import { Time24Input } from "@/components/ui/time-24-input";
 import { WaLabelPills } from "@/components/ui/wa-label-pills";
 import { useToast } from "@/components/ui/toast";
+
+function FollowUpStepDropdown({
+  currentStep,
+  layers,
+  onSelect,
+}: {
+  currentStep: number;
+  layers: FollowUpLayer[];
+  onSelect: (nextStep: number) => Promise<void>;
+}) {
+  const [open, setOpen] = useState(false);
+  const [saving, setSaving] = useState(false);
+  const [coords, setCoords] = useState<{ top: number; left: number; openUp: boolean }>({
+    top: 0,
+    left: 0,
+    openUp: false,
+  });
+  const btnRef = useRef<HTMLButtonElement | null>(null);
+  const menuRef = useRef<HTMLDivElement | null>(null);
+
+  const isCompletedAll = currentStep >= layers.length && layers.length > 0;
+  const isInProgress = currentStep > 0 && !isCompletedAll;
+
+  const getStepLabel = (step: number) => {
+    if (step <= 0) return "Menunggu Layer #1";
+    if (step >= layers.length) return `Layer #${step} Selesai (Tamat)`;
+    return `Layer #${step} Selesai (Lanjut #${step + 1})`;
+  };
+
+  useEffect(() => {
+    if (!open) return;
+    const handlePointerDown = (e: MouseEvent) => {
+      const target = e.target as Node;
+      if (btnRef.current?.contains(target) || menuRef.current?.contains(target)) return;
+      setOpen(false);
+    };
+    const handleKey = (e: KeyboardEvent) => {
+      if (e.key === "Escape") setOpen(false);
+    };
+    const handleScroll = () => setOpen(false);
+    document.addEventListener("mousedown", handlePointerDown);
+    document.addEventListener("keydown", handleKey);
+    window.addEventListener("scroll", handleScroll, true);
+    return () => {
+      document.removeEventListener("mousedown", handlePointerDown);
+      document.removeEventListener("keydown", handleKey);
+      window.removeEventListener("scroll", handleScroll, true);
+    };
+  }, [open]);
+
+  const toggleOpen = () => {
+    if (saving || layers.length === 0) return;
+    if (!open && btnRef.current) {
+      const rect = btnRef.current.getBoundingClientRect();
+      const estimatedHeight = (layers.length + 1) * 34 + 12;
+      const openUp = window.innerHeight - rect.bottom < estimatedHeight && rect.top > estimatedHeight;
+      setCoords({
+        top: openUp ? rect.top - 6 : rect.bottom + 6,
+        left: rect.left,
+        openUp,
+      });
+    }
+    setOpen((v) => !v);
+  };
+
+  return (
+    <>
+      <button
+        ref={btnRef}
+        type="button"
+        disabled={saving || layers.length === 0}
+        onClick={toggleOpen}
+        title="Ubah tahap layer Follow-Up secara manual"
+        className={`inline-flex h-7 cursor-pointer items-center gap-1.5 rounded-full border px-3 text-[11px] font-semibold transition-colors focus:outline-none focus:ring-2 focus:ring-ring disabled:opacity-60 ${
+          isCompletedAll
+            ? "border-emerald-200 bg-emerald-50 text-emerald-700 hover:bg-emerald-100/80 dark:border-emerald-800 dark:bg-emerald-950/40 dark:text-emerald-300"
+            : isInProgress
+              ? "border-primary/25 bg-primary/10 text-primary hover:bg-primary/15"
+              : "border-sky-200 bg-sky-50 text-sky-700 hover:bg-sky-100/80 dark:border-sky-800 dark:bg-sky-950/40 dark:text-sky-300"
+        }`}
+      >
+        <span>{getStepLabel(currentStep)}</span>
+        {saving ? (
+          <Loader2 className="h-3 w-3 animate-spin opacity-70" />
+        ) : (
+          <ChevronDown
+            className={`h-3.5 w-3.5 opacity-60 transition-transform ${open ? "rotate-180" : ""}`}
+          />
+        )}
+      </button>
+
+      {open &&
+        createPortal(
+          <div
+            ref={menuRef}
+            style={{
+              position: "fixed",
+              top: coords.top,
+              left: coords.left,
+              transform: coords.openUp ? "translateY(-100%)" : undefined,
+            }}
+            className="z-50 min-w-[220px] rounded-xl border border-border bg-card p-1 text-card-foreground shadow-lg"
+          >
+            {[0, ...layers.map((_, idx) => idx + 1)].map((stepVal) => {
+              const selected = stepVal === currentStep;
+              return (
+                <button
+                  key={stepVal}
+                  type="button"
+                  onClick={async () => {
+                    setOpen(false);
+                    if (selected) return;
+                    setSaving(true);
+                    try {
+                      await onSelect(stepVal);
+                    } finally {
+                      setSaving(false);
+                    }
+                  }}
+                  className={`flex w-full items-center justify-between gap-2 rounded-lg px-2.5 py-1.5 text-left text-xs transition-colors ${
+                    selected
+                      ? "bg-primary/10 font-semibold text-primary"
+                      : "text-foreground hover:bg-muted"
+                  }`}
+                >
+                  <span>{getStepLabel(stepVal)}</span>
+                  {selected && <Check className="h-3.5 w-3.5 shrink-0 text-primary" />}
+                </button>
+              );
+            })}
+          </div>,
+          document.body
+        )}
+    </>
+  );
+}
 import { getSocket } from "@/lib/socket";
 import { api, getActiveAccountId } from "@/services/api";
 import {
@@ -96,6 +235,8 @@ export function FollowUpPage({ isActive = true, onOpenInInbox }: { isActive?: bo
   const [waLabels, setWaLabels] = useState<WaLabel[]>([]);
   const [selectedIds, setSelectedIds] = useState<number[]>([]);
   const [bulkBusy, setBulkBusy] = useState(false);
+  const [bulkStep, setBulkStep] = useState("0");
+  const [applyingBulkStep, setApplyingBulkStep] = useState(false);
   const [resettingLeadId, setResettingLeadId] = useState<number | null>(null);
   const [nowTickMs, setNowTickMs] = useState(() => Date.now());
 
@@ -428,6 +569,7 @@ export function FollowUpPage({ isActive = true, onOpenInInbox }: { isActive?: bo
     };
 
     socket.on("lead:updated", scheduleRefresh);
+    socket.on("followup:updated", scheduleRefresh);
     socket.on("lead:deleted", scheduleRefresh);
     socket.on("order:created", scheduleRefresh);
     socket.on("order:updated", scheduleRefresh);
@@ -440,6 +582,7 @@ export function FollowUpPage({ isActive = true, onOpenInInbox }: { isActive?: bo
     return () => {
       if (timer) clearTimeout(timer);
       socket.off("lead:updated", scheduleRefresh);
+      socket.off("followup:updated", scheduleRefresh);
       socket.off("lead:deleted", scheduleRefresh);
       socket.off("order:created", scheduleRefresh);
       socket.off("order:updated", scheduleRefresh);
@@ -820,6 +963,54 @@ export function FollowUpPage({ isActive = true, onOpenInInbox }: { isActive?: bo
                   <Play className="h-3.5 w-3.5 text-emerald-600" />
                   Lanjut FU
                 </Button>
+                <CustomSelect
+                  value={bulkStep}
+                  onChange={setBulkStep}
+                  className="h-8 text-xs"
+                  options={[
+                    { value: "0", label: "Menunggu Layer #1 (Belum mulai)" },
+                    ...followUpLayers.map((_, idx) => ({
+                      value: String(idx + 1),
+                      label:
+                        idx + 1 >= followUpLayers.length
+                          ? `Layer #${idx + 1} Selesai (Tamat Semua)`
+                          : `Layer #${idx + 1} Selesai (Lanjut #${idx + 2})`,
+                    })),
+                  ]}
+                />
+                <Button
+                  type="button"
+                  size="sm"
+                  variant="outline"
+                  disabled={bulkBusy || applyingBulkStep}
+                  onClick={async () => {
+                    setApplyingBulkStep(true);
+                    try {
+                      const stepNum = Number(bulkStep) || 0;
+                      const res = await api.bulkUpdateFollowUpStep(selectedIds, stepNum);
+                      setSelectedIds([]);
+                      await fetchMetrics();
+                      toast({
+                        type: "success",
+                        title: "Tahap Follow-Up diperbarui",
+                        description: `${res.updated} kontak diatur ke ${
+                          stepNum === 0 ? "Menunggu Layer #1" : `Layer #${stepNum} Selesai`
+                        }.`,
+                      });
+                    } catch (err) {
+                      toast({
+                        type: "error",
+                        title: "Gagal mengatur tahap Follow-Up",
+                        description: err instanceof Error ? err.message : undefined,
+                      });
+                    } finally {
+                      setApplyingBulkStep(false);
+                    }
+                  }}
+                  className="h-8 text-xs"
+                >
+                  {applyingBulkStep ? "Menyimpan..." : "Atur Tahap"}
+                </Button>
                 <Button
                   type="button"
                   size="sm"
@@ -998,6 +1189,26 @@ export function FollowUpPage({ isActive = true, onOpenInInbox }: { isActive?: bo
 
                             <td className="px-4 py-3 align-middle whitespace-nowrap">
                               <div className="inline-flex flex-col items-start gap-1">
+                                <FollowUpStepDropdown
+                                  currentStep={Math.min(item.followup_step, followUpLayers.length)}
+                                  layers={followUpLayers}
+                                  onSelect={async (nextStep) => {
+                                    try {
+                                      await api.updateFollowUpStep(item.id, nextStep);
+                                      await fetchMetrics();
+                                      toast({
+                                        type: "success",
+                                        title: "Tahap Follow-Up diperbarui",
+                                      });
+                                    } catch (err) {
+                                      toast({
+                                        type: "error",
+                                        title: "Gagal mengubah tahap Follow-Up",
+                                        description: err instanceof Error ? err.message : undefined,
+                                      });
+                                    }
+                                  }}
+                                />
                                 <div className="flex items-center gap-1.5">
                                   <span
                                     className={`inline-flex items-center gap-1 rounded-full px-2 py-0.5 text-[11px] font-medium ${
@@ -1158,6 +1369,26 @@ export function FollowUpPage({ isActive = true, onOpenInInbox }: { isActive?: bo
                           </p>
                         )}
                         <div className="flex flex-wrap items-center gap-1.5">
+                          <FollowUpStepDropdown
+                            currentStep={Math.min(item.followup_step, followUpLayers.length)}
+                            layers={followUpLayers}
+                            onSelect={async (nextStep) => {
+                              try {
+                                await api.updateFollowUpStep(item.id, nextStep);
+                                await fetchMetrics();
+                                toast({
+                                  type: "success",
+                                  title: "Tahap Follow-Up diperbarui",
+                                });
+                              } catch (err) {
+                                toast({
+                                  type: "error",
+                                  title: "Gagal mengubah tahap Follow-Up",
+                                  description: err instanceof Error ? err.message : undefined,
+                                });
+                              }
+                            }}
+                          />
                           <button
                             type="button"
                             onClick={() => setDrawerLeadId(item.id)}

@@ -654,4 +654,72 @@ describe("MinAI HTTP API & Socket.IO Contract Suite", () => {
     assert.equal(body.leads.length, 1);
     assert.equal(body.leads[0].id, noLbl.id);
   });
+
+  it("validates PATCH /api/leads/:id/followup-step and POST /api/leads/followup-bulk-step with account isolation", async () => {
+    const { accountRepo } = await import("../dist/database/repositories.js");
+    const accA = accountRepo.create("FU Step Acc A").id;
+    const accB = accountRepo.create("FU Step Acc B").id;
+
+    const leadA = leadRepo.upsertFromIncoming({
+      accountId: accA,
+      jid: "628111000111@s.whatsapp.net",
+      phone: "628111000111",
+      pushName: "FU Lead A",
+    });
+    const leadB = leadRepo.upsertFromIncoming({
+      accountId: accB,
+      jid: "628111000222@s.whatsapp.net",
+      phone: "628111000222",
+      pushName: "FU Lead B",
+    });
+
+    // 404 missing lead & 400 invalid step
+    const res404 = await fetch(`${baseUrl}/api/leads/999999/followup-step`, {
+      method: "PATCH",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ followup_step: 2 }),
+    });
+    assert.equal(res404.status, 404);
+
+    const res400 = await fetch(`${baseUrl}/api/leads/${leadA.id}/followup-step`, {
+      method: "PATCH",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ followup_step: -1 }),
+    });
+    assert.equal(res400.status, 400);
+
+    // 200 single update to Layer #2
+    const resOk = await fetch(`${baseUrl}/api/leads/${leadA.id}/followup-step`, {
+      method: "PATCH",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ followup_step: 2 }),
+    });
+    assert.equal(resOk.status, 200);
+    const bodyOk = await resOk.json();
+    assert.equal(bodyOk.lead.followup_step, 2);
+    assert.ok(bodyOk.lead.last_followup_at, "last_followup_at should be anchored when step > 0");
+
+    // 200 single reset to Layer 0
+    const resReset = await fetch(`${baseUrl}/api/leads/${leadA.id}/followup-step`, {
+      method: "PATCH",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ followup_step: 0 }),
+    });
+    assert.equal(resReset.status, 200);
+    const bodyReset = await resReset.json();
+    assert.equal(bodyReset.lead.followup_step, 0);
+    assert.equal(bodyReset.lead.last_followup_at, null);
+
+    // Bulk update with account isolation (accA must not mutate leadB in accB)
+    const resBulk = await fetch(`${baseUrl}/api/leads/followup-bulk-step`, {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ accountId: accA, ids: [leadA.id, leadB.id], followup_step: 3 }),
+    });
+    assert.equal(resBulk.status, 200);
+    const bodyBulk = await resBulk.json();
+    assert.equal(bodyBulk.updated, 1);
+    assert.equal(leadRepo.findById(leadA.id)?.followup_step, 3);
+    assert.equal(leadRepo.findById(leadB.id)?.followup_step, 0);
+  });
 });

@@ -551,6 +551,16 @@ export const api = {
     requestJson<{ ok: boolean; lead: Lead }>(`/api/leads/${leadId}/followup-reset`, {
       method: "POST",
     }),
+  updateFollowUpStep: (leadId: number, followup_step: number) =>
+    requestJson<{ ok: boolean; lead: Lead }>(`/api/leads/${leadId}/followup-step`, {
+      method: "PATCH",
+      body: JSON.stringify({ followup_step }),
+    }),
+  bulkUpdateFollowUpStep: (ids: number[], followup_step: number) =>
+    requestJson<{ ok: boolean; updated: number }>("/api/leads/followup-bulk-step", {
+      method: "POST",
+      body: JSON.stringify({ accountId: activeAccountId, ids, followup_step }),
+    }),
   previewFollowUpAi: (payload: { layerIndex?: number; guideline?: string; leadId?: number }) =>
     requestJson<{ ok: boolean; text: string; tokensUsed: number; leadName: string }>(
       "/api/followup/preview-ai",
