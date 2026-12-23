@@ -226,6 +226,8 @@ export async function executeToolCall(
       });
     }
 
+    const isCrmOrder = crmRepo.isCrmLead(ctx.lead.id, phone, accountId);
+
     const normField = (v: string): string =>
       v.toLowerCase().replace(/[^a-z0-9\s]/g, " ").replace(/\s+/g, " ").trim();
     const latest = orderRepo.findLatestForLead(ctx.lead.id, phone, accountId);
@@ -294,14 +296,14 @@ export async function executeToolCall(
       });
       notifyAccountAdmins(
         accountId,
-        "admin_notify_template_order",
+        isCrmOrder ? "admin_notify_template_crm_order" : "admin_notify_template_order",
         {
           nama: customerName,
           phone,
           pesanan: itemsSummary,
           alamat: address,
         },
-        "order"
+        isCrmOrder ? "crm_order" : "order"
       );
     }
 

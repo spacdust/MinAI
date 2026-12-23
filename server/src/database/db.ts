@@ -58,8 +58,14 @@ export const DEFAULT_ACCOUNT_SETTINGS: Record<string, string> = {
   auto_pause_permanent: "false",
   timezone_offset_hours: "7",
   admin_notify_phones: "",
+  admin_notify_order_enabled: "true",
+  admin_notify_crm_order_enabled: "true",
+  admin_notify_escalation_enabled: "true",
+  admin_notify_nontext_enabled: "true",
   admin_notify_template_order:
     "*[Order Masuk — Dialihkan ke Admin]*\nPemesan: {nama} ({phone})\nPesanan: {pesanan}\nAlamat: {alamat}",
+  admin_notify_template_crm_order:
+    "*[Order CRM (Repeat Order) — Dialihkan ke Admin]*\nPemesan: {nama} ({phone})\nPesanan: {pesanan}\nAlamat: {alamat}",
   admin_notify_template_escalation:
     "*[Eskalasi CS Bot]*\nCustomer: {nama} ({phone})\nAlasan: {alasan}\nBot otomatis dijeda untuk nomor ini.",
   admin_notify_template_nontext:

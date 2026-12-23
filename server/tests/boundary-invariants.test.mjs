@@ -1430,6 +1430,139 @@ describe("MinAI Boundary & Invariant Test Suite (BUG-001 to BUG-056)", () => {
     assert.equal(messageRepo.hasRecentAdminReply(lead.id, 15), true);
   });
 
+  it("supports per-type admin notify toggles and separates Order CRM from Acquisition Order notifications", async () => {
+    const {
+      isAdminNotifyTypeEnabled,
+      notifyAccountAdmins,
+      shouldSendAdminNotify,
+      resetAdminNotifyCooldownForTests,
+    } = await import("../dist/whatsapp/adminNotify.js");
+    const { accountRepo, crmRepo } = await import("../dist/database/repositories.js");
+    const { getRuntime } = await import("../dist/whatsapp/waRuntime.js");
+    const { setOutboundTestTransport } = await import("../dist/whatsapp/client.js");
+    const { executeToolCall } = await import("../dist/llm/tools.js");
+
+    resetAdminNotifyCooldownForTests();
+    const accId = accountRepo.create("Admin Notify Split Acc").id;
+    const rt = getRuntime(accId);
+    rt.state.status = "connected";
+    settingsRepo.set("admin_notify_phones", "628111111111", accId);
+    settingsRepo.set("admin_notify_template_order", "ACQ: {nama} {pesanan}", accId);
+    settingsRepo.set("admin_notify_template_crm_order", "CRM: {nama} {pesanan}", accId);
+    settingsRepo.set("auto_handover_on_order", "true", accId);
+
+    const sent = [];
+    setOutboundTestTransport(async ({ jid, text }) => {
+      sent.push({ jid, text });
+    });
+
+    try {
+      // 1. Separate cooldown bucket between order and crm_order
+      const t0 = 1_700_100_000_000;
+      assert.equal(
+        shouldSendAdminNotify(accId, "admin_notify_template_order", "628333333333", ["628111111111"], t0),
+        true
+      );
+      assert.equal(
+        shouldSendAdminNotify(accId, "admin_notify_template_crm_order", "628333333333", ["628111111111"], t0 + 1000),
+        true
+      );
+
+      // 2. Per-type toggles block disabled types cleanly
+      settingsRepo.set("admin_notify_escalation_enabled", "false", accId);
+      assert.equal(isAdminNotifyTypeEnabled(accId, "admin_notify_template_escalation"), false);
+      assert.equal(isAdminNotifyTypeEnabled(accId, "admin_notify_template_order"), true);
+      notifyAccountAdmins(
+        accId,
+        "admin_notify_template_escalation",
+        { nama: "Budi", phone: "628444444444", alasan: "test" },
+        "test-disabled"
+      );
+      await new Promise((r) => setTimeout(r, 20));
+      assert.equal(sent.length, 0, "Disabled escalation notify must not send WA message");
+
+      // 3. save_order routes non-CRM lead to admin_notify_template_order & CRM lead to admin_notify_template_crm_order
+      const acqLead = leadRepo.upsertFromIncoming({
+        accountId: accId,
+        jid: "628555000111@s.whatsapp.net",
+        phone: "628555000111",
+        pushName: "Acq Buyer",
+      });
+      const crmLead = leadRepo.upsertFromIncoming({
+        accountId: accId,
+        jid: "628555000222@s.whatsapp.net",
+        phone: "628555000222",
+        pushName: "Crm Buyer",
+      });
+      crmRepo.upsertFromOrder({
+        accountId: accId,
+        leadId: crmLead.id,
+        phone: crmLead.phone,
+        name: "Crm Buyer",
+      });
+
+      const noopIo = { emit: () => {} };
+      await executeToolCall(
+        "save_order",
+        JSON.stringify({
+          customer_name: "Acq Buyer",
+          phone: "628555000111",
+          address: "Jl. Melati No. 1 Jakarta Selatan",
+          items_summary: "1 Cup",
+          notes: "COD",
+        }),
+        { lead: acqLead, io: noopIo }
+      );
+      await executeToolCall(
+        "save_order",
+        JSON.stringify({
+          customer_name: "Crm Buyer",
+          phone: "628555000222",
+          address: "Jl. Mawar No. 2 Depok",
+          items_summary: "2 Cup",
+          notes: "Transfer",
+        }),
+        { lead: crmLead, io: noopIo }
+      );
+      await new Promise((r) => setTimeout(r, 30));
+
+      assert.equal(sent.length, 2);
+      assert.equal(sent[0].text, "ACQ: Acq Buyer 1 Cup");
+      assert.equal(sent[1].text, "CRM: Crm Buyer 2 Cup");
+
+      // 4. Disabling CRM order notification suppresses CRM order WA notify
+      settingsRepo.set("admin_notify_crm_order_enabled", "false", accId);
+      const crmLead2 = leadRepo.upsertFromIncoming({
+        accountId: accId,
+        jid: "628555000333@s.whatsapp.net",
+        phone: "628555000333",
+        pushName: "Crm Buyer 2",
+      });
+      crmRepo.upsertFromOrder({
+        accountId: accId,
+        leadId: crmLead2.id,
+        phone: crmLead2.phone,
+        name: "Crm Buyer 2",
+      });
+      await executeToolCall(
+        "save_order",
+        JSON.stringify({
+          customer_name: "Crm Buyer 2",
+          phone: "628555000333",
+          address: "Jl. Kenanga No. 3 Bekasi",
+          items_summary: "3 Cup",
+          notes: "COD",
+        }),
+        { lead: crmLead2, io: noopIo }
+      );
+      await new Promise((r) => setTimeout(r, 30));
+      assert.equal(sent.length, 2, "Disabled admin_notify_crm_order_enabled must skip CRM order notify");
+    } finally {
+      setOutboundTestTransport(null);
+      rt.state.status = "disconnected";
+    }
+  });
+
   it("respects auto_escalate_location setting (default OFF keeps AI active on Sharelok, ON escalates)", async () => {
     const { buildDynamicLeadContext } = await import("../dist/llm/promptBuilder.js");
     const { handleIncomingMessages } = await import("../dist/whatsapp/messageHandler.js");

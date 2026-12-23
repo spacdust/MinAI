@@ -16,8 +16,24 @@ export function renderAdminNotifyTemplate(
 
 export type AdminNotifyTemplateKey =
   | "admin_notify_template_order"
+  | "admin_notify_template_crm_order"
   | "admin_notify_template_escalation"
   | "admin_notify_template_nontext";
+
+const ADMIN_NOTIFY_ENABLED_KEY_MAP: Record<AdminNotifyTemplateKey, string> = {
+  admin_notify_template_order: "admin_notify_order_enabled",
+  admin_notify_template_crm_order: "admin_notify_crm_order_enabled",
+  admin_notify_template_escalation: "admin_notify_escalation_enabled",
+  admin_notify_template_nontext: "admin_notify_nontext_enabled",
+};
+
+export function isAdminNotifyTypeEnabled(
+  accountId: number,
+  settingKey: AdminNotifyTemplateKey
+): boolean {
+  const enabledKey = ADMIN_NOTIFY_ENABLED_KEY_MAP[settingKey];
+  return settingsRepo.get(enabledKey, accountId) !== "false";
+}
 
 const ESCALATION_COOLDOWN_MS = 15 * 60_000;
 const ORDER_DEDUP_COOLDOWN_MS = 60_000;
@@ -40,9 +56,13 @@ export function shouldSendAdminNotify(
   }
 
   const bucket =
-    settingKey === "admin_notify_template_order" ? "order" : "alert";
+    settingKey === "admin_notify_template_order"
+      ? "order"
+      : settingKey === "admin_notify_template_crm_order"
+        ? "crm_order"
+        : "alert";
   const cooldownMs =
-    bucket === "order" ? ORDER_DEDUP_COOLDOWN_MS : ESCALATION_COOLDOWN_MS;
+    bucket === "alert" ? ESCALATION_COOLDOWN_MS : ORDER_DEDUP_COOLDOWN_MS;
   const key = `${accountId}:${bucket}:${cleanTarget || "unknown"}`;
   const lastAt = recentAdminNotifyAt.get(key) ?? 0;
   if (nowMs - lastAt < cooldownMs) {
@@ -72,6 +92,13 @@ export function notifyAccountAdmins(
   contextLabel: string
 ): void {
   if (getWaState(accountId).status !== "connected") return;
+  if (!isAdminNotifyTypeEnabled(accountId, settingKey)) {
+    logger.debug(
+      { accountId, settingKey, phone: vars.phone, contextLabel },
+      "Skipped admin WhatsApp notification (disabled in settings)"
+    );
+    return;
+  }
   const adminPhones = settingsRepo.getAdminNotifyPhones(accountId);
   if (adminPhones.length === 0) return;
   if (!shouldSendAdminNotify(accountId, settingKey, vars.phone ?? "", adminPhones)) {

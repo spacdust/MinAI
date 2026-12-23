@@ -85,8 +85,15 @@ export function SettingsPage({ waState, onConnectWa, onLogoutWa }: SettingsPageP
   const [followUpCooldownSeconds, setFollowUpCooldownSeconds] = useState("8");
   const [timezoneOffsetHours, setTimezoneOffsetHours] = useState("7");
   const [adminNotifyPhones, setAdminNotifyPhones] = useState("");
+  const [adminNotifyOrderEnabled, setAdminNotifyOrderEnabled] = useState(true);
+  const [adminNotifyCrmOrderEnabled, setAdminNotifyCrmOrderEnabled] = useState(true);
+  const [adminNotifyEscalationEnabled, setAdminNotifyEscalationEnabled] = useState(true);
+  const [adminNotifyNontextEnabled, setAdminNotifyNontextEnabled] = useState(true);
   const [adminNotifyTemplateOrder, setAdminNotifyTemplateOrder] = useState(
     "*[Order Masuk — Dialihkan ke Admin]*\nPemesan: {nama} ({phone})\nPesanan: {pesanan}\nAlamat: {alamat}"
+  );
+  const [adminNotifyTemplateCrmOrder, setAdminNotifyTemplateCrmOrder] = useState(
+    "*[Order CRM (Repeat Order) — Dialihkan ke Admin]*\nPemesan: {nama} ({phone})\nPesanan: {pesanan}\nAlamat: {alamat}"
   );
   const [adminNotifyTemplateEscalation, setAdminNotifyTemplateEscalation] = useState(
     "*[Eskalasi CS Bot]*\nCustomer: {nama} ({phone})\nAlasan: {alasan}\nBot otomatis dijeda untuk nomor ini."
@@ -235,8 +242,15 @@ export function SettingsPage({ waState, onConnectWa, onLogoutWa }: SettingsPageP
       if (settings.admin_notify_phones !== undefined) {
         setAdminNotifyPhones(settings.admin_notify_phones);
       }
+      setAdminNotifyOrderEnabled(settings.admin_notify_order_enabled !== "false");
+      setAdminNotifyCrmOrderEnabled(settings.admin_notify_crm_order_enabled !== "false");
+      setAdminNotifyEscalationEnabled(settings.admin_notify_escalation_enabled !== "false");
+      setAdminNotifyNontextEnabled(settings.admin_notify_nontext_enabled !== "false");
       if (settings.admin_notify_template_order !== undefined) {
         setAdminNotifyTemplateOrder(settings.admin_notify_template_order);
+      }
+      if (settings.admin_notify_template_crm_order !== undefined) {
+        setAdminNotifyTemplateCrmOrder(settings.admin_notify_template_crm_order);
       }
       if (settings.admin_notify_template_escalation !== undefined) {
         setAdminNotifyTemplateEscalation(settings.admin_notify_template_escalation);
@@ -408,7 +422,12 @@ export function SettingsPage({ waState, onConnectWa, onLogoutWa }: SettingsPageP
         followup_cooldown_seconds: followUpCooldownSeconds,
         timezone_offset_hours: timezoneOffsetHours,
         admin_notify_phones: adminNotifyPhones.trim(),
+        admin_notify_order_enabled: String(adminNotifyOrderEnabled),
+        admin_notify_crm_order_enabled: String(adminNotifyCrmOrderEnabled),
+        admin_notify_escalation_enabled: String(adminNotifyEscalationEnabled),
+        admin_notify_nontext_enabled: String(adminNotifyNontextEnabled),
         admin_notify_template_order: adminNotifyTemplateOrder,
+        admin_notify_template_crm_order: adminNotifyTemplateCrmOrder,
         admin_notify_template_escalation: adminNotifyTemplateEscalation,
         admin_notify_template_nontext: adminNotifyTemplateNontext,
         llm_api_key: apiKey.trim(),
@@ -1353,9 +1372,20 @@ export function SettingsPage({ waState, onConnectWa, onLogoutWa }: SettingsPageP
             <div className="space-y-6 lg:col-span-6">
               <Card>
                 <CardHeader>
-                  <CardTitle>Nomor Admin &amp; Template Notifikasi WhatsApp</CardTitle>
+                  <div className="flex flex-wrap items-center justify-between gap-2">
+                    <CardTitle>Nomor Admin &amp; Template Notifikasi WhatsApp</CardTitle>
+                    <Badge variant="secondary" className="text-[11px]">
+                      {[
+                        adminNotifyOrderEnabled,
+                        adminNotifyCrmOrderEnabled,
+                        adminNotifyEscalationEnabled,
+                        adminNotifyNontextEnabled,
+                      ].filter(Boolean).length}
+                      /4 aktif
+                    </Badge>
+                  </div>
                   <p className="text-xs text-muted-foreground">
-                    Jika diisi, notifikasi order, eskalasi AI, dan pesan non-teks akan dikirim ke semua nomor di bawah (pisahkan dengan koma). Jika kosong, memakai daftar default dari server.
+                    Pilih jenis notifikasi yang ingin dikirim ke nomor WA admin di bawah (pisahkan nomor dengan koma). Order Akuisisi dan Order CRM dipisah agar admin mudah membedakan lead baru dan repeat order.
                   </p>
                 </CardHeader>
                 <CardContent className="space-y-4">
@@ -1368,42 +1398,88 @@ export function SettingsPage({ waState, onConnectWa, onLogoutWa }: SettingsPageP
                     />
                   </div>
 
-                  <div className="grid gap-3 sm:grid-cols-3">
-                    <div className="space-y-1.5">
-                      <label className="text-xs font-medium">Template Order Masuk</label>
-                      <Textarea
-                        rows={4}
-                        value={adminNotifyTemplateOrder}
-                        onChange={(e) => setAdminNotifyTemplateOrder(e.target.value)}
-                      />
-                      <p className="text-[11px] text-muted-foreground">
-                        Variabel: <code>{"{nama}"}</code>, <code>{"{phone}"}</code>, <code>{"{pesanan}"}</code>, <code>{"{alamat}"}</code>
-                      </p>
-                    </div>
-
-                    <div className="space-y-1.5">
-                      <label className="text-xs font-medium">Template Eskalasi AI</label>
-                      <Textarea
-                        rows={4}
-                        value={adminNotifyTemplateEscalation}
-                        onChange={(e) => setAdminNotifyTemplateEscalation(e.target.value)}
-                      />
-                      <p className="text-[11px] text-muted-foreground">
-                        Variabel: <code>{"{nama}"}</code>, <code>{"{phone}"}</code>, <code>{"{alasan}"}</code>
-                      </p>
-                    </div>
-
-                    <div className="space-y-1.5">
-                      <label className="text-xs font-medium">Template Pesan Non-Teks</label>
-                      <Textarea
-                        rows={4}
-                        value={adminNotifyTemplateNontext}
-                        onChange={(e) => setAdminNotifyTemplateNontext(e.target.value)}
-                      />
-                      <p className="text-[11px] text-muted-foreground">
-                        Variabel: <code>{"{nama}"}</code>, <code>{"{phone}"}</code>, <code>{"{pesan}"}</code>
-                      </p>
-                    </div>
+                  <div className="grid gap-3 sm:grid-cols-2">
+                    {[
+                      {
+                        key: "order",
+                        label: "Order Masuk (Akuisisi)",
+                        badge: "Lead Baru",
+                        enabled: adminNotifyOrderEnabled,
+                        setEnabled: setAdminNotifyOrderEnabled,
+                        value: adminNotifyTemplateOrder,
+                        setValue: setAdminNotifyTemplateOrder,
+                        vars: ["{nama}", "{phone}", "{pesanan}", "{alamat}"],
+                      },
+                      {
+                        key: "crm_order",
+                        label: "Order Masuk CRM",
+                        badge: "Repeat Order",
+                        enabled: adminNotifyCrmOrderEnabled,
+                        setEnabled: setAdminNotifyCrmOrderEnabled,
+                        value: adminNotifyTemplateCrmOrder,
+                        setValue: setAdminNotifyTemplateCrmOrder,
+                        vars: ["{nama}", "{phone}", "{pesanan}", "{alamat}"],
+                      },
+                      {
+                        key: "escalation",
+                        label: "Template Eskalasi AI",
+                        badge: "Handover",
+                        enabled: adminNotifyEscalationEnabled,
+                        setEnabled: setAdminNotifyEscalationEnabled,
+                        value: adminNotifyTemplateEscalation,
+                        setValue: setAdminNotifyTemplateEscalation,
+                        vars: ["{nama}", "{phone}", "{alasan}"],
+                      },
+                      {
+                        key: "nontext",
+                        label: "Template Pesan Non-Teks",
+                        badge: "Media / Lokasi",
+                        enabled: adminNotifyNontextEnabled,
+                        setEnabled: setAdminNotifyNontextEnabled,
+                        value: adminNotifyTemplateNontext,
+                        setValue: setAdminNotifyTemplateNontext,
+                        vars: ["{nama}", "{phone}", "{pesan}"],
+                      },
+                    ].map((item) => (
+                      <div
+                        key={item.key}
+                        className={`space-y-2 rounded-lg border p-3 transition-opacity ${
+                          item.enabled ? "border-border bg-background/40" : "border-border/50 bg-muted/20 opacity-65"
+                        }`}
+                      >
+                        <div className="flex items-center justify-between gap-2">
+                          <div className="flex min-w-0 items-center gap-1.5">
+                            <label className="truncate text-xs font-medium">{item.label}</label>
+                            <span className="shrink-0 rounded bg-muted px-1.5 py-0.5 text-[10px] text-muted-foreground">
+                              {item.badge}
+                            </span>
+                          </div>
+                          <label className="flex shrink-0 cursor-pointer items-center gap-1.5 text-[11px] font-medium">
+                            <input
+                              type="checkbox"
+                              checked={item.enabled}
+                              onChange={(e) => item.setEnabled(e.target.checked)}
+                              className="h-3.5 w-3.5 accent-primary"
+                            />
+                            <span>{item.enabled ? "Aktif" : "Nonaktif"}</span>
+                          </label>
+                        </div>
+                        <Textarea
+                          rows={4}
+                          value={item.value}
+                          onChange={(e) => item.setValue(e.target.value)}
+                        />
+                        <p className="text-[11px] text-muted-foreground">
+                          Variabel:{" "}
+                          {item.vars.map((v, idx) => (
+                            <span key={v}>
+                              {idx > 0 ? ", " : ""}
+                              <code>{v}</code>
+                            </span>
+                          ))}
+                        </p>
+                      </div>
+                    ))}
                   </div>
                 </CardContent>
               </Card>
