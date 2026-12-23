@@ -431,13 +431,13 @@ export async function executeToolCall(
 
     notifyAccountAdmins(
       accountId,
-      "admin_notify_template_escalation",
+      isCrm ? "admin_notify_template_crm_escalation" : "admin_notify_template_escalation",
       {
-        nama: ctx.lead.push_name ?? ctx.lead.phone,
+        nama: ctx.lead.custom_name ?? ctx.lead.push_name ?? ctx.lead.phone,
         phone: ctx.lead.phone,
         alasan: reason,
       },
-      "escalation"
+      isCrm ? "crm_escalation" : "escalation"
     );
 
     logger.info({ leadId: ctx.lead.id, reason }, "Lead escalated to human");

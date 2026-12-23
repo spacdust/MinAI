@@ -18,13 +18,17 @@ export type AdminNotifyTemplateKey =
   | "admin_notify_template_order"
   | "admin_notify_template_crm_order"
   | "admin_notify_template_escalation"
-  | "admin_notify_template_nontext";
+  | "admin_notify_template_crm_escalation"
+  | "admin_notify_template_nontext"
+  | "admin_notify_template_crm_nontext";
 
 const ADMIN_NOTIFY_ENABLED_KEY_MAP: Record<AdminNotifyTemplateKey, string> = {
   admin_notify_template_order: "admin_notify_order_enabled",
   admin_notify_template_crm_order: "admin_notify_crm_order_enabled",
   admin_notify_template_escalation: "admin_notify_escalation_enabled",
+  admin_notify_template_crm_escalation: "admin_notify_crm_escalation_enabled",
   admin_notify_template_nontext: "admin_notify_nontext_enabled",
+  admin_notify_template_crm_nontext: "admin_notify_crm_nontext_enabled",
 };
 
 export function isAdminNotifyTypeEnabled(
@@ -60,9 +64,14 @@ export function shouldSendAdminNotify(
       ? "order"
       : settingKey === "admin_notify_template_crm_order"
         ? "crm_order"
-        : "alert";
+        : settingKey === "admin_notify_template_crm_escalation" ||
+            settingKey === "admin_notify_template_crm_nontext"
+          ? "crm_alert"
+          : "alert";
   const cooldownMs =
-    bucket === "alert" ? ESCALATION_COOLDOWN_MS : ORDER_DEDUP_COOLDOWN_MS;
+    bucket === "alert" || bucket === "crm_alert"
+      ? ESCALATION_COOLDOWN_MS
+      : ORDER_DEDUP_COOLDOWN_MS;
   const key = `${accountId}:${bucket}:${cleanTarget || "unknown"}`;
   const lastAt = recentAdminNotifyAt.get(key) ?? 0;
   if (nowMs - lastAt < cooldownMs) {

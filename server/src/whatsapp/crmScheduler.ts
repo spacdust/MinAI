@@ -171,7 +171,7 @@ export async function sendCrmLayerToContact(
         }
         notifyAccountAdmins(
           accountId,
-          "admin_notify_template_escalation",
+          "admin_notify_template_crm_escalation",
           {
             nama: displayName,
             phone: cleanPhone,

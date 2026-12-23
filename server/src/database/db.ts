@@ -61,15 +61,21 @@ export const DEFAULT_ACCOUNT_SETTINGS: Record<string, string> = {
   admin_notify_order_enabled: "true",
   admin_notify_crm_order_enabled: "true",
   admin_notify_escalation_enabled: "true",
+  admin_notify_crm_escalation_enabled: "true",
   admin_notify_nontext_enabled: "true",
+  admin_notify_crm_nontext_enabled: "true",
   admin_notify_template_order:
     "*[Order Masuk — Dialihkan ke Admin]*\nPemesan: {nama} ({phone})\nPesanan: {pesanan}\nAlamat: {alamat}",
   admin_notify_template_crm_order:
     "*[Order CRM (Repeat Order) — Dialihkan ke Admin]*\nPemesan: {nama} ({phone})\nPesanan: {pesanan}\nAlamat: {alamat}",
   admin_notify_template_escalation:
     "*[Eskalasi CS Bot]*\nCustomer: {nama} ({phone})\nAlasan: {alasan}\nBot otomatis dijeda untuk nomor ini.",
+  admin_notify_template_crm_escalation:
+    "*[Eskalasi CRM — Butuh Admin]*\nPelanggan CRM: {nama} ({phone})\nAlasan: {alasan}\nBot otomatis dijeda untuk nomor ini.",
   admin_notify_template_nontext:
     "*[Eskalasi Pesan Non-Teks]*\nCustomer: {nama} ({phone})\nPesan: {pesan}\nBot otomatis dijeda untuk nomor ini.",
+  admin_notify_template_crm_nontext:
+    "*[Eskalasi Pesan Non-Teks CRM]*\nPelanggan CRM: {nama} ({phone})\nPesan: {pesan}\nBot otomatis dijeda untuk nomor ini.",
   followup_pending_hold_seconds: "10",
   followup_allow_when_paused: "false",
   followup_send_after_admin_reply: "false",

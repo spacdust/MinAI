@@ -88,7 +88,9 @@ export function SettingsPage({ waState, onConnectWa, onLogoutWa }: SettingsPageP
   const [adminNotifyOrderEnabled, setAdminNotifyOrderEnabled] = useState(true);
   const [adminNotifyCrmOrderEnabled, setAdminNotifyCrmOrderEnabled] = useState(true);
   const [adminNotifyEscalationEnabled, setAdminNotifyEscalationEnabled] = useState(true);
+  const [adminNotifyCrmEscalationEnabled, setAdminNotifyCrmEscalationEnabled] = useState(true);
   const [adminNotifyNontextEnabled, setAdminNotifyNontextEnabled] = useState(true);
+  const [adminNotifyCrmNontextEnabled, setAdminNotifyCrmNontextEnabled] = useState(true);
   const [adminNotifyTemplateOrder, setAdminNotifyTemplateOrder] = useState(
     "*[Order Masuk — Dialihkan ke Admin]*\nPemesan: {nama} ({phone})\nPesanan: {pesanan}\nAlamat: {alamat}"
   );
@@ -98,8 +100,14 @@ export function SettingsPage({ waState, onConnectWa, onLogoutWa }: SettingsPageP
   const [adminNotifyTemplateEscalation, setAdminNotifyTemplateEscalation] = useState(
     "*[Eskalasi CS Bot]*\nCustomer: {nama} ({phone})\nAlasan: {alasan}\nBot otomatis dijeda untuk nomor ini."
   );
+  const [adminNotifyTemplateCrmEscalation, setAdminNotifyTemplateCrmEscalation] = useState(
+    "*[Eskalasi CRM — Butuh Admin]*\nPelanggan CRM: {nama} ({phone})\nAlasan: {alasan}\nBot otomatis dijeda untuk nomor ini."
+  );
   const [adminNotifyTemplateNontext, setAdminNotifyTemplateNontext] = useState(
     "*[Eskalasi Pesan Non-Teks]*\nCustomer: {nama} ({phone})\nPesan: {pesan}\nBot otomatis dijeda untuk nomor ini."
+  );
+  const [adminNotifyTemplateCrmNontext, setAdminNotifyTemplateCrmNontext] = useState(
+    "*[Eskalasi Pesan Non-Teks CRM]*\nPelanggan CRM: {nama} ({phone})\nPesan: {pesan}\nBot otomatis dijeda untuk nomor ini."
   );
 
   // Simpan Kontak WA
@@ -245,7 +253,9 @@ export function SettingsPage({ waState, onConnectWa, onLogoutWa }: SettingsPageP
       setAdminNotifyOrderEnabled(settings.admin_notify_order_enabled !== "false");
       setAdminNotifyCrmOrderEnabled(settings.admin_notify_crm_order_enabled !== "false");
       setAdminNotifyEscalationEnabled(settings.admin_notify_escalation_enabled !== "false");
+      setAdminNotifyCrmEscalationEnabled(settings.admin_notify_crm_escalation_enabled !== "false");
       setAdminNotifyNontextEnabled(settings.admin_notify_nontext_enabled !== "false");
+      setAdminNotifyCrmNontextEnabled(settings.admin_notify_crm_nontext_enabled !== "false");
       if (settings.admin_notify_template_order !== undefined) {
         setAdminNotifyTemplateOrder(settings.admin_notify_template_order);
       }
@@ -255,8 +265,14 @@ export function SettingsPage({ waState, onConnectWa, onLogoutWa }: SettingsPageP
       if (settings.admin_notify_template_escalation !== undefined) {
         setAdminNotifyTemplateEscalation(settings.admin_notify_template_escalation);
       }
+      if (settings.admin_notify_template_crm_escalation !== undefined) {
+        setAdminNotifyTemplateCrmEscalation(settings.admin_notify_template_crm_escalation);
+      }
       if (settings.admin_notify_template_nontext !== undefined) {
         setAdminNotifyTemplateNontext(settings.admin_notify_template_nontext);
+      }
+      if (settings.admin_notify_template_crm_nontext !== undefined) {
+        setAdminNotifyTemplateCrmNontext(settings.admin_notify_template_crm_nontext);
       }
 
       setHasEnvDefaultKey(Boolean(meta?.hasEnvDefaultKey));
@@ -425,11 +441,15 @@ export function SettingsPage({ waState, onConnectWa, onLogoutWa }: SettingsPageP
         admin_notify_order_enabled: String(adminNotifyOrderEnabled),
         admin_notify_crm_order_enabled: String(adminNotifyCrmOrderEnabled),
         admin_notify_escalation_enabled: String(adminNotifyEscalationEnabled),
+        admin_notify_crm_escalation_enabled: String(adminNotifyCrmEscalationEnabled),
         admin_notify_nontext_enabled: String(adminNotifyNontextEnabled),
+        admin_notify_crm_nontext_enabled: String(adminNotifyCrmNontextEnabled),
         admin_notify_template_order: adminNotifyTemplateOrder,
         admin_notify_template_crm_order: adminNotifyTemplateCrmOrder,
         admin_notify_template_escalation: adminNotifyTemplateEscalation,
+        admin_notify_template_crm_escalation: adminNotifyTemplateCrmEscalation,
         admin_notify_template_nontext: adminNotifyTemplateNontext,
+        admin_notify_template_crm_nontext: adminNotifyTemplateCrmNontext,
         llm_api_key: apiKey.trim(),
         llm_base_url:
           endpointMode === "manual" ? baseUrl.trim() || DEFAULT_BASE_URL : DEFAULT_BASE_URL,
@@ -1377,18 +1397,20 @@ export function SettingsPage({ waState, onConnectWa, onLogoutWa }: SettingsPageP
                     <Badge variant="secondary" className="text-[11px]">
                       {[
                         adminNotifyOrderEnabled,
-                        adminNotifyCrmOrderEnabled,
                         adminNotifyEscalationEnabled,
                         adminNotifyNontextEnabled,
+                        adminNotifyCrmOrderEnabled,
+                        adminNotifyCrmEscalationEnabled,
+                        adminNotifyCrmNontextEnabled,
                       ].filter(Boolean).length}
-                      /4 aktif
+                      /6 aktif
                     </Badge>
                   </div>
                   <p className="text-xs text-muted-foreground">
-                    Pilih jenis notifikasi yang ingin dikirim ke nomor WA admin di bawah (pisahkan nomor dengan koma). Order Akuisisi dan Order CRM dipisah agar admin mudah membedakan lead baru dan repeat order.
+                    Pilih jenis notifikasi yang ingin dikirim ke nomor WA admin di bawah (pisahkan nomor dengan koma). Notifikasi <strong>Akuisisi</strong> dan <strong>CRM</strong> dipisah penuh untuk Order, Eskalasi AI, dan Pesan Non-Teks.
                   </p>
                 </CardHeader>
-                <CardContent className="space-y-4">
+                <CardContent className="space-y-5">
                   <div className="space-y-1.5">
                     <label className="text-xs font-medium">Nomor WA Admin (pisahkan dengan koma)</label>
                     <Input
@@ -1398,89 +1420,120 @@ export function SettingsPage({ waState, onConnectWa, onLogoutWa }: SettingsPageP
                     />
                   </div>
 
-                  <div className="grid gap-3 sm:grid-cols-2">
-                    {[
-                      {
-                        key: "order",
-                        label: "Order Masuk (Akuisisi)",
-                        badge: "Lead Baru",
-                        enabled: adminNotifyOrderEnabled,
-                        setEnabled: setAdminNotifyOrderEnabled,
-                        value: adminNotifyTemplateOrder,
-                        setValue: setAdminNotifyTemplateOrder,
-                        vars: ["{nama}", "{phone}", "{pesanan}", "{alamat}"],
-                      },
-                      {
-                        key: "crm_order",
-                        label: "Order Masuk CRM",
-                        badge: "Repeat Order",
-                        enabled: adminNotifyCrmOrderEnabled,
-                        setEnabled: setAdminNotifyCrmOrderEnabled,
-                        value: adminNotifyTemplateCrmOrder,
-                        setValue: setAdminNotifyTemplateCrmOrder,
-                        vars: ["{nama}", "{phone}", "{pesanan}", "{alamat}"],
-                      },
-                      {
-                        key: "escalation",
-                        label: "Template Eskalasi AI",
-                        badge: "Handover",
-                        enabled: adminNotifyEscalationEnabled,
-                        setEnabled: setAdminNotifyEscalationEnabled,
-                        value: adminNotifyTemplateEscalation,
-                        setValue: setAdminNotifyTemplateEscalation,
-                        vars: ["{nama}", "{phone}", "{alasan}"],
-                      },
-                      {
-                        key: "nontext",
-                        label: "Template Pesan Non-Teks",
-                        badge: "Media / Lokasi",
-                        enabled: adminNotifyNontextEnabled,
-                        setEnabled: setAdminNotifyNontextEnabled,
-                        value: adminNotifyTemplateNontext,
-                        setValue: setAdminNotifyTemplateNontext,
-                        vars: ["{nama}", "{phone}", "{pesan}"],
-                      },
-                    ].map((item) => (
-                      <div
-                        key={item.key}
-                        className={`space-y-2 rounded-lg border p-3 transition-opacity ${
-                          item.enabled ? "border-border bg-background/40" : "border-border/50 bg-muted/20 opacity-65"
-                        }`}
-                      >
-                        <div className="flex items-center justify-between gap-2">
-                          <div className="flex min-w-0 items-center gap-1.5">
-                            <label className="truncate text-xs font-medium">{item.label}</label>
-                            <span className="shrink-0 rounded bg-muted px-1.5 py-0.5 text-[10px] text-muted-foreground">
-                              {item.badge}
-                            </span>
-                          </div>
-                          <label className="flex shrink-0 cursor-pointer items-center gap-1.5 text-[11px] font-medium">
-                            <input
-                              type="checkbox"
-                              checked={item.enabled}
-                              onChange={(e) => item.setEnabled(e.target.checked)}
-                              className="h-3.5 w-3.5 accent-primary"
-                            />
-                            <span>{item.enabled ? "Aktif" : "Nonaktif"}</span>
-                          </label>
-                        </div>
-                        <Textarea
-                          rows={4}
-                          value={item.value}
-                          onChange={(e) => item.setValue(e.target.value)}
-                        />
-                        <p className="text-[11px] text-muted-foreground">
-                          Variabel:{" "}
-                          {item.vars.map((v, idx) => (
-                            <span key={v}>
-                              {idx > 0 ? ", " : ""}
-                              <code>{v}</code>
-                            </span>
-                          ))}
-                        </p>
+                  {[
+                    {
+                      groupTitle: "Notifikasi Akuisisi (Lead Baru)",
+                      items: [
+                        {
+                          key: "order",
+                          label: "Order Masuk",
+                          enabled: adminNotifyOrderEnabled,
+                          setEnabled: setAdminNotifyOrderEnabled,
+                          value: adminNotifyTemplateOrder,
+                          setValue: setAdminNotifyTemplateOrder,
+                          vars: ["{nama}", "{phone}", "{pesanan}", "{alamat}"],
+                        },
+                        {
+                          key: "escalation",
+                          label: "Eskalasi AI",
+                          enabled: adminNotifyEscalationEnabled,
+                          setEnabled: setAdminNotifyEscalationEnabled,
+                          value: adminNotifyTemplateEscalation,
+                          setValue: setAdminNotifyTemplateEscalation,
+                          vars: ["{nama}", "{phone}", "{alasan}"],
+                        },
+                        {
+                          key: "nontext",
+                          label: "Pesan Non-Teks",
+                          enabled: adminNotifyNontextEnabled,
+                          setEnabled: setAdminNotifyNontextEnabled,
+                          value: adminNotifyTemplateNontext,
+                          setValue: setAdminNotifyTemplateNontext,
+                          vars: ["{nama}", "{phone}", "{pesan}"],
+                        },
+                      ],
+                    },
+                    {
+                      groupTitle: "Notifikasi CRM (Pelanggan Repeat Order)",
+                      items: [
+                        {
+                          key: "crm_order",
+                          label: "Order Masuk CRM",
+                          enabled: adminNotifyCrmOrderEnabled,
+                          setEnabled: setAdminNotifyCrmOrderEnabled,
+                          value: adminNotifyTemplateCrmOrder,
+                          setValue: setAdminNotifyTemplateCrmOrder,
+                          vars: ["{nama}", "{phone}", "{pesanan}", "{alamat}"],
+                        },
+                        {
+                          key: "crm_escalation",
+                          label: "Eskalasi AI CRM",
+                          enabled: adminNotifyCrmEscalationEnabled,
+                          setEnabled: setAdminNotifyCrmEscalationEnabled,
+                          value: adminNotifyTemplateCrmEscalation,
+                          setValue: setAdminNotifyTemplateCrmEscalation,
+                          vars: ["{nama}", "{phone}", "{alasan}"],
+                        },
+                        {
+                          key: "crm_nontext",
+                          label: "Pesan Non-Teks CRM",
+                          enabled: adminNotifyCrmNontextEnabled,
+                          setEnabled: setAdminNotifyCrmNontextEnabled,
+                          value: adminNotifyTemplateCrmNontext,
+                          setValue: setAdminNotifyTemplateCrmNontext,
+                          vars: ["{nama}", "{phone}", "{pesan}"],
+                        },
+                      ],
+                    },
+                  ].map((group) => (
+                    <div key={group.groupTitle} className="space-y-2.5">
+                      <div className="flex items-center justify-between border-b border-border/60 pb-1">
+                        <p className="text-xs font-semibold text-foreground">{group.groupTitle}</p>
+                        <span className="text-[11px] text-muted-foreground">
+                          {group.items.filter((i) => i.enabled).length}/{group.items.length} aktif
+                        </span>
                       </div>
-                    ))}
-                  </div>
+                      <div className="grid gap-3 sm:grid-cols-3">
+                        {group.items.map((item) => (
+                          <div
+                            key={item.key}
+                            className={`space-y-2 rounded-lg border p-3 transition-opacity ${
+                              item.enabled
+                                ? "border-border bg-background/40"
+                                : "border-border/50 bg-muted/20 opacity-65"
+                            }`}
+                          >
+                            <div className="flex items-center justify-between gap-2">
+                              <label className="truncate text-xs font-medium">{item.label}</label>
+                              <label className="flex shrink-0 cursor-pointer items-center gap-1.5 text-[11px] font-medium">
+                                <input
+                                  type="checkbox"
+                                  checked={item.enabled}
+                                  onChange={(e) => item.setEnabled(e.target.checked)}
+                                  className="h-3.5 w-3.5 accent-primary"
+                                />
+                                <span>{item.enabled ? "Aktif" : "Nonaktif"}</span>
+                              </label>
+                            </div>
+                            <Textarea
+                              rows={4}
+                              value={item.value}
+                              onChange={(e) => item.setValue(e.target.value)}
+                            />
+                            <p className="text-[11px] text-muted-foreground">
+                              Variabel:{" "}
+                              {item.vars.map((v, idx) => (
+                                <span key={v}>
+                                  {idx > 0 ? ", " : ""}
+                                  <code>{v}</code>
+                                </span>
+                              ))}
+                            </p>
+                          </div>
+                        ))}
+                      </div>
+                    </div>
+                  ))}
                 </CardContent>
               </Card>
 

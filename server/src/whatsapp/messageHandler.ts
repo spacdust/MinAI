@@ -812,7 +812,7 @@ export async function handleIncomingMessages(
         });
         notifyAccountAdmins(
           accountId,
-          "admin_notify_template_escalation",
+          "admin_notify_template_crm_escalation",
           {
             nama: lead.custom_name ?? lead.push_name ?? lead.phone,
             phone: lead.phone,
@@ -857,7 +857,8 @@ export async function handleIncomingMessages(
     ) {
       debouncer.clear(jid, accountId);
       const pauseMinutes = settingsRepo.getAutoPauseMinutes(accountId);
-      const nextStatus = crmRepo.isCrmLead(lead.id, lead.phone, accountId)
+      const isCrmNonText = crmRepo.isCrmLead(lead.id, lead.phone, accountId);
+      const nextStatus = isCrmNonText
         ? "CRM_NEED_HUMAN"
         : "NEED_HUMAN";
       leadRepo.updateStatus(lead.id, nextStatus);
@@ -878,13 +879,13 @@ export async function handleIncomingMessages(
 
       notifyAccountAdmins(
         accountId,
-        "admin_notify_template_nontext",
+        isCrmNonText ? "admin_notify_template_crm_nontext" : "admin_notify_template_nontext",
         {
           nama: lead.custom_name ?? lead.push_name ?? lead.phone,
           phone: lead.phone,
           pesan: parsed.displayText,
         },
-        "non-text escalation"
+        isCrmNonText ? "crm non-text escalation" : "non-text escalation"
       );
 
       logger.info({ accountId, jid, leadId: lead.id, messageType: parsed.messageType }, "Escalated non-text message to human admin");

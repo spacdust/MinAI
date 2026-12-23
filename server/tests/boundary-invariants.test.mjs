@@ -1557,6 +1557,45 @@ describe("MinAI Boundary & Invariant Test Suite (BUG-001 to BUG-056)", () => {
       );
       await new Promise((r) => setTimeout(r, 30));
       assert.equal(sent.length, 2, "Disabled admin_notify_crm_order_enabled must skip CRM order notify");
+
+      // 5. escalate_to_human routes CRM lead to admin_notify_template_crm_escalation and fresh Acq lead to admin_notify_template_escalation
+      const acqLead2 = leadRepo.upsertFromIncoming({
+        accountId: accId,
+        jid: "628555000444@s.whatsapp.net",
+        phone: "628555000444",
+        pushName: "Acq Prospect",
+      });
+      settingsRepo.set("admin_notify_escalation_enabled", "true", accId);
+      settingsRepo.set("admin_notify_crm_escalation_enabled", "true", accId);
+      settingsRepo.set("admin_notify_template_escalation", "ACQ-ESC: {nama}", accId);
+      settingsRepo.set("admin_notify_template_crm_escalation", "CRM-ESC: {nama}", accId);
+      await executeToolCall(
+        "escalate_to_human",
+        JSON.stringify({ reason: "Minta admin" }),
+        { lead: acqLead2, io: noopIo }
+      );
+      await executeToolCall(
+        "escalate_to_human",
+        JSON.stringify({ reason: "Minta admin CRM" }),
+        { lead: crmLead, io: noopIo }
+      );
+      await new Promise((r) => setTimeout(r, 30));
+      assert.equal(sent.length, 4);
+      assert.equal(sent[2].text, "ACQ-ESC: Acq Prospect");
+      assert.equal(sent[3].text, "CRM-ESC: Crm Buyer");
+
+      // 6. Disabling CRM escalation does not block Acquisition escalation
+      settingsRepo.set("admin_notify_crm_escalation_enabled", "false", accId);
+      assert.equal(isAdminNotifyTypeEnabled(accId, "admin_notify_template_crm_escalation"), false);
+      assert.equal(isAdminNotifyTypeEnabled(accId, "admin_notify_template_escalation"), true);
+      notifyAccountAdmins(
+        accId,
+        "admin_notify_template_crm_escalation",
+        { nama: "Crm Buyer 2", phone: "628555000333", alasan: "test" },
+        "crm-esc-disabled"
+      );
+      await new Promise((r) => setTimeout(r, 20));
+      assert.equal(sent.length, 4, "Disabled admin_notify_crm_escalation_enabled must skip CRM escalation notify");
     } finally {
       setOutboundTestTransport(null);
       rt.state.status = "disconnected";
