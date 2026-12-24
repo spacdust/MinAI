@@ -312,6 +312,22 @@ export function InboxPage({
     [mergedLeads, selectedLeadId]
   );
 
+  useEffect(() => {
+    if (!selectedLeadId || selectedLead) return;
+    let cancelled = false;
+    void api
+      .getLeadProfile(selectedLeadId)
+      .then((res) => {
+        if (!cancelled && res?.lead) {
+          onLeadUpdated(res.lead);
+        }
+      })
+      .catch(() => {});
+    return () => {
+      cancelled = true;
+    };
+  }, [selectedLeadId, selectedLead, onLeadUpdated]);
+
   const { crmByLeadId, crmByPhone } = useMemo(() => {
     const byId = new Map<number, CrmContact>();
     const byPhone = new Map<string, CrmContact>();
@@ -2503,6 +2519,12 @@ export function InboxPage({
                 key={selectedLeadId ?? "empty"}
                 className="animate-page-enter w-full space-y-2"
               >
+                {selectedLeadId && messagesLeadId !== selectedLeadId && messages.length === 0 && (
+                  <div className="flex items-center justify-center gap-2 py-10 text-xs text-muted-foreground">
+                    <Loader2 className="h-4 w-4 animate-spin" />
+                    <span>Memuat percakapan...</span>
+                  </div>
+                )}
               {messages.map((m, idx) => {
                 const dateKey = getChatDateKey(m.created_at);
                 const prevDateKey = idx > 0 ? getChatDateKey(messages[idx - 1].created_at) : "";
@@ -2670,7 +2692,12 @@ export function InboxPage({
                           {m.edited_at && !isDeletedMsg ? "diedit · " : ""}
                           {formatTime(m.created_at)}
                           {!isCustomer && !isDeletedMsg && (
-                            (m.wa_ack ?? 0) >= 3 ? (
+                            m.id < 0 ? (
+                              <span title="Mengirim..." className="inline-flex items-center gap-1 opacity-75">
+                                <Loader2 className="h-3 w-3 animate-spin" />
+                                <span className="text-[9px]">Mengirim...</span>
+                              </span>
+                            ) : (m.wa_ack ?? 0) >= 3 ? (
                               <span title="Dibaca" className="inline-flex text-sky-400">
                                 <CheckCheck className="h-3.5 w-3.5" />
                               </span>

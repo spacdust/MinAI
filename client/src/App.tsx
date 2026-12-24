@@ -215,7 +215,7 @@ function DashboardShell() {
         })
         .catch(() => {});
       void api
-        .getLeads({ limit: 1000 })
+        .getLeads({ limit: 400 })
         .then((r) => {
           if (!isStale()) setLeads(r.leads);
         })

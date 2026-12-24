@@ -1,6 +1,7 @@
 import fs from "node:fs";
 import http from "node:http";
 import path from "node:path";
+import zlib from "node:zlib";
 import cors from "cors";
 import express from "express";
 import { Server as SocketIOServer } from "socket.io";
@@ -40,6 +41,28 @@ export const io = new SocketIOServer(server, {
 });
 
 app.use(cors());
+app.use("/api", (req, res, next) => {
+  const acceptEncoding = String(req.headers["accept-encoding"] ?? "");
+  if (!acceptEncoding.includes("gzip")) {
+    next();
+    return;
+  }
+  const origJson = res.json.bind(res);
+  res.json = ((body: unknown) => {
+    if (res.headersSent) return origJson(body);
+    const jsonBuf = Buffer.from(JSON.stringify(body), "utf8");
+    if (jsonBuf.length < 1024) {
+      return origJson(body);
+    }
+    const gz = zlib.gzipSync(jsonBuf, { level: zlib.constants.Z_BEST_SPEED });
+    res.setHeader("Content-Type", "application/json; charset=utf-8");
+    res.setHeader("Content-Encoding", "gzip");
+    res.setHeader("Vary", "Accept-Encoding");
+    res.removeHeader("Content-Length");
+    return res.end(gz);
+  }) as typeof res.json;
+  next();
+});
 app.use(express.json({ limit: "10mb" }));
 app.use("/api", createApiRouter(io));
 
