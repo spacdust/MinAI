@@ -100,6 +100,7 @@ export const DEFAULT_ACCOUNT_SETTINGS: Record<string, string> = {
   auto_crm_escalate_on_reply: "true",
   auto_crm_resume_ai: "false",
   auto_crm_repeat_order_mode: "confirm_existing",
+  auto_crm_ro_layer_mode: "preserve",
   auto_crm_ai_rules_mode: "append",
   auto_crm_ai_guideline: "",
   auto_crm_custom_catalog_enabled: "false",

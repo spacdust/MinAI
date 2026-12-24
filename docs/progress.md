@@ -53,6 +53,7 @@ Dokumen ini mencatat status pengerjaan aktual dari proyek **MinAI (Admin AI)**.
 ---
 
 ## Catatan Update
+- **2026-12-24 (Opsi `auto_crm_ro_layer_mode` di Konfigurasi CRM)**: Menambahkan pengaturan `auto_crm_ro_layer_mode` (`"preserve"` = *Lanjut Layer Berikutnya* [default] vs `"reset"` = *Reset ke Layer 0*) di `db.ts`, `crmRepo.ts` (`upsertFromOrder` & `enrollOnTriggerLabel`), dan modal Konfigurasi CRM di `CrmPage.tsx`.
 - **2026-12-24 (CRM Lanjut Layer Saat Repeat Order — Tidak Reset ke Layer 0)**: Memperbarui `upsertFromOrder()` dan `enrollOnTriggerLabel()` di `server/src/database/repos/crmRepo.ts` agar saat pelanggan melakukan Repeat Order (RO), `last_order_at` diperbarui ke tanggal order terbaru tanpa me-reset `crm_step` maupun `last_crm_at` ke `0` (sehingga layer CRM otomatis lanjut ke layer berikutnya).
 - **2026-12-24 (Optimasi Level Rust/Native — SQLite mmap, Cold-Boot Snapshot, Cache Labels/Media, & Memoized Chat List)**:
   - **Backend**: `server/src/database/db.ts` mengaktifkan `PRAGMA cache_size = -64000`, `temp_store = MEMORY`, dan `mmap_size = 268435456` (256 MB mmap); `GET /api/media/:filename` (`accountsRoutes.ts`) menambahkan `Cache-Control: public, max-age=31536000, immutable`.

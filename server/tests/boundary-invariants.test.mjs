@@ -4009,5 +4009,17 @@ describe("MinAI Boundary & Invariant Test Suite (BUG-001 to BUG-056)", () => {
     const afterLabelRo = crmRepo.findByPhone(phone, acc.id);
     assert.equal(afterLabelRo?.crm_step, 1);
     assert.equal(afterLabelRo?.last_crm_at, afterLayer1?.last_crm_at);
+
+    // 4. When auto_crm_ro_layer_mode = "reset", Repeat Order resets crm_step = 0 and last_crm_at = null
+    settingsRepo.set("auto_crm_ro_layer_mode", "reset", acc.id);
+    const afterResetRo = crmRepo.upsertFromOrder({
+      accountId: acc.id,
+      phone,
+      name: "Edjie RO Test",
+      leadId: lead.id,
+      orderedAt: "2026-12-24 14:00:00",
+    });
+    assert.equal(afterResetRo?.crm_step, 0);
+    assert.equal(afterResetRo?.last_crm_at, null);
   });
 });

@@ -257,6 +257,7 @@ export function CrmPage({ isActive = true, onOpenInInbox }: { isActive?: boolean
   const [autoCrmRepeatOrderMode, setAutoCrmRepeatOrderMode] = useState<
     "confirm_existing" | "ask_full"
   >("confirm_existing");
+  const [autoCrmRoLayerMode, setAutoCrmRoLayerMode] = useState<"preserve" | "reset">("preserve");
   const [autoCrmAiRulesMode, setAutoCrmAiRulesMode] = useState<"append" | "custom">("append");
   const [autoCrmAiGuideline, setAutoCrmAiGuideline] = useState("");
   const [crmAiErrorAction, setCrmAiErrorAction] = useState<"crm_need_human" | "template">(
@@ -498,6 +499,9 @@ export function CrmPage({ isActive = true, onOpenInInbox }: { isActive?: boolean
       setAutoCrmRepeatOrderMode(
         settings.auto_crm_repeat_order_mode === "ask_full" ? "ask_full" : "confirm_existing"
       );
+      setAutoCrmRoLayerMode(
+        settings.auto_crm_ro_layer_mode === "reset" ? "reset" : "preserve"
+      );
       setAutoCrmAiRulesMode(
         settings.auto_crm_ai_rules_mode === "custom" ? "custom" : "append"
       );
@@ -675,6 +679,7 @@ export function CrmPage({ isActive = true, onOpenInInbox }: { isActive?: boolean
         auto_crm_escalate_on_reply: String(autoCrmEscalateOnReply),
         auto_crm_resume_ai: String(autoCrmResumeAi),
         auto_crm_repeat_order_mode: autoCrmRepeatOrderMode,
+        auto_crm_ro_layer_mode: autoCrmRoLayerMode,
         auto_crm_ai_rules_mode: autoCrmAiRulesMode,
         auto_crm_ai_guideline: autoCrmAiGuideline,
         crm_ai_error_action: crmAiErrorAction,
@@ -1700,6 +1705,27 @@ export function CrmPage({ isActive = true, onOpenInInbox }: { isActive?: boolean
                     </div>
                   </div>
                 )}
+
+                <div className="space-y-1 border-t border-primary/15 pt-3">
+                  <label className="text-[11px] font-medium text-muted-foreground">
+                    Perilaku Layer CRM Saat Repeat Order (RO)
+                  </label>
+                  <CustomSelect
+                    value={autoCrmRoLayerMode}
+                    onChange={(val) => setAutoCrmRoLayerMode(val as "preserve" | "reset")}
+                    className="w-full"
+                    options={[
+                      {
+                        value: "preserve",
+                        label: "Lanjut Layer Berikutnya (Tidak Reset ke Layer 0)",
+                      },
+                      {
+                        value: "reset",
+                        label: "Reset ke Layer 0 (Ulang dari Layer #1)",
+                      },
+                    ]}
+                  />
+                </div>
               </div>
 
               <div className="space-y-3 rounded-lg border border-border bg-secondary/15 p-3.5">

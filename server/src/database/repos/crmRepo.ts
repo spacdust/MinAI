@@ -180,6 +180,7 @@ export const crmRepo = {
     const db = getDb();
     const cleanName = input.name.trim() || phone;
     const ts = input.orderedAt ?? new Date().toISOString().slice(0, 19).replace("T", " ");
+    const resetOnRo = settingsRepo.get("auto_crm_ro_layer_mode", accountId)?.trim() === "reset";
 
     db.prepare(
       `INSERT INTO crm_contacts (account_id, phone, name, source, lead_id, last_order_at, crm_step, last_crm_at)
@@ -189,8 +190,10 @@ export const crmRepo = {
          source = 'order',
          lead_id = COALESCE(excluded.lead_id, crm_contacts.lead_id),
          last_order_at = excluded.last_order_at,
+         crm_step = CASE WHEN ? = 1 THEN 0 ELSE crm_contacts.crm_step END,
+         last_crm_at = CASE WHEN ? = 1 THEN NULL ELSE crm_contacts.last_crm_at END,
          crm_enabled = 1`
-    ).run(accountId, phone, cleanName, input.leadId ?? null, ts);
+    ).run(accountId, phone, cleanName, input.leadId ?? null, ts, resetOnRo ? 1 : 0, resetOnRo ? 1 : 0);
 
     return this.findByPhone(phone, accountId);
   },
@@ -594,11 +597,16 @@ export const crmRepo = {
       return false;
     } else {
       if (latestOrder && (!existing.last_order_at || latestOrder.created_at > existing.last_order_at)) {
+        const resetOnRo = settingsRepo.get("auto_crm_ro_layer_mode", accountId)?.trim() === "reset";
         db.prepare(
           `UPDATE crm_contacts
-           SET last_order_at = datetime('now'), crm_enabled = 1, lead_id = COALESCE(lead_id, ?)
+           SET last_order_at = datetime('now'),
+               crm_step = CASE WHEN ? = 1 THEN 0 ELSE crm_step END,
+               last_crm_at = CASE WHEN ? = 1 THEN NULL ELSE last_crm_at END,
+               crm_enabled = 1,
+               lead_id = COALESCE(lead_id, ?)
            WHERE id = ?`
-        ).run(lead.id, existing.id);
+        ).run(resetOnRo ? 1 : 0, resetOnRo ? 1 : 0, lead.id, existing.id);
         return true;
       }
       return false;
