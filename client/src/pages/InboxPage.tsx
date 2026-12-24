@@ -1121,11 +1121,18 @@ export function InboxPage({
 
   const handleToggleChatLabel = async (label: WaLabel) => {
     if (!selectedLead) return;
-    const currentlyAssigned = (selectedLead.labels ?? []).some((l) => l.id === label.id);
+    const targetLead = selectedLead;
+    const prevLabels = targetLead.labels ?? [];
+    const currentlyAssigned = prevLabels.some((l) => l.id === label.id);
+    const optimisticLabels = currentlyAssigned
+      ? prevLabels.filter((l) => l.id !== label.id)
+      : [...prevLabels, label];
+    onLeadUpdated({ ...targetLead, labels: optimisticLabels });
     try {
-      const res = await api.toggleLeadLabel(selectedLead.id, label.id, !currentlyAssigned);
-      onLeadUpdated({ ...selectedLead, labels: res.labels });
+      const res = await api.toggleLeadLabel(targetLead.id, label.id, !currentlyAssigned);
+      onLeadUpdated({ ...targetLead, labels: res.labels });
     } catch (err) {
+      onLeadUpdated({ ...targetLead, labels: prevLabels });
       toast({
         type: "error",
         title: "Gagal memperbarui label chat",
