@@ -26,6 +26,7 @@ export function registerAccountsRoutes(apiRouter: Router, io: SocketIOServer): v
       res.status(404).json({ error: "Media tidak ditemukan" });
       return;
     }
+    res.setHeader("Cache-Control", "public, max-age=31536000, immutable");
     res.sendFile(fullPath);
   });
 

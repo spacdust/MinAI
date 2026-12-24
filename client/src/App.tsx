@@ -1,4 +1,4 @@
-import { Suspense, lazy, useEffect, useRef, useState } from "react";
+import { Suspense, lazy, useEffect, useMemo, useRef, useState } from "react";
 import { Loader2 } from "lucide-react";
 import { HistorySyncBanner, type HistorySyncBannerData } from "@/components/HistorySyncBanner";
 import { Sidebar } from "@/components/Sidebar";
@@ -63,11 +63,55 @@ function getInitialTab(): NavTab {
   return "overview";
 }
 
+function getInboxSnapshotKey(accountId: number): string {
+  return `minai_inbox_snapshot_v1_${accountId}`;
+}
+
+function readInboxSnapshot(accountId: number): { leads: Lead[]; waLabels: WaLabel[] } | null {
+  if (typeof window === "undefined") return null;
+  try {
+    const raw = localStorage.getItem(getInboxSnapshotKey(accountId));
+    if (!raw) return null;
+    const parsed = JSON.parse(raw) as { leads?: unknown; waLabels?: unknown };
+    if (!Array.isArray(parsed?.leads)) return null;
+    return {
+      leads: parsed.leads as Lead[],
+      waLabels: Array.isArray(parsed.waLabels) ? (parsed.waLabels as WaLabel[]) : [],
+    };
+  } catch {
+    return null;
+  }
+}
+
+function writeInboxSnapshot(accountId: number, leads: Lead[], waLabels?: WaLabel[]): void {
+  if (typeof window === "undefined") return;
+  try {
+    const prev = readInboxSnapshot(accountId);
+    const payload = {
+      leads: leads.slice(0, 60),
+      waLabels: waLabels ?? prev?.waLabels ?? [],
+    };
+    localStorage.setItem(getInboxSnapshotKey(accountId), JSON.stringify(payload));
+  } catch {
+    // Ignore storage quota / private-mode errors
+  }
+}
+
+function clearInboxSnapshot(accountId: number): void {
+  if (typeof window === "undefined") return;
+  try {
+    localStorage.removeItem(getInboxSnapshotKey(accountId));
+  } catch {
+    // Ignore
+  }
+}
+
 function DashboardShell() {
   const { toast } = useToast();
   const [activeTab, setActiveTab] = useState<NavTab>(getInitialTab);
   const [accounts, setAccounts] = useState<Account[]>([]);
   const [activeAccountId, setActiveAccountIdState] = useState<number>(getActiveAccountId);
+  const initialSnapshot = useMemo(() => readInboxSnapshot(getActiveAccountId()), []);
   const [waState, setWaState] = useState<WaStatusSnapshot>({
     status: "disconnected",
     qr: null,
@@ -75,9 +119,9 @@ function DashboardShell() {
     phone: null,
     name: null,
   });
-  const [leads, setLeads] = useState<Lead[]>([]);
+  const [leads, setLeads] = useState<Lead[]>(() => initialSnapshot?.leads ?? []);
   const [crmContacts, setCrmContacts] = useState<CrmContact[]>([]);
-  const [waLabels, setWaLabels] = useState<WaLabel[]>([]);
+  const [waLabels, setWaLabels] = useState<WaLabel[]>(() => initialSnapshot?.waLabels ?? []);
   const [orders, setOrders] = useState<Order[]>([]);
   const [stats, setStats] = useState<DashboardStats | null>(null);
   const [botEnabled, setBotEnabled] = useState(true);
@@ -243,13 +287,16 @@ function DashboardShell() {
       void api
         .getLeads({ limit: 400 })
         .then((r) => {
-          if (!isStale()) setLeads(r.leads);
+          if (isStale()) return;
+          setLeads(r.leads);
+          writeInboxSnapshot(activeAccountId, r.leads);
         })
         .catch(() => {});
       void api
         .getLabels()
         .then((r) => {
-          if (!isStale()) setWaLabels(r.labels);
+          if (isStale()) return;
+          setWaLabels(r.labels);
         })
         .catch(() => {});
       void api
@@ -349,6 +396,7 @@ function DashboardShell() {
     };
 
     const onLabelsUpdated = ({ accountId, labels }: { accountId?: number; labels: WaLabel[] }) => {
+      api.invalidateLabelsCache(accountId);
       if ((accountId ?? activeAccountId) !== activeAccountId) return;
       setWaLabels(labels);
       const labelMap = new Map(labels.map((lb) => [lb.id, lb]));
@@ -508,7 +556,9 @@ function DashboardShell() {
     };
 
     const onDataCleared = (payload?: { accountId?: number }) => {
-      if ((payload?.accountId ?? activeAccountId) !== activeAccountId) return;
+      const targetAccId = payload?.accountId ?? activeAccountId;
+      clearInboxSnapshot(targetAccId);
+      if (targetAccId !== activeAccountId) return;
       setLeads([]);
       setCrmContacts([]);
       setOrders([]);
@@ -604,9 +654,10 @@ function DashboardShell() {
           name: null,
         }
       );
-      setLeads([]);
+      const snap = readInboxSnapshot(nextId);
+      setLeads(snap?.leads ?? []);
       setCrmContacts([]);
-      setWaLabels([]);
+      setWaLabels(snap?.waLabels ?? []);
       setOrders([]);
       setStats(null);
     }

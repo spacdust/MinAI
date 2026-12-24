@@ -27,6 +27,8 @@ export interface SettingsResponse {
 
 const settingsCache = new Map<number, SettingsResponse>();
 const settingsInFlight = new Map<number, Promise<SettingsResponse>>();
+const labelsCache = new Map<number, { labels: WaLabel[] }>();
+const labelsInFlight = new Map<number, Promise<{ labels: WaLabel[] }>>();
 
 let activeAccountId = (() => {
   if (typeof window === "undefined") return 1;
@@ -291,25 +293,64 @@ export const api = {
       method: "DELETE",
     }),
 
-  getLabels: () => requestJson<{ labels: WaLabel[] }>(withAccountQuery("/api/labels")),
+  invalidateLabelsCache: (accountId?: number) => {
+    if (accountId !== undefined) {
+      labelsCache.delete(accountId);
+      labelsInFlight.delete(accountId);
+    } else {
+      labelsCache.clear();
+      labelsInFlight.clear();
+    }
+  },
+  getLabels: (force = false) => {
+    const accId = activeAccountId;
+    if (!force) {
+      const cached = labelsCache.get(accId);
+      if (cached) return Promise.resolve(cached);
+      const pending = labelsInFlight.get(accId);
+      if (pending) return pending;
+    }
+    const req = requestJson<{ labels: WaLabel[] }>(withAccountQuery("/api/labels"))
+      .then((res) => {
+        labelsCache.set(accId, res);
+        return res;
+      })
+      .finally(() => {
+        labelsInFlight.delete(accId);
+      });
+    labelsInFlight.set(accId, req);
+    return req;
+  },
   syncLabels: () =>
     requestJson<{ ok: boolean; labels: WaLabel[] }>("/api/labels/sync", {
       method: "POST",
       body: JSON.stringify({ accountId: activeAccountId }),
+    }).then((res) => {
+      labelsCache.set(activeAccountId, { labels: res.labels });
+      return res;
     }),
   createLabel: (name: string, color: number) =>
     requestJson<{ label: WaLabel }>("/api/labels", {
       method: "POST",
       body: JSON.stringify({ accountId: activeAccountId, name, color }),
+    }).then((res) => {
+      labelsCache.delete(activeAccountId);
+      return res;
     }),
   updateLabel: (id: string, name: string, color: number) =>
     requestJson<{ label: WaLabel }>(`/api/labels/${encodeURIComponent(id)}`, {
       method: "PUT",
       body: JSON.stringify({ accountId: activeAccountId, name, color }),
+    }).then((res) => {
+      labelsCache.delete(activeAccountId);
+      return res;
     }),
   deleteLabel: (id: string) =>
     requestJson<{ ok: boolean }>(withAccountQuery(`/api/labels/${encodeURIComponent(id)}`), {
       method: "DELETE",
+    }).then((res) => {
+      labelsCache.delete(activeAccountId);
+      return res;
     }),
   toggleLeadLabel: (leadId: number, labelId: string, assign: boolean) =>
     requestJson<{ ok: boolean; labels: WaLabel[] }>(`/api/leads/${leadId}/labels`, {

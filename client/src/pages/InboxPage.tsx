@@ -1421,6 +1421,189 @@ export function InboxPage({
     }
   };
 
+  const renderedLeadItems = useMemo(
+    () =>
+      visibleLeads.map((lead) => {
+        const active = lead.id === selectedLeadId;
+        const displayName = lead.custom_name || lead.push_name || lead.phone;
+        const isUnread = Boolean(lead.is_unread);
+        const needHuman = lead.status === "NEED_HUMAN";
+        const crmNeedHuman = lead.status === "CRM_NEED_HUMAN";
+        return (
+          <button
+            key={lead.id}
+            type="button"
+            onMouseEnter={() => prefetchLeadMessages(lead.id)}
+            onClick={() => {
+              setSelectedLeadId(lead.id);
+              setMobileShowChat(true);
+            }}
+            className={cn(
+              "flex w-full items-start gap-3 p-3 text-left transition-colors hover:bg-accent/60",
+              needHuman &&
+                "border-l-[3px] border-l-rose-500 bg-rose-50/45 hover:bg-rose-50/80 dark:bg-rose-950/20 dark:hover:bg-rose-950/35",
+              crmNeedHuman &&
+                "border-l-[3px] border-l-orange-500 bg-orange-50/45 hover:bg-orange-50/80 dark:bg-orange-950/20 dark:hover:bg-orange-950/35",
+              active &&
+                (needHuman
+                  ? "bg-rose-100/60 dark:bg-rose-950/40"
+                  : crmNeedHuman
+                    ? "bg-orange-100/60 dark:bg-orange-950/40"
+                    : "bg-primary/10")
+            )}
+          >
+            <div className="relative shrink-0">
+              <LeadAvatar name={displayName} avatarUrl={lead.avatar_url} />
+            </div>
+            <div className="min-w-0 flex-1">
+              <div className="flex items-center justify-between gap-2">
+                <div className="flex min-w-0 items-center gap-1.5">
+                  {Boolean(lead.is_pinned) && (
+                    <span title="Chat disematkan" className="shrink-0 text-primary">
+                      <Pin className="h-3 w-3" />
+                    </span>
+                  )}
+                  <span
+                    className={cn(
+                      "truncate text-sm",
+                      lead.is_unread ? "font-semibold text-foreground" : "font-medium"
+                    )}
+                  >
+                    {displayName}
+                  </span>
+                  {lead.contact_saved_at ? (
+                    <span
+                      title="Kontak sudah tersimpan di WhatsApp"
+                      className="inline-flex shrink-0 items-center text-emerald-600 dark:text-emerald-400"
+                    >
+                      <UserCheck className="h-3.5 w-3.5" />
+                    </span>
+                  ) : null}
+                </div>
+                <div className="flex shrink-0 items-center gap-1.5">
+                  {isUnread && (
+                    <span
+                      title="Belum dibaca"
+                      className="h-2.5 w-2.5 shrink-0 rounded-full bg-emerald-500"
+                    />
+                  )}
+                </div>
+              </div>
+              <p
+                className={cn(
+                  "mt-0.5 truncate text-xs",
+                  isUnread ? "font-medium text-foreground" : "text-muted-foreground"
+                )}
+              >
+                {lead.last_message_preview || "Belum ada pesan"}
+              </p>
+              <div className="mt-1.5 flex items-center justify-between gap-2 text-[10px]">
+                <div className="flex min-w-0 items-center gap-1 overflow-hidden">
+                  <span
+                    className={cn(
+                      "shrink-0 rounded px-1.5 py-0.5 text-[9px] font-medium leading-none",
+                      lead.jid.endsWith("@g.us")
+                        ? "bg-teal-500/15 text-teal-700 dark:text-teal-300"
+                        : lead.status === "WHITELIST"
+                          ? "bg-indigo-500/15 text-indigo-600 dark:text-indigo-400"
+                          : lead.is_paused
+                            ? "bg-rose-500/15 text-rose-600 dark:text-rose-400"
+                            : "bg-muted text-muted-foreground"
+                    )}
+                  >
+                    {lead.jid.endsWith("@g.us")
+                      ? "Grup"
+                      : lead.status === "WHITELIST"
+                        ? "Whitelist"
+                        : lead.is_paused
+                          ? "AI dijeda"
+                          : "AI"}
+                  </span>
+                  {Boolean(lead.followup_paused) &&
+                    !lead.jid.endsWith("@g.us") &&
+                    lead.status !== "WHITELIST" && (
+                      <span
+                        title="Follow-Up otomatis dijeda untuk kontak ini"
+                        className="shrink-0 rounded bg-amber-500/15 px-1.5 py-0.5 text-[9px] font-medium leading-none text-amber-700 dark:text-amber-300"
+                      >
+                        FU dijeda
+                      </span>
+                    )}
+                  {(lead.followup_step ?? 0) > 0 && (
+                    <span
+                      title={`Sudah follow-up layer #${lead.followup_step}`}
+                      className="shrink-0 text-[10px] font-semibold leading-none text-sky-600 dark:text-sky-400"
+                    >
+                      FU #{lead.followup_step}
+                    </span>
+                  )}
+                  {(() => {
+                    const crm = getCrmContactForLead(lead);
+                    if (!crm) return null;
+                    return (
+                      <>
+                        {!crm.crm_enabled && (
+                          <span
+                            title="CRM otomatis dijeda untuk kontak ini"
+                            className="shrink-0 rounded bg-amber-500/15 px-1.5 py-0.5 text-[9px] font-medium leading-none text-amber-700 dark:text-amber-300"
+                          >
+                            CRM dijeda
+                          </span>
+                        )}
+                        <span
+                          title={
+                            crm.crm_step > 0
+                              ? `Sudah terkirim CRM layer #${crm.crm_step}`
+                              : "Terdaftar di CRM (Menunggu Layer #1)"
+                          }
+                          className="shrink-0 text-[10px] font-semibold leading-none text-violet-600 dark:text-violet-400"
+                        >
+                          CRM #{crm.crm_step}
+                        </span>
+                      </>
+                    );
+                  })()}
+                  {lead.ad_title && (
+                    <span
+                      title={`Iklan FB: ${lead.ad_title}`}
+                      className="truncate text-[10px] font-medium text-primary"
+                    >
+                      • FB Ads
+                    </span>
+                  )}
+                </div>
+                <span
+                  className={cn(
+                    "shrink-0 text-[10.5px] font-semibold leading-tight",
+                    LEAD_STATUS_TEXT_STYLES[lead.status]
+                  )}
+                >
+                  {LEAD_STATUS_LABELS[lead.status]}
+                </span>
+              </div>
+              {(lead.labels ?? []).length > 0 && (
+                <div className="mt-1.5 flex flex-wrap gap-1">
+                  {(lead.labels ?? []).map((lb) => (
+                    <span
+                      key={lb.id}
+                      className="inline-flex items-center gap-1 rounded-full border border-border bg-secondary/70 px-1.5 py-0.5 text-[10px]"
+                    >
+                      <span
+                        className="h-1.5 w-1.5 rounded-full"
+                        style={{ backgroundColor: getLabelColorHex(lb.color) }}
+                      />
+                      {lb.name}
+                    </span>
+                  ))}
+                </div>
+              )}
+            </div>
+          </button>
+        );
+      }),
+    [visibleLeads, selectedLeadId, crmContacts]
+  );
+
   return (
     <div className="flex h-full min-h-0 flex-1 overflow-hidden rounded-lg border border-border bg-card shadow-xs">
       {/* Left: Lead List */}
@@ -1746,187 +1929,7 @@ export function InboxPage({
                   Chat ({filteredLeads.length})
                 </div>
               )}
-              {visibleLeads.map((lead) => {
-              const active = lead.id === selectedLeadId;
-              const displayName = lead.custom_name || lead.push_name || lead.phone;
-              const isUnread = Boolean(lead.is_unread);
-              const needHuman = lead.status === "NEED_HUMAN";
-              const crmNeedHuman = lead.status === "CRM_NEED_HUMAN";
-              const anyNeedHuman = needHuman || crmNeedHuman;
-              return (
-                <button
-                  key={lead.id}
-                  type="button"
-                  onMouseEnter={() => prefetchLeadMessages(lead.id)}
-                  onClick={() => {
-                    setSelectedLeadId(lead.id);
-                    setMobileShowChat(true);
-                  }}
-                  className={cn(
-                    "flex w-full items-start gap-3 p-3 text-left transition-colors hover:bg-accent/60",
-                    needHuman &&
-                      "border-l-[3px] border-l-rose-500 bg-rose-50/45 hover:bg-rose-50/80 dark:bg-rose-950/20 dark:hover:bg-rose-950/35",
-                    crmNeedHuman &&
-                      "border-l-[3px] border-l-orange-500 bg-orange-50/45 hover:bg-orange-50/80 dark:bg-orange-950/20 dark:hover:bg-orange-950/35",
-                    active &&
-                      (needHuman
-                        ? "bg-rose-100/60 dark:bg-rose-950/40"
-                        : crmNeedHuman
-                          ? "bg-orange-100/60 dark:bg-orange-950/40"
-                          : "bg-primary/10")
-                  )}
-                >
-                  <div className="relative shrink-0">
-                    <LeadAvatar name={displayName} avatarUrl={lead.avatar_url} />
-                  </div>
-                  <div className="min-w-0 flex-1">
-                    <div className="flex items-center justify-between gap-2">
-                      <div className="flex min-w-0 items-center gap-1.5">
-                        {Boolean(lead.is_pinned) && (
-                          <span title="Chat disematkan" className="shrink-0 text-primary">
-                            <Pin className="h-3 w-3" />
-                          </span>
-                        )}
-                        <span
-                          className={cn(
-                            "truncate text-sm",
-                            lead.is_unread ? "font-semibold text-foreground" : "font-medium"
-                          )}
-                        >
-                          {displayName}
-                        </span>
-                        {lead.contact_saved_at ? (
-                          <span
-                            title="Kontak sudah tersimpan di WhatsApp"
-                            className="inline-flex shrink-0 items-center text-emerald-600 dark:text-emerald-400"
-                          >
-                            <UserCheck className="h-3.5 w-3.5" />
-                          </span>
-                        ) : null}
-                      </div>
-                      <div className="flex shrink-0 items-center gap-1.5">
-                        {isUnread && (
-                          <span
-                            title="Belum dibaca"
-                            className="h-2.5 w-2.5 shrink-0 rounded-full bg-emerald-500"
-                          />
-                        )}
-                      </div>
-                    </div>
-                    <p
-                      className={cn(
-                        "mt-0.5 truncate text-xs",
-                        isUnread
-                          ? "font-medium text-foreground"
-                          : "text-muted-foreground"
-                      )}
-                    >
-                      {lead.last_message_preview || "Belum ada pesan"}
-                    </p>
-                    <div className="mt-1.5 flex items-center justify-between gap-2 text-[10px]">
-                      <div className="flex min-w-0 items-center gap-1 overflow-hidden">
-                        <span
-                          className={cn(
-                            "shrink-0 rounded px-1.5 py-0.5 text-[9px] font-medium leading-none",
-                            lead.jid.endsWith("@g.us")
-                              ? "bg-teal-500/15 text-teal-700 dark:text-teal-300"
-                              : lead.status === "WHITELIST"
-                                ? "bg-indigo-500/15 text-indigo-600 dark:text-indigo-400"
-                                : lead.is_paused
-                                  ? "bg-rose-500/15 text-rose-600 dark:text-rose-400"
-                                  : "bg-muted text-muted-foreground"
-                          )}
-                        >
-                          {lead.jid.endsWith("@g.us")
-                            ? "Grup"
-                            : lead.status === "WHITELIST"
-                              ? "Whitelist"
-                              : lead.is_paused
-                                ? "AI dijeda"
-                                : "AI"}
-                        </span>
-                        {Boolean(lead.followup_paused) &&
-                          !lead.jid.endsWith("@g.us") &&
-                          lead.status !== "WHITELIST" && (
-                            <span
-                              title="Follow-Up otomatis dijeda untuk kontak ini"
-                              className="shrink-0 rounded bg-amber-500/15 px-1.5 py-0.5 text-[9px] font-medium leading-none text-amber-700 dark:text-amber-300"
-                            >
-                              FU dijeda
-                            </span>
-                          )}
-                        {(lead.followup_step ?? 0) > 0 && (
-                          <span
-                            title={`Sudah follow-up layer #${lead.followup_step}`}
-                            className="shrink-0 text-[10px] font-semibold leading-none text-sky-600 dark:text-sky-400"
-                          >
-                            FU #{lead.followup_step}
-                          </span>
-                        )}
-                        {(() => {
-                          const crm = getCrmContactForLead(lead);
-                          if (!crm) return null;
-                          return (
-                            <>
-                              {!crm.crm_enabled && (
-                                <span
-                                  title="CRM otomatis dijeda untuk kontak ini"
-                                  className="shrink-0 rounded bg-amber-500/15 px-1.5 py-0.5 text-[9px] font-medium leading-none text-amber-700 dark:text-amber-300"
-                                >
-                                  CRM dijeda
-                                </span>
-                              )}
-                              <span
-                                title={
-                                  crm.crm_step > 0
-                                    ? `Sudah terkirim CRM layer #${crm.crm_step}`
-                                    : "Terdaftar di CRM (Menunggu Layer #1)"
-                                }
-                                className="shrink-0 text-[10px] font-semibold leading-none text-violet-600 dark:text-violet-400"
-                              >
-                                CRM #{crm.crm_step}
-                              </span>
-                            </>
-                          );
-                        })()}
-                        {lead.ad_title && (
-                          <span
-                            title={`Iklan FB: ${lead.ad_title}`}
-                            className="truncate text-[10px] font-medium text-primary"
-                          >
-                            • FB Ads
-                          </span>
-                        )}
-                      </div>
-                      <span
-                        className={cn(
-                          "shrink-0 text-[10.5px] font-semibold leading-tight",
-                          LEAD_STATUS_TEXT_STYLES[lead.status]
-                        )}
-                      >
-                        {LEAD_STATUS_LABELS[lead.status]}
-                      </span>
-                    </div>
-                    {(lead.labels ?? []).length > 0 && (
-                      <div className="mt-1.5 flex flex-wrap gap-1">
-                        {(lead.labels ?? []).map((lb) => (
-                          <span
-                            key={lb.id}
-                            className="inline-flex items-center gap-1 rounded-full border border-border bg-secondary/70 px-1.5 py-0.5 text-[10px]"
-                          >
-                            <span
-                              className="h-1.5 w-1.5 rounded-full"
-                              style={{ backgroundColor: getLabelColorHex(lb.color) }}
-                            />
-                            {lb.name}
-                          </span>
-                        ))}
-                      </div>
-                    )}
-                  </div>
-                </button>
-              );
-            })}
+              {renderedLeadItems}
               {search.trim().length >= 2 && (
                 <>
                   <div className="bg-secondary/30 px-3 py-1.5 text-[11px] font-semibold uppercase tracking-wide text-primary">
@@ -2957,6 +2960,7 @@ export function InboxPage({
                           <img
                             src={m.media_url}
                             alt={m.content}
+                            loading="lazy"
                             decoding="async"
                             className={cn(
                               "transform-gpu rounded-lg object-contain will-change-transform",
