@@ -224,6 +224,26 @@ export function InboxPage({
   const messagesContainerRef = useRef<HTMLDivElement | null>(null);
   const messagesInnerRef = useRef<HTMLDivElement | null>(null);
   const messagesCacheRef = useRef<Map<number, Message[]>>(new Map());
+  const prefetchInFlightRef = useRef<Map<number, Promise<{ lead: Lead; messages: Message[] }>>>(
+    new Map()
+  );
+
+  const prefetchLeadMessages = (leadId: number) => {
+    if (!leadId) return;
+    if (messagesCacheRef.current.has(leadId) || prefetchInFlightRef.current.has(leadId)) {
+      return;
+    }
+    const req = api
+      .getLeadMessages(leadId)
+      .then((res) => {
+        messagesCacheRef.current.set(leadId, res.messages);
+        return res;
+      })
+      .finally(() => {
+        prefetchInFlightRef.current.delete(leadId);
+      });
+    prefetchInFlightRef.current.set(leadId, req);
+  };
   const scrollPositionsRef = useRef<Map<number, { top: number; atBottom: boolean }>>(new Map());
   const restoredForLeadRef = useRef<number | null>(null);
   const isRestoringScrollRef = useRef(false);
@@ -257,7 +277,7 @@ export function InboxPage({
                   : undefined,
             labelId: labelFilterId !== "ALL" ? labelFilterId : undefined,
             pausedOnly: filter === "paused" ? true : undefined,
-            limit: 2000,
+            limit: 500,
           })
           .then((res) => {
             if (!cancelled) {
@@ -518,8 +538,14 @@ export function InboxPage({
       setMessagesLeadId(null);
     }
 
-    void api
-      .getLeadMessages(selectedLeadId)
+    const inFlight = prefetchInFlightRef.current.get(selectedLeadId);
+    const req =
+      inFlight ??
+      api.getLeadMessages(selectedLeadId).finally(() => {
+        prefetchInFlightRef.current.delete(selectedLeadId);
+      });
+
+    void req
       .then((res) => {
         if (cancelled) return;
         messagesCacheRef.current.set(selectedLeadId, res.messages);
@@ -1675,6 +1701,7 @@ export function InboxPage({
                 <button
                   key={lead.id}
                   type="button"
+                  onMouseEnter={() => prefetchLeadMessages(lead.id)}
                   onClick={() => {
                     setSelectedLeadId(lead.id);
                     setMobileShowChat(true);

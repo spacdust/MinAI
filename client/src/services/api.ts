@@ -16,6 +16,18 @@ import type {
 
 const ACTIVE_ACCOUNT_STORAGE_KEY = "minai_active_account_id";
 
+export interface SettingsResponse {
+  settings: Record<string, string>;
+  meta?: {
+    hasEnvDefaultKey: boolean;
+    defaultBaseUrl: string;
+    defaultModel: string;
+  };
+}
+
+const settingsCache = new Map<number, SettingsResponse>();
+const settingsInFlight = new Map<number, Promise<SettingsResponse>>();
+
 let activeAccountId = (() => {
   if (typeof window === "undefined") return 1;
   const saved = Number(localStorage.getItem(ACTIVE_ACCOUNT_STORAGE_KEY) || "1");
@@ -483,19 +495,46 @@ export const api = {
     return res.json() as Promise<{ ok: boolean; imageUrl: string }>;
   },
 
-  getSettings: () =>
-    requestJson<{
-      settings: Record<string, string>;
-      meta?: {
-        hasEnvDefaultKey: boolean;
-        defaultBaseUrl: string;
-        defaultModel: string;
-      };
-    }>(withAccountQuery("/api/settings")),
+  getCachedSettings: () => settingsCache.get(activeAccountId) ?? null,
+  invalidateSettingsCache: (accountId?: number) => {
+    if (accountId !== undefined) {
+      settingsCache.delete(accountId);
+      settingsInFlight.delete(accountId);
+    } else {
+      settingsCache.clear();
+      settingsInFlight.clear();
+    }
+  },
+  getSettings: (force = false) => {
+    const accId = activeAccountId;
+    if (!force) {
+      const cached = settingsCache.get(accId);
+      if (cached) return Promise.resolve(cached);
+      const pending = settingsInFlight.get(accId);
+      if (pending) return pending;
+    }
+    const req = requestJson<SettingsResponse>(withAccountQuery("/api/settings"))
+      .then((res) => {
+        settingsCache.set(accId, res);
+        return res;
+      })
+      .finally(() => {
+        settingsInFlight.delete(accId);
+      });
+    settingsInFlight.set(accId, req);
+    return req;
+  },
   updateSettings: (settings: Record<string, string>) =>
     requestJson<{ settings: Record<string, string> }>("/api/settings", {
       method: "PUT",
       body: JSON.stringify({ accountId: activeAccountId, settings }),
+    }).then((res) => {
+      const prev = settingsCache.get(activeAccountId);
+      settingsCache.set(activeAccountId, {
+        settings: res.settings,
+        ...(prev?.meta ? { meta: prev.meta } : {}),
+      });
+      return res;
     }),
   scanModels: (payload: {
     apiKey?: string;

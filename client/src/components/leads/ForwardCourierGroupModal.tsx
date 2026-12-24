@@ -30,18 +30,27 @@ export function ForwardCourierGroupModal({
   useEffect(() => {
     if (!open) return;
     let active = true;
-    setLoadingGroups(true);
+    const cached = api.getCachedSettings();
+    if (cached) {
+      const parsed = parseCourierGroupsFromSettings(cached.settings);
+      setGroups(parsed);
+      setSelectedJids(parsed.length === 1 ? [parsed[0].jid] : []);
+      setLoadingGroups(false);
+    } else {
+      setLoadingGroups(true);
+    }
     void api
-      .getSettings()
+      .getSettings(!cached)
       .then((res) => {
         if (!active) return;
         const parsed = parseCourierGroupsFromSettings(res.settings);
         setGroups(parsed);
-        // Auto-select when only 1 group is configured; when multiple, require explicit pick to avoid wrong-group sends.
-        setSelectedJids(parsed.length === 1 ? [parsed[0].jid] : []);
+        if (!cached) {
+          setSelectedJids(parsed.length === 1 ? [parsed[0].jid] : []);
+        }
       })
       .catch(() => {
-        if (!active) return;
+        if (!active || cached) return;
         setGroups([]);
         setSelectedJids([]);
       })

@@ -402,6 +402,7 @@ function DashboardShell() {
       accountId?: number;
       settings: Record<string, string>;
     }) => {
+      api.invalidateSettingsCache(accountId);
       if ((accountId ?? activeAccountId) !== activeAccountId) return;
       setBotEnabled(settings.bot_enabled !== "false");
       setCrmAiEnabled(settings.crm_ai_enabled !== "false");
@@ -430,7 +431,7 @@ function DashboardShell() {
       if ((payload.accountId ?? activeAccountId) !== activeAccountId) return;
       if (historySyncTimer) clearTimeout(historySyncTimer);
       historySyncTimer = setTimeout(() => {
-        void api.getLeads({ limit: 1000 }).then((r) => setLeads(r.leads)).catch(() => {});
+        void api.getLeads({ limit: 400 }).then((r) => setLeads(r.leads)).catch(() => {});
         refreshStats();
       }, 450);
 

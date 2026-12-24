@@ -53,6 +53,7 @@ Dokumen ini mencatat status pengerjaan aktual dari proyek **MinAI (Admin AI)**.
 ---
 
 ## Catatan Update
+- **2026-12-24 (Settings Cache, Hover Prefetch Chat, & Pengurangan Limit Refetch)**: Menambahkan `settingsCache` + in-flight deduplication (`getCachedSettings`, `invalidateSettingsCache`) di `client/src/services/api.ts` agar `ForwardCourierGroupModal.tsx` terbuka instan tanpa spinner `"Memuat daftar grup..."`, menambahkan `prefetchLeadMessages` saat hover daftar chat di `InboxPage.tsx` untuk mengurangi jeda `"Memuat percakapan..."`, serta menurunkan refetch `history:synced` (`App.tsx`: `1000` -> `400`) dan filter server (`InboxPage.tsx`: `2000` -> `500`).
 - **2026-12-24 (Multi-Grup WA Kurir & Pilih Tujuan saat Teruskan)**:
   - **Backend**: Menambahkan `parseCourierGroupsSetting()`, `getConfiguredCourierGroups()`, dan `forwardToCourierGroups()` di `server/src/whatsapp/courierGroup.ts` (backward-compatible dengan `courier_group_jid`), serta dukungan `groupJids[]` / `groupJid` pada `POST /api/leads/:id/forward-courier-group` di `server/src/api/routes/leadsOrdersRoutes.ts`.
   - **Frontend**: `SettingsCourierGroupCard.tsx` kini mendukung multi-select grup WA (`courier_groups`) dengan pencarian, jumlah terpilih, dan indikator grup utama untuk Auto-Teruskan. Menambahkan `ForwardCourierGroupModal.tsx` di `InboxPage.tsx` dan `LeadProfileModal.tsx` agar admin bisa memilih satu atau beberapa grup tujuan saat meneruskan pesan atau ringkasan order.
