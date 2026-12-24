@@ -227,6 +227,34 @@ export function InboxPage({
   const prefetchInFlightRef = useRef<Map<number, Promise<{ lead: Lead; messages: Message[] }>>>(
     new Map()
   );
+  const historyAutoRequestedRef = useRef<Set<number>>(new Set());
+  const [syncingLeadHistory, setSyncingLeadHistory] = useState(false);
+
+  const handleSyncLeadHistory = async (leadId: number) => {
+    setSyncingLeadHistory(true);
+    try {
+      await api.syncLeadHistory(leadId, 30);
+      const res = await api.getLeadMessages(leadId);
+      messagesCacheRef.current.set(leadId, res.messages);
+      if (leadId === selectedLeadId) {
+        setMessages(res.messages);
+        setMessagesLeadId(leadId);
+      }
+      toast({
+        type: "success",
+        title: "Sinkronisasi riwayat chat diminta dari WA",
+        description: "Pesan lama akan muncul otomatis jika tersedia di HP Utama.",
+      });
+    } catch (err) {
+      toast({
+        type: "error",
+        title: "Gagal menarik riwayat chat",
+        description: err instanceof Error ? err.message : undefined,
+      });
+    } finally {
+      setSyncingLeadHistory(false);
+    }
+  };
 
   const prefetchLeadMessages = (leadId: number) => {
     if (!leadId) return;
@@ -244,6 +272,19 @@ export function InboxPage({
       });
     prefetchInFlightRef.current.set(leadId, req);
   };
+
+  const warmedUpCountRef = useRef(0);
+  useEffect(() => {
+    if (leads.length === 0 || warmedUpCountRef.current >= 4) return;
+    const timer = setTimeout(() => {
+      const candidates = leads.slice(0, 4).map((l) => l.id);
+      warmedUpCountRef.current = candidates.length;
+      for (const id of candidates) {
+        prefetchLeadMessages(id);
+      }
+    }, 650);
+    return () => clearTimeout(timer);
+  }, [leads]);
   const scrollPositionsRef = useRef<Map<number, { top: number; atBottom: boolean }>>(new Map());
   const restoredForLeadRef = useRef<number | null>(null);
   const isRestoringScrollRef = useRef(false);
@@ -554,6 +595,15 @@ export function InboxPage({
         messagesCacheRef.current.set(selectedLeadId, res.messages);
         setMessages(res.messages);
         setMessagesLeadId(selectedLeadId);
+        // Auto-request older WA history once per session when a chat only has 1-2 messages
+        if (
+          res.messages.length > 0 &&
+          res.messages.length <= 2 &&
+          !historyAutoRequestedRef.current.has(selectedLeadId)
+        ) {
+          historyAutoRequestedRef.current.add(selectedLeadId);
+          void api.syncLeadHistory(selectedLeadId, 30).catch(() => {});
+        }
       })
       .catch((err) => {
         if (cancelled) return;
@@ -630,7 +680,10 @@ export function InboxPage({
       void api
         .getLeadMessages(selectedLeadId)
         .then((res) => {
-          if (!cancelled) setMessages(res.messages);
+          if (cancelled) return;
+          messagesCacheRef.current.set(selectedLeadId, res.messages);
+          setMessages(res.messages);
+          setMessagesLeadId(selectedLeadId);
         })
         .catch(() => {});
     };
@@ -2561,6 +2614,23 @@ export function InboxPage({
                   <div className="flex items-center justify-center gap-2 py-10 text-xs text-muted-foreground">
                     <Loader2 className="h-4 w-4 animate-spin" />
                     <span>Memuat percakapan...</span>
+                  </div>
+                )}
+                {selectedLeadId && messagesLeadId === selectedLeadId && messages.length > 0 && messages.length <= 5 && (
+                  <div className="flex justify-center pb-1">
+                    <button
+                      type="button"
+                      disabled={syncingLeadHistory}
+                      onClick={() => void handleSyncLeadHistory(selectedLeadId)}
+                      className="inline-flex items-center gap-1.5 rounded-full border border-border bg-card/90 px-3 py-1 text-[11px] font-medium text-muted-foreground shadow-2xs transition-colors hover:bg-accent hover:text-foreground disabled:opacity-50"
+                    >
+                      {syncingLeadHistory ? (
+                        <Loader2 className="h-3 w-3 animate-spin" />
+                      ) : (
+                        <RefreshCw className="h-3 w-3" />
+                      )}
+                      {syncingLeadHistory ? "Menarik riwayat WA..." : "Tarik Riwayat Chat Sebelumnya"}
+                    </button>
                   </div>
                 )}
               {messages.map((m, idx) => {
