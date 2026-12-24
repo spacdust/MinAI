@@ -257,7 +257,8 @@ export function InboxPage({
       statusFilter !== "ALL" ||
       trimmedSearch.length > 0 ||
       filter === "paused" ||
-      filter === "need_human";
+      filter === "need_human" ||
+      filter === "whitelist";
     if (!needsServerQuery) {
       setServerFilteredLeads(null);
       return;
@@ -272,9 +273,11 @@ export function InboxPage({
             status:
               filter === "need_human"
                 ? "NEED_HUMAN"
-                : statusFilter !== "ALL"
-                  ? statusFilter
-                  : undefined,
+                : filter === "whitelist"
+                  ? "WHITELIST"
+                  : statusFilter !== "ALL"
+                    ? statusFilter
+                    : undefined,
             labelId: labelFilterId !== "ALL" ? labelFilterId : undefined,
             pausedOnly: filter === "paused" ? true : undefined,
             limit: 500,

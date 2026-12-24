@@ -25,6 +25,15 @@ Setiap bug yang sudah diperbaiki wajib dicatat menggunakan format berikut:
 
 ## Daftar Bug Teratasi
 
+### [BUG-082] Kontak WHITELIST di Luar Top 400 Chat Terbaru Tidak Muncul di Filter Whitelist Kotak Masuk
+- **Tanggal Ditemukan / Diperbaiki**: 2026-12-24
+- **Komponen**: `client/src/pages/InboxPage.tsx`
+- **Tingkat Keparahan**: Medium
+- **Gejala (Symptom)**: Setelah preload awal Kotak Masuk diturunkan dari `1000` ke `400` chat terbaru (`App.tsx`), sebagian kontak `WHITELIST` yang lama tidak aktif chat (di luar 400 teratas) tidak muncul saat klik filter pill **Whitelist** di Kotak Masuk (meski datanya tetap ada di database).
+- **Akar Masalah (Root Cause)**: `needsServerQuery` di `InboxPage.tsx` hanya memicu `api.getLeads(...)` ke server untuk `labelFilterId`, `statusFilter`, `search`, `filter === "paused"`, dan `filter === "need_human"`, belum mencakup `filter === "whitelist"`.
+- **Perbaikan (Fix)**: Menambahkan `filter === "whitelist"` ke `needsServerQuery` di `client/src/pages/InboxPage.tsx` dengan parameter `status: "WHITELIST"` sehingga seluruh kontak whitelist langsung ditarik dari server.
+- **Status**: Resolved / Verified
+
 ### [BUG-081] Antrean Scheduler Follow-Up & CRM Tidak FIFO (Kontak Lama Terlewat di Belakang Batch 50)
 - **Tanggal Ditemukan / Diperbaiki**: 2026-12-23
 - **Komponen**: `server/src/database/repos/leadRepo.ts`, `server/src/whatsapp/followUpScheduler.ts`, `crmScheduler.ts`
