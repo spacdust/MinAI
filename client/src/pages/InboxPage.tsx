@@ -120,6 +120,24 @@ function formatTime(iso: string): string {
   return date.toLocaleTimeString("id-ID", { hour: "2-digit", minute: "2-digit" });
 }
 
+function formatChatListTime(iso: string | null | undefined): string {
+  if (!iso) return "";
+  const date = new Date(iso.includes("T") ? iso : `${iso.replace(" ", "T")}Z`);
+  if (Number.isNaN(date.getTime())) return "";
+  const now = new Date();
+  const todayStart = new Date(now.getFullYear(), now.getMonth(), now.getDate()).getTime();
+  const msgDayStart = new Date(date.getFullYear(), date.getMonth(), date.getDate()).getTime();
+  const diffDays = Math.round((todayStart - msgDayStart) / 86_400_000);
+  if (diffDays === 0) {
+    return date.toLocaleTimeString("id-ID", { hour: "2-digit", minute: "2-digit" });
+  }
+  if (diffDays === 1) return "Kemarin";
+  if (date.getFullYear() === now.getFullYear()) {
+    return date.toLocaleDateString("id-ID", { day: "2-digit", month: "2-digit" });
+  }
+  return date.toLocaleDateString("id-ID", { day: "2-digit", month: "2-digit", year: "2-digit" });
+}
+
 export function InboxPage({
   leads,
   crmContacts = [],
@@ -1481,6 +1499,16 @@ export function InboxPage({
                   ) : null}
                 </div>
                 <div className="flex shrink-0 items-center gap-1.5">
+                  {lead.last_message_at && (
+                    <span
+                      className={cn(
+                        "text-[11px] tabular-nums leading-none",
+                        isUnread ? "font-semibold text-emerald-500" : "text-muted-foreground"
+                      )}
+                    >
+                      {formatChatListTime(lead.last_message_at)}
+                    </span>
+                  )}
                   {isUnread && (
                     <span
                       title="Belum dibaca"
