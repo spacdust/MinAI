@@ -25,10 +25,10 @@ import {
 } from "../../whatsapp/contactSync.js";
 import { logActivity } from "../../utils/activityLogger.js";
 import {
-  extractStandaloneLocationCoords,
+  forwardToCourierGroups,
+  getConfiguredCourierGroups,
   maybeAutoForwardOrderToCourierGroup,
   renderCourierOrderMessage,
-  sendTextToCourierGroup,
 } from "../../whatsapp/courierGroup.js";
 import { syncManualOrderAndNameFromText } from "../../whatsapp/manualOrderParser.js";
 import { generateInboxReplyDraft } from "../../llm/deepseek.js";
@@ -1043,9 +1043,38 @@ export function registerLeadsOrdersRoutes(apiRouter: Router, io: SocketIOServer)
     }
 
     const accountId = lead.account_id ?? 1;
-    const rawText = typeof (req.body as { text?: string })?.text === "string"
-      ? (req.body as { text: string }).text.trim()
-      : "";
+    const body = (req.body ?? {}) as {
+      text?: unknown;
+      groupJids?: unknown;
+      groupJid?: unknown;
+    };
+    const rawText = typeof body.text === "string" ? body.text.trim() : "";
+
+    let targetGroupJids: string[] = [];
+    if (Array.isArray(body.groupJids)) {
+      targetGroupJids = body.groupJids
+        .filter((item): item is string => typeof item === "string")
+        .map((item) => item.trim())
+        .filter((item) => item.endsWith("@g.us"));
+      if (targetGroupJids.length === 0) {
+        res.status(400).json({ error: "Pilih minimal 1 grup WA Kurir tujuan" });
+        return;
+      }
+    } else if (typeof body.groupJid === "string" && body.groupJid.trim()) {
+      const single = body.groupJid.trim();
+      if (!single.endsWith("@g.us")) {
+        res.status(400).json({ error: "Grup WA Kurir tujuan tidak valid" });
+        return;
+      }
+      targetGroupJids = [single];
+    } else {
+      const configured = getConfiguredCourierGroups(accountId);
+      if (configured.length === 0) {
+        res.status(400).json({ error: "Grup WA Kurir belum dipilih di Pengaturan" });
+        return;
+      }
+      targetGroupJids = [configured[0].jid];
+    }
 
     let textToSend = rawText;
     if (!textToSend) {
@@ -1062,11 +1091,20 @@ export function registerLeadsOrdersRoutes(apiRouter: Router, io: SocketIOServer)
     }
 
     try {
-      const result = await sendTextToCourierGroup(accountId, textToSend, io);
-      if (!rawText && lead.shareloc_url?.trim() && extractStandaloneLocationCoords(lead.shareloc_url)) {
-        await sendTextToCourierGroup(accountId, `📍 Lokasi: ${lead.shareloc_url.trim()}`, io);
-      }
-      res.json({ ok: true, ...result });
+      const { results, failed } = await forwardToCourierGroups(
+        accountId,
+        textToSend,
+        targetGroupJids,
+        io,
+        rawText ? undefined : lead.shareloc_url
+      );
+      res.json({
+        ok: true,
+        groupJid: results[0].groupJid,
+        waMessageId: results[0].waMessageId,
+        results,
+        failed,
+      });
     } catch (err) {
       res.status(400).json({
         error: err instanceof Error ? err.message : "Gagal meneruskan ke Grup Kurir",

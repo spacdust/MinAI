@@ -5,6 +5,7 @@ import { LeadAvatar } from "@/components/LeadAvatar";
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
 import { ConfirmDialog } from "@/components/ui/confirm-dialog";
+import { ForwardCourierGroupModal } from "@/components/leads/ForwardCourierGroupModal";
 import { Input } from "@/components/ui/input";
 import { Textarea } from "@/components/ui/textarea";
 import { useToast } from "@/components/ui/toast";
@@ -101,6 +102,8 @@ export function LeadProfileModal({
   const [savingOrderEdit, setSavingOrderEdit] = useState(false);
   const [confirmDeleteOrder, setConfirmDeleteOrder] = useState<Order | null>(null);
   const [deletingOrder, setDeletingOrder] = useState(false);
+  const [forwardModalOpen, setForwardModalOpen] = useState(false);
+  const [forwardingCourier, setForwardingCourier] = useState(false);
 
   const openEditOrder = (ord: Order) => {
     setShowOrderForm(false);
@@ -311,18 +314,7 @@ export function LeadProfileModal({
                     size="sm"
                     variant="outline"
                     className="h-7 px-2 text-xs"
-                    onClick={async () => {
-                      try {
-                        await api.forwardLeadToCourierGroup(selectedLead.id);
-                        toast({ type: "success", title: "Order diteruskan ke Grup Kurir" });
-                      } catch (err) {
-                        toast({
-                          type: "error",
-                          title: "Gagal meneruskan ke Grup Kurir",
-                          description: err instanceof Error ? err.message : undefined,
-                        });
-                      }
-                    }}
+                    onClick={() => setForwardModalOpen(true)}
                   >
                     <Forward className="h-3.5 w-3.5" />
                     Kirim ke Grup Kurir
@@ -773,6 +765,50 @@ export function LeadProfileModal({
             });
           } finally {
             setDeletingOrder(false);
+          }
+        }}
+      />
+
+      <ForwardCourierGroupModal
+        open={forwardModalOpen && Boolean(selectedLead)}
+        preview={
+          detailOrders[0]
+            ? `Order #${detailOrders[0].id}: ${detailOrders[0].items_summary} — ${detailOrders[0].customer_name || selectedLead?.custom_name || selectedLead?.push_name || selectedLead?.phone || ""}`
+            : `Ringkasan order terbaru pelanggan (${selectedLead?.custom_name || selectedLead?.push_name || selectedLead?.phone || ""}) akan dikirim sesuai template Grup Kurir.`
+        }
+        loading={forwardingCourier}
+        onCancel={() => {
+          if (!forwardingCourier) setForwardModalOpen(false);
+        }}
+        onConfirm={async (selectedGroupJids) => {
+          if (!selectedLead || forwardingCourier) return;
+          setForwardingCourier(true);
+          try {
+            const res = await api.forwardLeadToCourierGroup(
+              selectedLead.id,
+              undefined,
+              selectedGroupJids
+            );
+            const sentCount = res.results?.length ?? 1;
+            const failedCount = res.failed?.length ?? 0;
+            toast({
+              type: failedCount > 0 ? "info" : "success",
+              title:
+                failedCount > 0
+                  ? `Order diteruskan ke ${sentCount} grup (${failedCount} gagal)`
+                  : sentCount > 1
+                  ? `Order diteruskan ke ${sentCount} Grup Kurir`
+                  : "Order diteruskan ke Grup Kurir",
+            });
+            setForwardModalOpen(false);
+          } catch (err) {
+            toast({
+              type: "error",
+              title: "Gagal meneruskan ke Grup Kurir",
+              description: err instanceof Error ? err.message : undefined,
+            });
+          } finally {
+            setForwardingCourier(false);
           }
         }}
       />

@@ -3873,4 +3873,77 @@ describe("MinAI Boundary & Invariant Test Suite (BUG-001 to BUG-056)", () => {
       rt.state.status = "disconnected";
     }
   });
+
+  it("parses multi-group courier_groups setting with deduplication, invalid JID filtering, & legacy fallback", async () => {
+    const {
+      parseCourierGroupsSetting,
+      getConfiguredCourierGroups,
+      forwardToCourierGroups,
+    } = await import("../dist/whatsapp/courierGroup.js");
+    const { setOutboundTestTransport } = await import("../dist/whatsapp/client.js");
+    const { getRuntime } = await import("../dist/whatsapp/waRuntime.js");
+
+    // 1. Multi-group JSON parsing deduplicates and drops non-@g.us entries
+    const parsed = parseCourierGroupsSetting(
+      JSON.stringify([
+        { jid: "120363001@g.us", name: "Kurir Jakarta" },
+        { jid: "120363001@g.us", name: "Duplicate" },
+        { jid: "628123456@s.whatsapp.net", name: "Not A Group" },
+        { jid: "120363002@g.us", name: "Kurir Bekasi" },
+      ]),
+      "120363999@g.us",
+      "Legacy Group"
+    );
+    assert.deepEqual(parsed, [
+      { jid: "120363001@g.us", name: "Kurir Jakarta" },
+      { jid: "120363002@g.us", name: "Kurir Bekasi" },
+    ]);
+
+    // 2. Explicit empty array [] must NOT fall back to legacy courier_group_jid
+    assert.deepEqual(parseCourierGroupsSetting("[]", "120363999@g.us", "Legacy Group"), []);
+
+    // 3. Missing or malformed JSON falls back to legacy courier_group_jid
+    assert.deepEqual(parseCourierGroupsSetting(undefined, "120363999@g.us", "Legacy Group"), [
+      { jid: "120363999@g.us", name: "Legacy Group" },
+    ]);
+    assert.deepEqual(parseCourierGroupsSetting("{bad-json", "120363999@g.us", ""), [
+      { jid: "120363999@g.us", name: "120363999@g.us" },
+    ]);
+
+    // 4. Repository-backed multi-group forwarding sends to all selected groups
+    const acc = accountRepo.create("Multi Group Test");
+    settingsRepo.set(
+      "courier_groups",
+      JSON.stringify([
+        { jid: "120363101@g.us", name: "Kurir A" },
+        { jid: "120363102@g.us", name: "Kurir B" },
+      ]),
+      acc.id
+    );
+    assert.equal(getConfiguredCourierGroups(acc.id).length, 2);
+
+    const rt = getRuntime(acc.id);
+    rt.state.status = "connected";
+    const sentTargets = [];
+    setOutboundTestTransport(async ({ jid, text }) => {
+      sentTargets.push({ jid, text });
+    });
+
+    try {
+      const out = await forwardToCourierGroups(
+        acc.id,
+        "Order Test Multi Grup",
+        ["120363101@g.us", "120363102@g.us", "120363101@g.us"]
+      );
+      assert.equal(out.results.length, 2);
+      assert.equal(out.failed.length, 0);
+      assert.deepEqual(
+        sentTargets.map((s) => s.jid),
+        ["120363101@g.us", "120363102@g.us"]
+      );
+    } finally {
+      setOutboundTestTransport(null);
+      rt.state.status = "disconnected";
+    }
+  });
 });

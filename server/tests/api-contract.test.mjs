@@ -722,4 +722,71 @@ describe("MinAI HTTP API & Socket.IO Contract Suite", () => {
     assert.equal(leadRepo.findById(leadA.id)?.followup_step, 3);
     assert.equal(leadRepo.findById(leadB.id)?.followup_step, 0);
   });
+
+  it("POST /api/leads/:id/forward-courier-group validates groupJids / groupJid and forwards to multiple groups", async () => {
+    const { accountRepo, leadRepo } = await import("../dist/database/repositories.js");
+    const { setOutboundTestTransport } = await import("../dist/whatsapp/client.js");
+    const { getRuntime } = await import("../dist/whatsapp/waRuntime.js");
+
+    const acc = accountRepo.create("Forward Group Contract");
+    const lead = leadRepo.upsertFromIncoming({
+      accountId: acc.id,
+      jid: "628555000991@s.whatsapp.net",
+      phone: "628555000991",
+      pushName: "Budi",
+    });
+
+    // 404 unknown lead
+    const res404 = await fetch(`${baseUrl}/api/leads/999999/forward-courier-group`, {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ groupJids: ["120363001@g.us"] }),
+    });
+    assert.equal(res404.status, 404);
+
+    // 400 empty groupJids array
+    const resEmpty = await fetch(`${baseUrl}/api/leads/${lead.id}/forward-courier-group`, {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ groupJids: [] }),
+    });
+    assert.equal(resEmpty.status, 400);
+
+    // 400 invalid single groupJid
+    const resInvalid = await fetch(`${baseUrl}/api/leads/${lead.id}/forward-courier-group`, {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ groupJid: "628123@s.whatsapp.net" }),
+    });
+    assert.equal(resInvalid.status, 400);
+
+    // 200 multi-group forward
+    const rt = getRuntime(acc.id);
+    rt.state.status = "connected";
+    const sent = [];
+    setOutboundTestTransport(async ({ jid, text }) => {
+      sent.push({ jid, text });
+    });
+    try {
+      const resOk = await fetch(`${baseUrl}/api/leads/${lead.id}/forward-courier-group`, {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({
+          text: "Halo Kurir",
+          groupJids: ["120363201@g.us", "120363202@g.us"],
+        }),
+      });
+      assert.equal(resOk.status, 200);
+      const bodyOk = await resOk.json();
+      assert.equal(bodyOk.ok, true);
+      assert.equal(bodyOk.results.length, 2);
+      assert.deepEqual(
+        sent.map((s) => s.jid),
+        ["120363201@g.us", "120363202@g.us"]
+      );
+    } finally {
+      setOutboundTestTransport(null);
+      rt.state.status = "disconnected";
+    }
+  });
 });

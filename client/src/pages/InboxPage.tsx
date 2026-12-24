@@ -56,6 +56,7 @@ import { LeadAvatar } from "@/components/LeadAvatar";
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
 import { ConfirmDialog } from "@/components/ui/confirm-dialog";
+import { ForwardCourierGroupModal } from "@/components/leads/ForwardCourierGroupModal";
 import { Input } from "@/components/ui/input";
 import { useToast } from "@/components/ui/toast";
 import { getSocket } from "@/lib/socket";
@@ -870,13 +871,20 @@ export function InboxPage({
     }
   };
 
-  const handleForwardCourierGroup = async (text?: string) => {
+  const handleForwardCourierGroup = async (text?: string, groupJids?: string[]) => {
     if (!selectedLead) return;
     try {
-      await api.forwardLeadToCourierGroup(selectedLead.id, text);
+      const res = await api.forwardLeadToCourierGroup(selectedLead.id, text, groupJids);
+      const sentCount = res.results?.length ?? 1;
+      const failedCount = res.failed?.length ?? 0;
       toast({
-        type: "success",
-        title: "Diteruskan ke Grup Kurir",
+        type: failedCount > 0 ? "info" : "success",
+        title:
+          failedCount > 0
+            ? `Diteruskan ke ${sentCount} grup (${failedCount} gagal)`
+            : sentCount > 1
+            ? `Diteruskan ke ${sentCount} Grup Kurir`
+            : "Diteruskan ke Grup Kurir",
       });
     } catch (err) {
       toast({
@@ -3371,23 +3379,16 @@ export function InboxPage({
         }}
       />
 
-      <ConfirmDialog
+      <ForwardCourierGroupModal
         open={Boolean(confirmForward)}
-        title="Teruskan ke Grup Kurir?"
-        description={
-          confirmForward
-            ? `Pesan akan dikirim ke Grup Kurir WA:\n\n"${confirmForward.preview.slice(0, 180)}${confirmForward.preview.length > 180 ? "..." : ""}"`
-            : ""
-        }
-        confirmLabel="Ya, Teruskan"
-        variant="default"
+        preview={confirmForward?.preview ?? ""}
         loading={forwardingCourier}
         onCancel={() => setConfirmForward(null)}
-        onConfirm={async () => {
+        onConfirm={async (selectedGroupJids) => {
           if (!confirmForward) return;
           setForwardingCourier(true);
           try {
-            await handleForwardCourierGroup(confirmForward.text);
+            await handleForwardCourierGroup(confirmForward.text, selectedGroupJids);
             setConfirmForward(null);
           } finally {
             setForwardingCourier(false);

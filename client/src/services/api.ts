@@ -216,14 +216,20 @@ export const api = {
     requestJson<{ groups: Array<{ id: string; subject: string; size: number }> }>(
       withAccountQuery("/api/whatsapp/groups")
     ),
-  forwardLeadToCourierGroup: (leadId: number, text?: string) =>
-    requestJson<{ ok: boolean; groupJid: string; waMessageId: string | null }>(
-      `/api/leads/${leadId}/forward-courier-group`,
-      {
-        method: "POST",
-        body: JSON.stringify({ text }),
-      }
-    ),
+  forwardLeadToCourierGroup: (leadId: number, text?: string, groupJids?: string[]) =>
+    requestJson<{
+      ok: boolean;
+      groupJid: string;
+      waMessageId: string | null;
+      results?: Array<{ groupJid: string; waMessageId: string | null }>;
+      failed?: Array<{ groupJid: string; error: string }>;
+    }>(`/api/leads/${leadId}/forward-courier-group`, {
+      method: "POST",
+      body: JSON.stringify({
+        ...(text !== undefined ? { text } : {}),
+        ...(groupJids && groupJids.length > 0 ? { groupJids } : {}),
+      }),
+    }),
   getLeadProfile: (leadId: number) =>
     requestJson<{ lead: Lead; orders: Order[]; messageCount: number }>(
       `/api/leads/${leadId}/profile`
