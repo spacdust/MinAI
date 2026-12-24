@@ -164,9 +164,31 @@ function DashboardShell() {
       }, 800);
     };
 
+    let lastSyncAt = 0;
+    let lastLlmBalanceAt = 0;
+    let deferredSyncTimer: ReturnType<typeof setTimeout> | null = null;
+
+    const syncSecondaryData = (seq: number) => {
+      if (disposed || seq !== activeLoadSeqRef.current) return;
+      void api
+        .getCrmContacts({ filter: "all" })
+        .then((r) => {
+          if (!disposed && seq === activeLoadSeqRef.current) setCrmContacts(r.contacts);
+        })
+        .catch(() => {});
+      void api
+        .getOrders({ limit: 100 })
+        .then((r) => {
+          if (!disposed && seq === activeLoadSeqRef.current) setOrders(r.orders);
+        })
+        .catch(() => {});
+      refreshStats();
+    };
+
     const syncAll = () => {
       const seq = ++activeLoadSeqRef.current;
       const isStale = () => disposed || seq !== activeLoadSeqRef.current;
+      lastSyncAt = Date.now();
 
       void api
         .getAccounts()
@@ -180,22 +202,26 @@ function DashboardShell() {
           }
         })
         .catch(() => {});
-      void api
-        .checkLlmBalance()
-        .then((b) => {
-          if (isStale() || !b.supported || !b.totalBalance) {
-            setLlmBalanceText(null);
-            setLlmBalanceLow(false);
-            return;
-          }
-          const num = Number(b.totalBalance);
-          const cur = b.currency || "USD";
-          setLlmBalanceText(
-            Number.isFinite(num) ? `${cur} ${num.toFixed(2)}` : `${cur} ${b.totalBalance}`
-          );
-          setLlmBalanceLow(Number.isFinite(num) && num < 1);
-        })
-        .catch(() => {});
+
+      if (Date.now() - lastLlmBalanceAt > 300_000) {
+        lastLlmBalanceAt = Date.now();
+        void api
+          .checkLlmBalance()
+          .then((b) => {
+            if (isStale() || !b.supported || !b.totalBalance) {
+              setLlmBalanceText(null);
+              setLlmBalanceLow(false);
+              return;
+            }
+            const num = Number(b.totalBalance);
+            const cur = b.currency || "USD";
+            setLlmBalanceText(
+              Number.isFinite(num) ? `${cur} ${num.toFixed(2)}` : `${cur} ${b.totalBalance}`
+            );
+            setLlmBalanceLow(Number.isFinite(num) && num < 1);
+          })
+          .catch(() => {});
+      }
 
       void api
         .getWaStatus()
@@ -221,24 +247,11 @@ function DashboardShell() {
         })
         .catch(() => {});
       void api
-        .getCrmContacts({ filter: "all" })
-        .then((r) => {
-          if (!isStale()) setCrmContacts(r.contacts);
-        })
-        .catch(() => {});
-      void api
         .getLabels()
         .then((r) => {
           if (!isStale()) setWaLabels(r.labels);
         })
         .catch(() => {});
-      void api
-        .getOrders({ limit: 100 })
-        .then((r) => {
-          if (!isStale()) setOrders(r.orders);
-        })
-        .catch(() => {});
-      refreshStats();
       void api
         .getSettings()
         .then((r) => {
@@ -248,20 +261,25 @@ function DashboardShell() {
           setLlmReady(Boolean(r.settings.llm_api_key?.trim() || r.meta?.hasEnvDefaultKey));
         })
         .catch(() => {});
+
+      if (deferredSyncTimer) clearTimeout(deferredSyncTimer);
+      deferredSyncTimer = setTimeout(() => syncSecondaryData(seq), 450);
     };
 
     syncAll();
 
     const onVisibility = () => {
-      if (document.visibilityState === "visible") {
-        syncAll();
-      }
+      if (document.visibilityState !== "visible") return;
+      // Socket.IO pushes live updates while connected; avoid re-downloading 400+ leads on every tab switch.
+      if (getSocket().connected && Date.now() - lastSyncAt < 30_000) return;
+      syncAll();
     };
     document.addEventListener("visibilitychange", onVisibility);
 
     const socket = getSocket();
 
     const onConnect = () => {
+      if (Date.now() - lastSyncAt < 10_000) return;
       syncAll();
     };
 
@@ -429,6 +447,7 @@ function DashboardShell() {
       source?: string;
     }) => {
       if ((payload.accountId ?? activeAccountId) !== activeAccountId) return;
+      if (deferredSyncTimer) clearTimeout(deferredSyncTimer);
       if (historySyncTimer) clearTimeout(historySyncTimer);
       historySyncTimer = setTimeout(() => {
         void api.getLeads({ limit: 400 }).then((r) => setLeads(r.leads)).catch(() => {});
@@ -522,6 +541,7 @@ function DashboardShell() {
     return () => {
       disposed = true;
       document.removeEventListener("visibilitychange", onVisibility);
+      if (deferredSyncTimer) clearTimeout(deferredSyncTimer);
       if (historySyncTimer) clearTimeout(historySyncTimer);
       if (hideBannerTimer) clearTimeout(hideBannerTimer);
       socket.off("connect", onConnect);

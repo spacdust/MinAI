@@ -121,13 +121,19 @@ export const leadRepo = {
   listAll(limit = 100, accountId = 1): LeadWithMeta[] {
     const rows = getDb()
       .prepare(
-        `SELECT l.*,
-           (SELECT m.sender_type FROM messages m WHERE m.lead_id = l.id ORDER BY m.created_at DESC, m.id DESC LIMIT 1) AS last_sender,
-           (SELECT m.content FROM messages m WHERE m.lead_id = l.id ORDER BY m.created_at DESC, m.id DESC LIMIT 1) AS last_message_preview
-         FROM leads l
-         WHERE l.account_id = ?
-         ORDER BY l.is_pinned DESC, l.last_message_at DESC, l.id DESC
-         LIMIT ?`
+        `WITH paged AS (
+           SELECT l.*,
+             (SELECT m.id FROM messages m WHERE m.lead_id = l.id ORDER BY m.created_at DESC, m.id DESC LIMIT 1) AS last_msg_id
+           FROM leads l
+           WHERE l.account_id = ?
+           ORDER BY l.is_pinned DESC, l.last_message_at DESC, l.id DESC
+           LIMIT ?
+         )
+         SELECT p.*,
+           m.sender_type AS last_sender,
+           m.content AS last_message_preview
+         FROM paged p
+         LEFT JOIN messages m ON m.id = p.last_msg_id`
       )
       .all(accountId, limit) as unknown as LeadWithMeta[];
     return attachLabelsToLeads(rows);
@@ -221,18 +227,44 @@ export const leadRepo = {
       orderClause = "ORDER BY order_count DESC, l.last_message_at DESC, l.id DESC";
     }
 
-    const leads = db
-      .prepare(
-        `SELECT l.*,
-           (SELECT m.sender_type FROM messages m WHERE m.lead_id = l.id ORDER BY m.created_at DESC, m.id DESC LIMIT 1) AS last_sender,
-           (SELECT m.content FROM messages m WHERE m.lead_id = l.id ORDER BY m.created_at DESC, m.id DESC LIMIT 1) AS last_message_preview,
-           (SELECT COUNT(*) FROM orders o WHERE o.lead_id = l.id) AS order_count
-         FROM leads l
-         ${where}
-         ${orderClause}
-         LIMIT ? OFFSET ?`
-      )
-      .all(...params, limit, offset) as unknown as LeadWithMeta[];
+    const leads =
+      opts.sortBy === "most_orders"
+        ? (db
+            .prepare(
+              `WITH paged AS (
+                 SELECT l.*,
+                   (SELECT COUNT(*) FROM orders o WHERE o.lead_id = l.id) AS order_count,
+                   (SELECT m.id FROM messages m WHERE m.lead_id = l.id ORDER BY m.created_at DESC, m.id DESC LIMIT 1) AS last_msg_id
+                 FROM leads l
+                 ${where}
+                 ${orderClause}
+                 LIMIT ? OFFSET ?
+               )
+               SELECT p.*,
+                 m.sender_type AS last_sender,
+                 m.content AS last_message_preview
+               FROM paged p
+               LEFT JOIN messages m ON m.id = p.last_msg_id`
+            )
+            .all(...params, limit, offset) as unknown as LeadWithMeta[])
+        : (db
+            .prepare(
+              `WITH paged AS (
+                 SELECT l.*,
+                   (SELECT m.id FROM messages m WHERE m.lead_id = l.id ORDER BY m.created_at DESC, m.id DESC LIMIT 1) AS last_msg_id
+                 FROM leads l
+                 ${where}
+                 ${orderClause}
+                 LIMIT ? OFFSET ?
+               )
+               SELECT p.*,
+                 m.sender_type AS last_sender,
+                 m.content AS last_message_preview,
+                 (SELECT COUNT(*) FROM orders o WHERE o.lead_id = p.id) AS order_count
+               FROM paged p
+               LEFT JOIN messages m ON m.id = p.last_msg_id`
+            )
+            .all(...params, limit, offset) as unknown as LeadWithMeta[]);
 
     return { leads: attachLabelsToLeads(leads), total, page, totalPages };
   },
