@@ -141,7 +141,7 @@ describe("MinAI Stress Test & Regression QA Suite", () => {
     assert.ok(crmMs < 500, `CRM/FU metrics query too slow: ${crmMs}ms`);
   });
 
-  it("resets CRM step & re-enables cycle when an existing completed/paused CRM contact places a repeat order ([BUG-039])", () => {
+  it("preserves CRM step & re-enables cycle when an existing completed/paused CRM contact places a repeat order ([BUG-039])", () => {
     const lead = leadRepo.upsertFromIncoming({
       accountId: 2,
       jid: "6281999888777@s.whatsapp.net",
@@ -179,9 +179,9 @@ describe("MinAI Stress Test & Regression QA Suite", () => {
     });
 
     const crmAfter = crmRepo.findById(crmBefore.id);
-    assert.equal(crmAfter?.crm_step, 0);
+    assert.equal(crmAfter?.crm_step, 4);
     assert.equal(crmAfter?.crm_enabled, 1);
-    assert.equal(crmAfter?.last_crm_at, null);
+    assert.equal(crmAfter?.last_crm_at, pausedState?.last_crm_at);
   });
 
   it("processes 60 concurrent queue tasks across 3 accounts preserving priority order", async () => {

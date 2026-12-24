@@ -3946,4 +3946,68 @@ describe("MinAI Boundary & Invariant Test Suite (BUG-001 to BUG-056)", () => {
       rt.state.status = "disconnected";
     }
   });
+
+  it("preserves existing crm_step & last_crm_at on Repeat Order in upsertFromOrder & enrollOnTriggerLabel", async () => {
+    const acc = accountRepo.create("CRM RO Preserve Step");
+    settingsRepo.set("auto_crm_require_label", "Order Selesai", acc.id);
+    const lbl = labelRepo.upsert({
+      accountId: acc.id,
+      id: "lbl-crm-ro-preserve",
+      name: "Order Selesai",
+      color: 2,
+    });
+    const phone = "628111207099";
+    const lead = leadRepo.upsertFromIncoming({
+      accountId: acc.id,
+      jid: `${phone}@s.whatsapp.net`,
+      phone,
+      pushName: "Edjie RO Test",
+    });
+    labelRepo.attachToLead(lead.id, lbl.id, acc.id);
+
+    // 1. Initial order enters at step 0, then advances to step 1
+    const first = crmRepo.upsertFromOrder({
+      accountId: acc.id,
+      phone,
+      name: "Edjie RO Test",
+      leadId: lead.id,
+      orderedAt: "2026-12-22 04:00:00",
+    });
+    assert.equal(first?.crm_step, 0);
+    crmRepo.markCrmSent(first.id, 1);
+    const afterLayer1 = crmRepo.findByPhone(phone, acc.id);
+    assert.equal(afterLayer1?.crm_step, 1);
+    assert.ok(afterLayer1?.last_crm_at);
+
+    // 2. Repeat Order via upsertFromOrder updates last_order_at WITHOUT resetting crm_step to 0
+    const afterRo = crmRepo.upsertFromOrder({
+      accountId: acc.id,
+      phone,
+      name: "Edjie RO Test",
+      leadId: lead.id,
+      orderedAt: "2026-12-23 07:10:00",
+    });
+    assert.equal(afterRo?.crm_step, 1);
+    assert.equal(afterRo?.last_order_at, "2026-12-23 07:10:00");
+    assert.equal(afterRo?.last_crm_at, afterLayer1?.last_crm_at);
+
+    // 3. Repeat Order via enrollOnTriggerLabel (newer order created after previous last_order_at) also preserves crm_step = 1
+    const newOrder = orderRepo.create({
+      accountId: acc.id,
+      leadId: lead.id,
+      customerName: "Edjie RO Test",
+      phone,
+      address: "Jakarta",
+      itemsSummary: "2 Cup",
+      notes: "COD",
+    });
+    const { getDb } = await import("../dist/database/db.js");
+    getDb().prepare(`UPDATE crm_contacts SET last_order_at = '2026-12-23 07:10:00' WHERE id = ?`).run(first.id);
+    getDb().prepare(`UPDATE orders SET created_at = '2026-12-24 12:00:00' WHERE id = ?`).run(newOrder.id);
+    const enrolledAgain = crmRepo.enrollOnTriggerLabel(lead, "Order Selesai");
+    assert.equal(enrolledAgain, true);
+    const afterLabelRo = crmRepo.findByPhone(phone, acc.id);
+    assert.equal(afterLabelRo?.crm_step, 1);
+    assert.equal(afterLabelRo?.last_crm_at, afterLayer1?.last_crm_at);
+  });
 });

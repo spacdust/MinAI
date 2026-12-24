@@ -189,8 +189,6 @@ export const crmRepo = {
          source = 'order',
          lead_id = COALESCE(excluded.lead_id, crm_contacts.lead_id),
          last_order_at = excluded.last_order_at,
-         crm_step = 0,
-         last_crm_at = NULL,
          crm_enabled = 1`
     ).run(accountId, phone, cleanName, input.leadId ?? null, ts);
 
@@ -598,7 +596,7 @@ export const crmRepo = {
       if (latestOrder && (!existing.last_order_at || latestOrder.created_at > existing.last_order_at)) {
         db.prepare(
           `UPDATE crm_contacts
-           SET last_order_at = datetime('now'), crm_step = 0, last_crm_at = NULL, crm_enabled = 1, lead_id = COALESCE(lead_id, ?)
+           SET last_order_at = datetime('now'), crm_enabled = 1, lead_id = COALESCE(lead_id, ?)
            WHERE id = ?`
         ).run(lead.id, existing.id);
         return true;
