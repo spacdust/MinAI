@@ -1607,21 +1607,19 @@ export async function syncLeadHistoryFromWa(
   let requested = false;
   let lastError: unknown = null;
   for (const remoteJid of candidateJids) {
-    // Always request from the newest tip (`id: "0"`, `Date.now()`) so missed recent messages after a disconnect are also fetched.
-    try {
-      await rt.sock.fetchMessageHistory(
-        safeCount,
-        { remoteJid, fromMe: false, id: "0" },
-        Date.now()
-      );
-      requested = true;
-    } catch (err) {
-      lastError = err;
-    }
     if (anchors.length === 0) {
+      try {
+        await rt.sock.fetchMessageHistory(
+          safeCount,
+          { remoteJid, fromMe: false, id: "0" },
+          Date.now()
+        );
+        requested = true;
+      } catch (err) {
+        lastError = err;
+      }
       continue;
     }
-    await new Promise((r) => setTimeout(r, 120));
     for (const anchorMsg of anchors) {
       const anchorTsMs = anchorMsg.created_at
         ? Date.parse(`${anchorMsg.created_at.replace(" ", "T")}Z`)
@@ -1702,18 +1700,27 @@ async function catchUpRecentLeadsHistory(
   for (const l of recentLeads) {
     if (rt.sock !== socket || rt.state.status !== "connected") break;
     const candidateJids = await resolveCandidateHistoryJids(accountId, socket, l);
+    const anchors = selectHistoryAnchorMessages(l.id, false);
+    const primaryAnchor = anchors[0];
+    const anchorTsMs = primaryAnchor?.created_at
+      ? Date.parse(`${primaryAnchor.created_at.replace(" ", "T")}Z`)
+      : Date.now();
+    const safeAnchorTsMs = Number.isFinite(anchorTsMs) ? anchorTsMs : Date.now();
     let leadRequested = false;
     for (const remoteJid of candidateJids) {
-      try {
-        await socket.fetchMessageHistory(
-          20,
-          {
+      const anchorKey = primaryAnchor
+        ? {
+            remoteJid,
+            fromMe: primaryAnchor.sender_type !== "customer",
+            id: primaryAnchor.wa_message_id,
+          }
+        : {
             remoteJid,
             fromMe: false,
             id: "0",
-          },
-          Date.now()
-        );
+          };
+      try {
+        await socket.fetchMessageHistory(20, anchorKey, safeAnchorTsMs);
         leadRequested = true;
       } catch {
         // ignore per-jid catch-up error
