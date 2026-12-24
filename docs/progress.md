@@ -53,6 +53,7 @@ Dokumen ini mencatat status pengerjaan aktual dari proyek **MinAI (Admin AI)**.
 ---
 
 ## Catatan Update
+- **2026-12-24 (Perbaikan Arah Anchor Catch-Up WA & Menu `Sinkron Chat WA`)**: Memperbarui `syncLeadHistoryFromWa()` dan `catchUpRecentLeadsHistory()` di `server/src/whatsapp/client.ts` agar selalu menyertakan anchor ujung terbaru (`id: "0"`, `Date.now()`) serta menaikkan jendela catch-up reconnect dari 25 ke 40 chat agar pesan baru yang terlewat setelah putus koneksi ikut tertarik; menambahkan menu **"Sinkron Chat WA"** di tombol `⋮` header chat `InboxPage.tsx`.
 - **2026-12-24 (Waktu Chat Terakhir di Daftar Kotak Masuk)**: Menambahkan `formatChatListTime()` di `client/src/pages/InboxPage.tsx` untuk menampilkan jam (`HH:mm`), `"Kemarin"`, atau tanggal (`dd/MM`) di pojok kanan atas setiap baris chat pada daftar kiri Kotak Masuk.
 - **2026-12-24 (Opsi `auto_crm_ro_layer_mode` di Konfigurasi CRM)**: Menambahkan pengaturan `auto_crm_ro_layer_mode` (`"preserve"` = *Lanjut Layer Berikutnya* [default] vs `"reset"` = *Reset ke Layer 0*) di `db.ts`, `crmRepo.ts` (`upsertFromOrder` & `enrollOnTriggerLabel`), dan modal Konfigurasi CRM di `CrmPage.tsx`.
 - **2026-12-24 (CRM Lanjut Layer Saat Repeat Order — Tidak Reset ke Layer 0)**: Memperbarui `upsertFromOrder()` dan `enrollOnTriggerLabel()` di `server/src/database/repos/crmRepo.ts` agar saat pelanggan melakukan Repeat Order (RO), `last_order_at` diperbarui ke tanggal order terbaru tanpa me-reset `crm_step` maupun `last_crm_at` ke `0` (sehingga layer CRM otomatis lanjut ke layer berikutnya).

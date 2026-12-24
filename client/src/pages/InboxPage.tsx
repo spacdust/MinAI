@@ -2417,6 +2417,18 @@ export function InboxPage({
                       <div className="absolute right-0 top-9 z-30 w-48 rounded-lg border border-border bg-card p-1 text-card-foreground shadow-lg">
                         <button
                           type="button"
+                          disabled={syncingLeadHistory}
+                          onClick={() => {
+                            setMenuOpen(false);
+                            void handleSyncLeadHistory(selectedLead.id);
+                          }}
+                          className="flex w-full items-center gap-2 rounded-md px-2.5 py-1.5 text-left text-xs font-medium hover:bg-accent disabled:opacity-50"
+                        >
+                          <RefreshCw className={cn("h-3.5 w-3.5 text-muted-foreground", syncingLeadHistory && "animate-spin")} />
+                          Sinkron Chat WA
+                        </button>
+                        <button
+                          type="button"
                           onClick={() => {
                             setMenuOpen(false);
                             setConfirmForward({

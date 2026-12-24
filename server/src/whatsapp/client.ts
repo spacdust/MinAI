@@ -1607,19 +1607,21 @@ export async function syncLeadHistoryFromWa(
   let requested = false;
   let lastError: unknown = null;
   for (const remoteJid of candidateJids) {
+    // Always request from the newest tip (`id: "0"`, `Date.now()`) so missed recent messages after a disconnect are also fetched.
+    try {
+      await rt.sock.fetchMessageHistory(
+        safeCount,
+        { remoteJid, fromMe: false, id: "0" },
+        Date.now()
+      );
+      requested = true;
+    } catch (err) {
+      lastError = err;
+    }
     if (anchors.length === 0) {
-      try {
-        await rt.sock.fetchMessageHistory(
-          safeCount,
-          { remoteJid, fromMe: false, id: "0" },
-          Date.now()
-        );
-        requested = true;
-      } catch (err) {
-        lastError = err;
-      }
       continue;
     }
+    await new Promise((r) => setTimeout(r, 120));
     for (const anchorMsg of anchors) {
       const anchorTsMs = anchorMsg.created_at
         ? Date.parse(`${anchorMsg.created_at.replace(" ", "T")}Z`)
@@ -1680,13 +1682,13 @@ async function catchUpRecentLeadsHistory(
   accountId: number,
   socket: WASocket,
   hours = 24,
-  limit = 25
+  limit = 40
 ): Promise<number> {
   const rt = getRuntime(accountId);
   if (rt.sock !== socket || rt.state.status !== "connected") return 0;
   const cutoffMs = Date.now() - Math.max(1, hours) * 3600_000;
   const recentLeads = leadRepo
-    .listAll(Math.max(limit * 2, 50), accountId)
+    .listAll(Math.max(limit * 2, 80), accountId)
     .filter((l) => {
       if (l.status === "WHITELIST" || l.jid.endsWith("@g.us")) return false;
       const tsStr = l.last_message_at || l.created_at;
@@ -1700,27 +1702,18 @@ async function catchUpRecentLeadsHistory(
   for (const l of recentLeads) {
     if (rt.sock !== socket || rt.state.status !== "connected") break;
     const candidateJids = await resolveCandidateHistoryJids(accountId, socket, l);
-    const anchors = selectHistoryAnchorMessages(l.id, false);
-    const primaryAnchor = anchors[0];
-    const anchorTsMs = primaryAnchor?.created_at
-      ? Date.parse(`${primaryAnchor.created_at.replace(" ", "T")}Z`)
-      : Date.now();
-    const safeAnchorTsMs = Number.isFinite(anchorTsMs) ? anchorTsMs : Date.now();
     let leadRequested = false;
     for (const remoteJid of candidateJids) {
-      const anchorKey = primaryAnchor
-        ? {
-            remoteJid,
-            fromMe: primaryAnchor.sender_type !== "customer",
-            id: primaryAnchor.wa_message_id,
-          }
-        : {
+      try {
+        await socket.fetchMessageHistory(
+          20,
+          {
             remoteJid,
             fromMe: false,
             id: "0",
-          };
-      try {
-        await socket.fetchMessageHistory(15, anchorKey, safeAnchorTsMs);
+          },
+          Date.now()
+        );
         leadRequested = true;
       } catch {
         // ignore per-jid catch-up error
