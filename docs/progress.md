@@ -53,6 +53,7 @@ Dokumen ini mencatat status pengerjaan aktual dari proyek **MinAI (Admin AI)**.
 ---
 
 ## Catatan Update
+- **2026-12-25 (Fix `Failed to fetch` Keep-Alive Race & Auto-Retry `GET`)**: Menyetel `server.keepAliveTimeout = 65_000` dan `server.headersTimeout = 66_000` di `server/src/index.ts` agar tidak kalah cepat dengan pool idle browser (60 detik), serta menambahkan retry otomatis (maks 2x dengan jeda 150ms/400ms) pada `requestJson()` di `client/src/services/api.ts` untuk request `GET` yang mengalami gangguan jaringan sementara.
 - **2026-12-25 (Gabung Pesan Sibling `@lid` + `@s.whatsapp.net` & Percepat Loading Awal Percakapan)**:
   - **Backend**: Menambahkan `messageRepo.resolveSiblingLeadIds()` (`messageRepo.ts`) sehingga `listByLeadId()`, `getRecentForContext()`, `listOldestAnchorsByLeadId()`, serta validasi `reply`/`edit`/`delete`/`react` di `leadsOrdersRoutes.ts` otomatis menggabungkan riwayat pesan dari baris lead kembar `@lid` dan `@s.whatsapp.net` pada `(account_id, phone)` yang sama (non-grup).
   - **Frontend**: `InboxPage.tsx` kini menghidrasi cache pesan per-chat dari `localStorage` (`minai_msg_cache_v1_<accountId>`, maks 8 chat terakhir) agar buka percakapan langsung tampil instan (`0ms`) dan membatasi warmup awal menjadi 2 chat setelah `1.5 detik`; `App.tsx` menunda `checkLlmBalance` (`1.8 detik`) dan `syncSecondaryData` (`1.2 detik`) agar antrean koneksi HTTP/1.1 browser tidak tersumbat saat awal buka aplikasi.

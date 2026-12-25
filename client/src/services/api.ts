@@ -54,10 +54,40 @@ function withAccountQuery(path: string, accountId = activeAccountId): string {
 }
 
 async function requestJson<T>(url: string, init?: RequestInit): Promise<T> {
-  const res = await fetch(url, {
-    headers: { "Content-Type": "application/json", ...(init?.headers ?? {}) },
-    ...init,
-  });
+  const method = (init?.method ?? "GET").toUpperCase();
+  const maxAttempts = method === "GET" ? 3 : 1;
+  let res: Response | null = null;
+  let lastNetworkErr: unknown = null;
+
+  for (let attempt = 0; attempt < maxAttempts; attempt++) {
+    try {
+      res = await fetch(url, {
+        headers: { "Content-Type": "application/json", ...(init?.headers ?? {}) },
+        ...init,
+      });
+      break;
+    } catch (err) {
+      lastNetworkErr = err;
+      const isAbort = err instanceof DOMException && err.name === "AbortError";
+      if (isAbort || attempt + 1 >= maxAttempts) {
+        throw err instanceof Error
+          ? new Error(
+              err.message === "Failed to fetch"
+                ? "Koneksi ke server terputus sementara (Failed to fetch)"
+                : err.message
+            )
+          : new Error("Koneksi ke server terputus sementara");
+      }
+      await new Promise((r) => setTimeout(r, attempt === 0 ? 150 : 400));
+    }
+  }
+
+  if (!res) {
+    throw lastNetworkErr instanceof Error
+      ? lastNetworkErr
+      : new Error("Koneksi ke server terputus sementara");
+  }
+
   const text = await res.text();
   let data: (T & { error?: string }) | null = null;
   if (text) {
