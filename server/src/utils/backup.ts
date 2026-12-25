@@ -148,6 +148,157 @@ export function getBackupInfo(): {
   return { dbSizeBytes, knowledgeCount, mediaCount, mediaSizeBytes };
 }
 
+export function createBackupZipFile(includeMedia = true): {
+  filePath: string;
+  filename: string;
+  sizeBytes: number;
+  fileCount: number;
+} {
+  const outPath = path.join(
+    os.tmpdir(),
+    `minai-full-backup-${Date.now()}-${Math.random().toString(36).slice(2, 8)}.zip`
+  );
+  const fd = fs.openSync(outPath, "w");
+  const centralParts: Buffer[] = [];
+  let offset = 0;
+  let fileCount = 0;
+
+  const now = new Date();
+  const dosTime =
+    ((now.getHours() & 0x1f) << 11) |
+    ((now.getMinutes() & 0x3f) << 5) |
+    ((now.getSeconds() >> 1) & 0x1f);
+  const dosDate =
+    (((Math.max(now.getFullYear(), 1980) - 1980) & 0x7f) << 9) |
+    (((now.getMonth() + 1) & 0x0f) << 5) |
+    (now.getDate() & 0x1f);
+
+  const writeEntry = (entryName: string, uncompressed: Buffer) => {
+    const nameBuf = Buffer.from(entryName.replace(/\\/g, "/"), "utf8");
+    const compressed = zlib.deflateRawSync(uncompressed);
+    const crc = crc32(uncompressed);
+
+    if (offset + 30 + nameBuf.length + compressed.length > 0xffffffff) {
+      throw new Error("Ukuran backup melebihi batas 4 GB standar ZIP. Nonaktifkan folder media sementara.");
+    }
+
+    const localHeader = Buffer.alloc(30);
+    localHeader.writeUInt32LE(0x04034b50, 0);
+    localHeader.writeUInt16LE(20, 4);
+    localHeader.writeUInt16LE(0x0800, 6);
+    localHeader.writeUInt16LE(8, 8);
+    localHeader.writeUInt16LE(dosTime, 10);
+    localHeader.writeUInt16LE(dosDate, 12);
+    localHeader.writeUInt32LE(crc, 14);
+    localHeader.writeUInt32LE(compressed.length, 18);
+    localHeader.writeUInt32LE(uncompressed.length, 22);
+    localHeader.writeUInt16LE(nameBuf.length, 26);
+    localHeader.writeUInt16LE(0, 28);
+
+    fs.writeSync(fd, localHeader);
+    fs.writeSync(fd, nameBuf);
+    fs.writeSync(fd, compressed);
+
+    const centralHeader = Buffer.alloc(46);
+    centralHeader.writeUInt32LE(0x02014b50, 0);
+    centralHeader.writeUInt16LE(20, 4);
+    centralHeader.writeUInt16LE(20, 6);
+    centralHeader.writeUInt16LE(0x0800, 8);
+    centralHeader.writeUInt16LE(8, 10);
+    centralHeader.writeUInt16LE(dosTime, 12);
+    centralHeader.writeUInt16LE(dosDate, 14);
+    centralHeader.writeUInt32LE(crc, 16);
+    centralHeader.writeUInt32LE(compressed.length, 20);
+    centralHeader.writeUInt32LE(uncompressed.length, 24);
+    centralHeader.writeUInt16LE(nameBuf.length, 28);
+    centralHeader.writeUInt16LE(0, 30);
+    centralHeader.writeUInt16LE(0, 32);
+    centralHeader.writeUInt16LE(0, 34);
+    centralHeader.writeUInt16LE(0, 36);
+    centralHeader.writeUInt32LE(0, 38);
+    centralHeader.writeUInt32LE(offset, 42);
+
+    centralParts.push(centralHeader, nameBuf);
+    offset += localHeader.length + nameBuf.length + compressed.length;
+    fileCount += 1;
+  };
+
+  try {
+    const tempDbPath = path.join(
+      os.tmpdir(),
+      `minai-backup-${Date.now()}-${Math.random().toString(36).slice(2, 8)}.db`
+    );
+    try {
+      const escapedPath = tempDbPath.replace(/'/g, "''");
+      getDb().exec(`VACUUM INTO '${escapedPath}'`);
+      writeEntry("data/bot.db", fs.readFileSync(tempDbPath));
+    } finally {
+      if (fs.existsSync(tempDbPath)) {
+        fs.unlinkSync(tempDbPath);
+      }
+    }
+
+    const knowledgeDir = path.join(env.rootDir, "knowledge");
+    for (const item of collectFilesRecursive(knowledgeDir)) {
+      writeEntry(`knowledge/${item.relPath}`, fs.readFileSync(item.fullPath));
+    }
+
+    if (includeMedia) {
+      const mediaDir = path.join(env.rootDir, "data", "media");
+      if (fs.existsSync(mediaDir)) {
+        for (const file of fs.readdirSync(mediaDir)) {
+          const full = path.join(mediaDir, file);
+          if (fs.statSync(full).isFile()) {
+            writeEntry(`data/media/${file}`, fs.readFileSync(full));
+          }
+        }
+      }
+    }
+
+    const centralDirBuf = Buffer.concat(centralParts);
+    const endRecord = Buffer.alloc(22);
+    endRecord.writeUInt32LE(0x06054b50, 0);
+    endRecord.writeUInt16LE(0, 4);
+    endRecord.writeUInt16LE(0, 6);
+    endRecord.writeUInt16LE(fileCount, 8);
+    endRecord.writeUInt16LE(fileCount, 10);
+    endRecord.writeUInt32LE(centralDirBuf.length, 12);
+    endRecord.writeUInt32LE(offset, 16);
+    endRecord.writeUInt16LE(0, 20);
+
+    fs.writeSync(fd, centralDirBuf);
+    fs.writeSync(fd, endRecord);
+    const totalBytes = offset + centralDirBuf.length + endRecord.length;
+    const dateStr = new Date().toISOString().slice(0, 10);
+    return {
+      filePath: outPath,
+      filename: `minai-backup-${dateStr}.zip`,
+      sizeBytes: totalBytes,
+      fileCount,
+    };
+  } catch (err) {
+    try {
+      fs.closeSync(fd);
+    } catch {
+      // ignore
+    }
+    if (fs.existsSync(outPath)) {
+      try {
+        fs.unlinkSync(outPath);
+      } catch {
+        // ignore
+      }
+    }
+    throw err;
+  } finally {
+    try {
+      fs.closeSync(fd);
+    } catch {
+      // already closed on error
+    }
+  }
+}
+
 export function createBackupZipBuffer(includeMedia = true): {
   buffer: Buffer;
   filename: string;

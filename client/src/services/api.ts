@@ -876,13 +876,59 @@ export const api = {
     file: File,
     onProgress?: (pct: number, loaded: number, total: number) => void
   ) => {
-    const data = await uploadZipWithProgress<{
+    const CHUNK_SIZE = 5 * 1024 * 1024; // 5 MB per request to bypass Nginx body-size & timeout limits
+    const totalChunks = Math.max(1, Math.ceil(file.size / CHUNK_SIZE));
+    const uploadId = `${Date.now()}-${Math.random().toString(36).slice(2, 10)}`;
+
+    for (let idx = 0; idx < totalChunks; idx++) {
+      const start = idx * CHUNK_SIZE;
+      const end = Math.min(file.size, start + CHUNK_SIZE);
+      const chunkBlob = file.slice(start, end);
+      await new Promise<void>((resolve, reject) => {
+        const xhr = new XMLHttpRequest();
+        xhr.withCredentials = true;
+        xhr.open("POST", `/api/backup/restore-full/chunk?accountId=${activeAccountId}`);
+        xhr.upload.onprogress = (ev) => {
+          if (ev.lengthComputable) {
+            const overallLoaded = Math.min(file.size, start + ev.loaded);
+            const pct = file.size > 0 ? Math.min(99, Math.round((overallLoaded / file.size) * 100)) : 99;
+            onProgress?.(pct, overallLoaded, file.size);
+          }
+        };
+        xhr.onload = () => {
+          if (xhr.status >= 200 && xhr.status < 300) {
+            resolve();
+            return;
+          }
+          let errMsg = `Gagal mengunggah bagian ${idx + 1}/${totalChunks} (${xhr.status})`;
+          try {
+            const parsed = JSON.parse(xhr.responseText) as { error?: string };
+            if (parsed.error) errMsg = parsed.error;
+          } catch {
+            // keep fallback
+          }
+          reject(new Error(errMsg));
+        };
+        xhr.onerror = () => reject(new Error("Koneksi terputus saat mengunggah chunk backup."));
+        const fd = new FormData();
+        fd.append("uploadId", uploadId);
+        fd.append("chunkIndex", String(idx));
+        fd.append("totalChunks", String(totalChunks));
+        fd.append("file", chunkBlob, `${file.name}.part${idx}`);
+        xhr.send(fd);
+      });
+    }
+
+    onProgress?.(100, file.size, file.size);
+    const data = await requestJson<{
       ok?: boolean;
       dbSizeBytes?: number;
       knowledgeFilesCount?: number;
       mediaFilesCount?: number;
-      error?: string;
-    }>(`/api/backup/restore-full?accountId=${activeAccountId}`, file, onProgress);
+    }>(`/api/backup/restore-full/commit?accountId=${activeAccountId}`, {
+      method: "POST",
+      body: JSON.stringify({ uploadId }),
+    });
     return {
       ok: Boolean(data.ok),
       dbSizeBytes: Number(data.dbSizeBytes ?? 0),

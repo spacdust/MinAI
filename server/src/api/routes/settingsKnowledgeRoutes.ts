@@ -1,4 +1,6 @@
 import fs from "node:fs";
+import os from "node:os";
+import path from "node:path";
 import type { Router } from "express";
 import type { Server as SocketIOServer } from "socket.io";
 import { env } from "../../config/env.js";
@@ -6,7 +8,7 @@ import { historySyncRepo, settingsRepo } from "../../database/repositories.js";
 import { ALLOWED_KNOWLEDGE_FILES, getKnowledge, isAllowedKnowledgeFile, updateKnowledgeFile } from "../../knowledge/loader.js";
 import { DEFAULT_DEEPSEEK_BASE_URL, fetchLlmBalance, scanAvailableModels, testKnowledgeChat } from "../../llm/deepseek.js";
 import {
-  createBackupZipBuffer,
+  createBackupZipFile,
   createConfigZipBuffer,
   getBackupInfo,
   parseZipBuffer,
@@ -20,7 +22,7 @@ import {
 } from "../../utils/autoUpdater.js";
 import { logActivity, maskSensitiveValue, queryActivityLogs } from "../../utils/activityLogger.js";
 import { saveOutgoingMediaBuffer } from "../../whatsapp/media.js";
-import { parseAccountId, uploadBackupZip, uploadFullBackupZip, uploadImage } from "./helpers.js";
+import { parseAccountId, uploadBackupChunk, uploadBackupZip, uploadFullBackupZip, uploadImage } from "./helpers.js";
 
 export function registerSettingsKnowledgeRoutes(apiRouter: Router, io: SocketIOServer): void {
   apiRouter.get("/knowledge", (req, res) => {
@@ -371,16 +373,106 @@ export function registerSettingsKnowledgeRoutes(apiRouter: Router, io: SocketIOS
 
   apiRouter.get("/backup/download", (req, res) => {
     const includeMedia = req.query.includeMedia !== "false";
+    let zipFilePath = "";
     try {
-      const { buffer, filename } = createBackupZipBuffer(includeMedia);
+      const { filePath, filename, sizeBytes } = createBackupZipFile(includeMedia);
+      zipFilePath = filePath;
       res.setHeader("Content-Type", "application/zip");
       res.setHeader("Content-Disposition", `attachment; filename="${filename}"`);
-      res.setHeader("Content-Length", String(buffer.length));
-      res.send(buffer);
+      res.setHeader("Content-Length", String(sizeBytes));
+      const cleanup = () => {
+        if (zipFilePath && fs.existsSync(zipFilePath)) {
+          try {
+            fs.unlinkSync(zipFilePath);
+          } catch {
+            // ignore
+          }
+          zipFilePath = "";
+        }
+      };
+      res.on("finish", cleanup);
+      res.on("close", cleanup);
+      fs.createReadStream(filePath).pipe(res);
     } catch (err) {
+      if (zipFilePath && fs.existsSync(zipFilePath)) {
+        try {
+          fs.unlinkSync(zipFilePath);
+        } catch {
+          // ignore
+        }
+      }
       res.status(500).json({
         error: err instanceof Error ? err.message : "Gagal membuat file backup",
       });
+    }
+  });
+
+  apiRouter.post("/backup/restore-full/chunk", uploadBackupChunk.single("file"), (req, res) => {
+    const uploadId = String((req.body as { uploadId?: string })?.uploadId ?? "").trim();
+    const chunkIndex = Number((req.body as { chunkIndex?: string | number })?.chunkIndex ?? -1);
+    const totalChunks = Number((req.body as { totalChunks?: string | number })?.totalChunks ?? 0);
+    if (!/^[a-zA-Z0-9_-]{8,64}$/.test(uploadId)) {
+      res.status(400).json({ error: "uploadId tidak valid" });
+      return;
+    }
+    if (!Number.isInteger(chunkIndex) || chunkIndex < 0 || !Number.isInteger(totalChunks) || totalChunks < 1) {
+      res.status(400).json({ error: "Parameter chunk tidak valid" });
+      return;
+    }
+    if (!req.file?.buffer) {
+      res.status(400).json({ error: "Data chunk tidak ditemukan" });
+      return;
+    }
+    const targetPath = path.join(os.tmpdir(), `minai-chunked-${uploadId}.zip`);
+    try {
+      if (chunkIndex === 0) {
+        fs.writeFileSync(targetPath, req.file.buffer);
+      } else {
+        fs.appendFileSync(targetPath, req.file.buffer);
+      }
+      res.json({ ok: true, chunkIndex, totalChunks });
+    } catch (err) {
+      res.status(500).json({
+        error: err instanceof Error ? err.message : "Gagal menyimpan chunk backup",
+      });
+    }
+  });
+
+  apiRouter.post("/backup/restore-full/commit", (req, res) => {
+    const accountId = parseAccountId(req);
+    const uploadId = String((req.body as { uploadId?: string })?.uploadId ?? "").trim();
+    if (!/^[a-zA-Z0-9_-]{8,64}$/.test(uploadId)) {
+      res.status(400).json({ error: "uploadId tidak valid" });
+      return;
+    }
+    const targetPath = path.join(os.tmpdir(), `minai-chunked-${uploadId}.zip`);
+    if (!fs.existsSync(targetPath)) {
+      res.status(404).json({ error: "File chunk backup tidak ditemukan di server" });
+      return;
+    }
+    try {
+      const result = restoreFullBackupZipFromFile(targetPath);
+      io.emit("data:cleared", { accountId, scope: "full_restore" });
+      logActivity({
+        accountId,
+        actor: "admin",
+        category: "data",
+        action: "restore_full_backup",
+        summary: `Admin me-restore Full Backup ZIP (DB ${(result.dbSizeBytes / 1024).toFixed(0)} KB, ${result.knowledgeFilesCount} knowledge, ${result.mediaFilesCount} media)`,
+      });
+      res.json({ ok: true, ...result });
+    } catch (err) {
+      res.status(400).json({
+        error: err instanceof Error ? err.message : "Gagal memulihkan Full Backup ZIP",
+      });
+    } finally {
+      if (fs.existsSync(targetPath)) {
+        try {
+          fs.unlinkSync(targetPath);
+        } catch {
+          // ignore
+        }
+      }
     }
   });
 

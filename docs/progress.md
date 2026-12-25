@@ -53,6 +53,9 @@ Dokumen ini mencatat status pengerjaan aktual dari proyek **MinAI (Admin AI)**.
 ---
 
 ## Catatan Update
+- **2026-12-25 (Dukungan Backup & Restore > 1 GB — Streaming ZIP Writer + Chunked Upload 5 MB)**:
+  - **Backend**: Menambahkan `createBackupZipFile()` (`backup.ts`) yang menulis arsip ZIP langsung ke file temp via `fs.writeSync` dan men-stream-nya di `GET /api/backup/download` via `fs.createReadStream()` (RAM server ~25 MB meski file >1 GB, batas ZIP standar 4 GB); menambahkan endpoint `POST /api/backup/restore-full/chunk` & `POST /api/backup/restore-full/commit` (`settingsKnowledgeRoutes.ts`, `helpers.ts`).
+  - **Frontend**: `api.restoreFullBackupZip()` kini memotong file menjadi chunk **5 MB** (`file.slice`) agar selalu lolos batas body & timeout Nginx/VPS untuk file >1 GB; `SettingsBackupTab.tsx` memakai download browser native untuk `Unduh Backup (.zip)` agar tidak menahan Blob 1+ GB di RAM browser.
 - **2026-12-25 (Streaming Parser Restore Full Backup ZIP Hemat RAM & RequestTimeout 30 Menit)**: Mengubah `restoreFullBackupZipFromFile()` (`backup.ts`) dari `fs.readFileSync` penuh menjadi streaming pembacaan EOCD + Central Directory + per-entry via `fs.readSync` (hemat RAM dari >1 GB menjadi ~15 MB agar tidak OOM di VPS), menaikkan `server.requestTimeout` menjadi `30 menit` (`index.ts`), serta menambahkan `xhr.withCredentials = true` dan pesan error HTTP `413/502/504` yang jelas di `uploadZipWithProgress()` (`api.ts`).
 - **2026-12-25 (Restore Full Backup ZIP & Progress Bar Upload/Download)**:
   - **Backend**: Menambahkan `closeDatabase()` & `getDbFilePath()` (`db.ts`), `uploadFullBackupZip` disk-storage hingga 2 GB (`helpers.ts`), `restoreFullBackupZipFromFile()` (`backup.ts`), serta endpoint `POST /api/backup/restore-full` (`settingsKnowledgeRoutes.ts`). Juga memperjelas pesan error bila file Full Backup (`bot.db`) salah diunggah ke `/api/backup/restore-config-zip`.

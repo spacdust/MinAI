@@ -30,7 +30,6 @@ export function SettingsBackupTab({
   const { toast } = useToast();
   const [includeMediaBackup, setIncludeMediaBackup] = useState(true);
   const [downloadingBackup, setDownloadingBackup] = useState(false);
-  const [downloadProgress, setDownloadProgress] = useState<{ pct: number; loaded: number; total: number } | null>(null);
   const [downloadingConfigBackup, setDownloadingConfigBackup] = useState(false);
   const [downloadingConfigZip, setDownloadingConfigZip] = useState(false);
   const [restoringConfig, setRestoringConfig] = useState(false);
@@ -257,57 +256,20 @@ export function SettingsBackupTab({
                     variant="outline"
                     className="w-full"
                     disabled={downloadingBackup}
-                    onClick={async () => {
+                    onClick={() => {
                       setDownloadingBackup(true);
-                      setDownloadProgress(null);
-                      try {
-                        const res = await fetch(
-                          `/api/backup/download?includeMedia=${String(includeMediaBackup)}`
-                        );
-                        if (!res.ok) throw new Error("Gagal mengunduh backup");
-                        const total = Number(res.headers.get("Content-Length") ?? 0);
-                        let blob: Blob;
-                        if (res.body) {
-                          const reader = res.body.getReader();
-                          const chunks: Uint8Array<ArrayBuffer>[] = [];
-                          let loaded = 0;
-                          while (true) {
-                            const { done, value } = await reader.read();
-                            if (done) break;
-                            if (value) {
-                              chunks.push(new Uint8Array(value));
-                              loaded += value.byteLength;
-                              const pct = total > 0 ? Math.min(100, Math.round((loaded / total) * 100)) : 0;
-                              setDownloadProgress({ pct, loaded, total });
-                            }
-                          }
-                          blob = new Blob(chunks, { type: "application/zip" });
-                        } else {
-                          blob = await res.blob();
-                        }
-                        const url = URL.createObjectURL(blob);
-                        const a = document.createElement("a");
-                        a.href = url;
-                        a.download = `minai-backup-${new Date().toISOString().slice(0, 10)}.zip`;
-                        document.body.appendChild(a);
-                        a.click();
-                        a.remove();
-                        URL.revokeObjectURL(url);
-                        toast({
-                          type: "success",
-                          title: "Backup berhasil diunduh",
-                          description: "Simpan file .zip di tempat aman.",
-                        });
-                      } catch (err) {
-                        toast({
-                          type: "error",
-                          title: "Gagal membuat backup",
-                          description: err instanceof Error ? err.message : undefined,
-                        });
-                      } finally {
-                        setDownloadingBackup(false);
-                        setDownloadProgress(null);
-                      }
+                      const a = document.createElement("a");
+                      a.href = `/api/backup/download?includeMedia=${String(includeMediaBackup)}`;
+                      a.download = `minai-backup-${new Date().toISOString().slice(0, 10)}.zip`;
+                      document.body.appendChild(a);
+                      a.click();
+                      a.remove();
+                      toast({
+                        type: "info",
+                        title: "Mengunduh Full Backup (.zip)",
+                        description: "Download berjalan langsung lewat browser (aman untuk file >1 GB).",
+                      });
+                      setTimeout(() => setDownloadingBackup(false), 2000);
                     }}
                   >
                     {downloadingBackup ? (
@@ -315,11 +277,7 @@ export function SettingsBackupTab({
                     ) : (
                       <Download className="h-4 w-4" />
                     )}
-                    {downloadingBackup
-                      ? downloadProgress && downloadProgress.total > 0
-                        ? `Mengunduh ${downloadProgress.pct}%`
-                        : "Menyiapkan ZIP..."
-                      : "Unduh Backup (.zip)"}
+                    {downloadingBackup ? "Menyiapkan ZIP..." : "Unduh Backup (.zip)"}
                   </Button>
 
                   <label className="inline-flex h-9 w-full cursor-pointer items-center justify-center gap-2 whitespace-nowrap rounded-md border border-input bg-background px-3 text-xs font-medium transition-colors hover:bg-accent">
@@ -346,26 +304,6 @@ export function SettingsBackupTab({
                     />
                   </label>
                 </div>
-
-                {downloadingBackup && downloadProgress && (
-                  <div className="space-y-1 rounded-md border border-border bg-secondary/20 p-2.5 text-[11px]">
-                    <div className="flex items-center justify-between text-muted-foreground">
-                      <span>Mengunduh arsip Full Backup...</span>
-                      <span className="font-mono font-semibold text-foreground">
-                        {formatBytes(downloadProgress.loaded)}
-                        {downloadProgress.total > 0 ? ` / ${formatBytes(downloadProgress.total)} (${downloadProgress.pct}%)` : ""}
-                      </span>
-                    </div>
-                    {downloadProgress.total > 0 && (
-                      <div className="h-1.5 w-full overflow-hidden rounded-full bg-muted">
-                        <div
-                          className="h-full rounded-full bg-primary transition-all duration-200"
-                          style={{ width: `${downloadProgress.pct}%` }}
-                        />
-                      </div>
-                    )}
-                  </div>
-                )}
               </CardContent>
             </Card>
 

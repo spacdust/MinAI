@@ -1025,5 +1025,31 @@ describe("MinAI HTTP API & Socket.IO Contract Suite", () => {
     assert.equal(bodyFull.ok, true);
     assert.ok(bodyFull.dbSizeBytes > 0);
     assert.equal(leadRepo.findById(seeded.id)?.phone, "6281999888777");
+
+    // 3. Chunked upload (/restore-full/chunk + /restore-full/commit) works for multi-part >1GB-ready flow
+    const half = Math.floor(buffer.length / 2);
+    const uploadId = "test-chunked-1234";
+    for (let i = 0; i < 2; i++) {
+      const slice = i === 0 ? buffer.subarray(0, half) : buffer.subarray(half);
+      const fd = new FormData();
+      fd.append("uploadId", uploadId);
+      fd.append("chunkIndex", String(i));
+      fd.append("totalChunks", "2");
+      fd.append("file", new Blob([slice], { type: "application/octet-stream" }), `part-${i}`);
+      const resChunk = await fetch(`${baseUrl}/api/backup/restore-full/chunk?accountId=1`, {
+        method: "POST",
+        body: fd,
+      });
+      assert.equal(resChunk.status, 200);
+    }
+    const resCommit = await fetch(`${baseUrl}/api/backup/restore-full/commit?accountId=1`, {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ uploadId }),
+    });
+    assert.equal(resCommit.status, 200);
+    const bodyCommit = await resCommit.json();
+    assert.equal(bodyCommit.ok, true);
+    assert.ok(bodyCommit.dbSizeBytes > 0);
   });
 });

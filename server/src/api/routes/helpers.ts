@@ -12,6 +12,11 @@ export const uploadBackupZip = multer({
   limits: { fileSize: 50 * 1024 * 1024 },
 });
 
+export const uploadBackupChunk = multer({
+  storage: multer.memoryStorage(),
+  limits: { fileSize: 15 * 1024 * 1024 },
+});
+
 export const uploadFullBackupZip = multer({
   storage: multer.diskStorage({
     destination: (_req, _file, cb) => cb(null, os.tmpdir()),
