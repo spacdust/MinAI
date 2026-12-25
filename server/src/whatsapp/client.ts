@@ -169,6 +169,15 @@ export async function fetchProfilePictureUrl(jid: string, accountId = 1): Promis
   }
 }
 
+function isWaAvatarUrlExpired(url: string | null | undefined): boolean {
+  if (!url) return false;
+  const match = url.match(/[?&]oe=([0-9a-fA-F]+)/);
+  if (!match) return false;
+  const expSec = Number.parseInt(match[1], 16);
+  if (!Number.isFinite(expSec)) return false;
+  return expSec * 1000 < Date.now();
+}
+
 export async function maybeRefreshLeadAvatar(
   accountId: number,
   lead: { id: number; avatar_url: string | null },
@@ -180,7 +189,8 @@ export async function maybeRefreshLeadAvatar(
 
   const key = `${accountId}:${lead.id}`;
   const now = Date.now();
-  const ttl = lead.avatar_url ? AVATAR_REFRESH_TTL_MS : AVATAR_MISSING_TTL_MS;
+  const needsRefresh = !lead.avatar_url || isWaAvatarUrlExpired(lead.avatar_url);
+  const ttl = needsRefresh ? AVATAR_MISSING_TTL_MS : AVATAR_REFRESH_TTL_MS;
   const lastChecked = avatarRefreshCooldown.get(key) ?? 0;
   if (now - lastChecked < ttl) return;
   avatarRefreshCooldown.set(key, now);
@@ -486,24 +496,15 @@ export async function startWhatsApp(
             }, 3000);
           });
 
-        // Backfill missing avatar_url for recent leads (up to 20 per connect)
+        // Backfill missing or expired avatar_url for recent leads (up to 20 per connect)
         void (async () => {
           const missing = leadRepo
             .listAll(100, accountId)
-            .filter((l) => !l.avatar_url)
+            .filter((l) => !l.avatar_url || isWaAvatarUrlExpired(l.avatar_url))
             .slice(0, 20);
           for (const l of missing) {
             if (rt.sock !== socket || rt.state.status !== "connected") break;
-            const url = await fetchProfilePictureUrl(normalizeDeviceJid(l.jid), accountId);
-            if (url) {
-              const withPic = leadRepo.updateAvatarUrl(l.id, url);
-              if (withPic && ioRef) {
-                ioRef.emit("lead:updated", {
-                  accountId,
-                  lead: { ...withPic, labels: labelRepo.getForLead(l.id) },
-                });
-              }
-            }
+            await maybeRefreshLeadAvatar(accountId, l, l.jid, ioRef);
           }
         })();
       }
