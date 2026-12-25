@@ -141,6 +141,9 @@ export function SettingsPage({ waState, onConnectWa, onLogoutWa }: SettingsPageP
   const [orderCompletionLabels, setOrderCompletionLabels] = useState(
     "Order Selesai, RO 1, RO 2, RO 3"
   );
+  const [inProgressOrderLabels, setInProgressOrderLabels] = useState(
+    "Order baru, Orderan baru"
+  );
   const [scannedModels, setScannedModels] = useState<string[]>([]);
   const [scanning, setScanning] = useState(false);
   const [scanError, setScanError] = useState<string | null>(null);
@@ -302,6 +305,9 @@ export function SettingsPage({ waState, onConnectWa, onLogoutWa }: SettingsPageP
       }
       if (settings.order_completion_labels !== undefined) {
         setOrderCompletionLabels(settings.order_completion_labels);
+      }
+      if (settings.in_progress_order_labels !== undefined) {
+        setInProgressOrderLabels(settings.in_progress_order_labels);
       }
       if (settings.auto_labeling_rules) {
         try {
@@ -466,6 +472,7 @@ export function SettingsPage({ waState, onConnectWa, onLogoutWa }: SettingsPageP
         standard_wa_labels:
           standardWaLabels.trim() || "Order baru, Order Selesai, CRM, RO 1, RO 2, RO 3",
         order_completion_labels: orderCompletionLabels.trim() || "Order Selesai, RO 1, RO 2, RO 3",
+        in_progress_order_labels: inProgressOrderLabels.trim() || "Order baru, Orderan baru",
         auto_labeling_rules: JSON.stringify(
           autoLabelRules
             .map((r) => ({
@@ -1365,6 +1372,18 @@ export function SettingsPage({ waState, onConnectWa, onLogoutWa }: SettingsPageP
                 <CardTitle>Label WA &amp; Penyelesaian Order</CardTitle>
               </CardHeader>
               <CardContent className="space-y-4">
+                <div className="space-y-1.5">
+                  <label className="text-sm font-medium">Label Order Dalam Proses (pisahkan dengan koma)</label>
+                  <Input
+                    value={inProgressOrderLabels}
+                    onChange={(e) => setInProgressOrderLabels(e.target.value)}
+                    placeholder="Order baru, Orderan baru"
+                  />
+                  <p className="text-xs text-muted-foreground">
+                    Daftar nama label WA yang dipakai untuk filter &ldquo;Order Diproses&rdquo; di Kotak Masuk.
+                  </p>
+                </div>
+
                 <div className="space-y-1.5">
                   <label className="text-sm font-medium">Label Penyelesaian Order (pisahkan dengan koma)</label>
                   <Input

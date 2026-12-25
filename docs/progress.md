@@ -53,6 +53,9 @@ Dokumen ini mencatat status pengerjaan aktual dari proyek **MinAI (Admin AI)**.
 ---
 
 ## Catatan Update
+- **2026-12-26 (Filter Kotak Masuk: `Belum Dibaca`, `Order Diproses`, `AI Nyala`, & `AI Dijeda`)**:
+  - Menambahkan filter **`Belum Dibaca`** (`unread`) dan **`Order Diproses`** (`order_in_progress`), serta memperjelas label **`AI`** → **`AI Nyala`** dan **`Dijeda`** → **`AI Dijeda`** di `InboxPage.tsx`.
+  - Menambahkan setting per-akun `in_progress_order_labels` (default `"Order baru, Orderan baru"`) di `server/src/database/db.ts` dan input pengaturannya di **Pengaturan → Auto-Labeling** (`SettingsPage.tsx`) agar setiap akun dapat menyesuaikan nama label order dalam proses.
 - **2026-12-26 (Status *"Sedang Mengetik..."* ke Pelanggan & Link Klik + Preview di Kotak Masuk)**:
   - **Backend**: Menambahkan setting `admin_typing_presence_enabled` (`DEFAULT_ACCOUNT_SETTINGS` di `db.ts`), `sendWhatsAppTypingPresence()` (`client.ts`), dan endpoint `POST /api/leads/:id/typing` (`leadsOrdersRoutes.ts`).
   - **Frontend**: Menambahkan `api.sendLeadTyping()` (`api.ts`), toggle on/off di **Pengaturan → Perilaku Bot** (`SettingsPage.tsx`), throttled outgoing typing presence + parser URL klik & kartu **Link Preview** di `renderMessageContent()` (`InboxPage.tsx`).

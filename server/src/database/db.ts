@@ -98,6 +98,7 @@ export const DEFAULT_ACCOUNT_SETTINGS: Record<string, string> = {
   auto_provision_standard_labels: "true",
   standard_wa_labels: "Order baru, Order Selesai, CRM, RO 1, RO 2, RO 3",
   order_completion_labels: "Order Selesai, RO 1, RO 2, RO 3",
+  in_progress_order_labels: "Order baru, Orderan baru",
   auto_crm_max_days_age: "35",
   send_cooldown_enabled: "true",
   send_cooldown_seconds: "3",

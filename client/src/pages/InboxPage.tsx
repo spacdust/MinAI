@@ -121,9 +121,11 @@ interface InboxPageProps {
 
 type InboxFilter =
   | "all"
+  | "unread"
   | "need_human"
   | "ai"
   | "paused"
+  | "order_in_progress"
   | "followup"
   | "crm"
   | "non_fb_ads"
@@ -246,6 +248,35 @@ export function InboxPage({
   const [labelFilterDropdownOpen, setLabelFilterDropdownOpen] = useState(false);
   const [serverFilteredLeads, setServerFilteredLeads] = useState<Lead[] | null>(null);
   const [visibleLeadCount, setVisibleLeadCount] = useState(60);
+  const [inProgressOrderLabelsRaw, setInProgressOrderLabelsRaw] = useState("Order baru, Orderan baru");
+
+  useEffect(() => {
+    let cancelled = false;
+    void api
+      .getSettings()
+      .then((res) => {
+        if (!cancelled && res?.settings?.in_progress_order_labels !== undefined) {
+          setInProgressOrderLabelsRaw(res.settings.in_progress_order_labels || "Order baru, Orderan baru");
+        }
+      })
+      .catch(() => {});
+    return () => {
+      cancelled = true;
+    };
+  }, []);
+
+  const inProgressOrderLabelSet = useMemo(() => {
+    const items = inProgressOrderLabelsRaw
+      .split(",")
+      .map((s) => s.replace(/[\u200e\u200f]/g, "").trim().toLowerCase())
+      .filter(Boolean);
+    return new Set(items.length > 0 ? items : ["order baru", "orderan baru"]);
+  }, [inProgressOrderLabelsRaw]);
+
+  const isLeadOrderInProgress = (lead: Lead): boolean =>
+    (lead.labels ?? []).some((lb) =>
+      inProgressOrderLabelSet.has(lb.name.replace(/[\u200e\u200f]/g, "").trim().toLowerCase())
+    );
   const [chatDrafts, setChatDrafts] = useState<Record<string, string>>(() => loadChatDrafts());
   const [replyText, setReplyTextState] = useState("");
   const setReplyText = (updater: string | ((prev: string) => string)) => {
@@ -598,11 +629,13 @@ export function InboxPage({
       } else if (filter !== "groups" && l.status === "WHITELIST") {
         return false;
       }
+      if (filter === "unread" && !l.is_unread) return false;
       if (filter === "need_human" && l.status !== "NEED_HUMAN") {
         return false;
       }
       if (filter === "ai" && l.is_paused) return false;
       if (filter === "paused" && !l.is_paused) return false;
+      if (filter === "order_in_progress" && !isLeadOrderInProgress(l)) return false;
       if (
         filter === "followup" &&
         (l.followup_step ?? 0) === 0 &&
@@ -640,7 +673,7 @@ export function InboxPage({
         a.last_message_at || a.created_at || ""
       );
     });
-  }, [mergedLeads, search, filter, statusFilter, labelFilterId, crmByLeadId, crmByPhone]);
+  }, [mergedLeads, search, filter, statusFilter, labelFilterId, crmByLeadId, crmByPhone, inProgressOrderLabelSet]);
 
   useEffect(() => {
     setVisibleLeadCount(60);
@@ -666,11 +699,15 @@ export function InboxPage({
         counts.whitelist = (counts.whitelist ?? 0) + 1;
         continue;
       }
+      counts.unread = (counts.unread ?? 0) + 1;
       if (l.status === "NEED_HUMAN") {
         counts.need_human = (counts.need_human ?? 0) + 1;
       }
       if (l.is_paused) {
         counts.paused = (counts.paused ?? 0) + 1;
+      }
+      if (isLeadOrderInProgress(l)) {
+        counts.order_in_progress = (counts.order_in_progress ?? 0) + 1;
       }
       if (isLeadInCrm(l)) {
         counts.crm = (counts.crm ?? 0) + 1;
@@ -2169,9 +2206,11 @@ export function InboxPage({
             {(
               [
                 { id: "all", label: "Pelanggan" },
+                { id: "unread", label: "Belum Dibaca" },
                 { id: "need_human", label: "Ke Admin" },
-                { id: "ai", label: "AI" },
-                { id: "paused", label: "Dijeda" },
+                { id: "ai", label: "AI Nyala" },
+                { id: "paused", label: "AI Dijeda" },
+                { id: "order_in_progress", label: "Order Diproses" },
                 { id: "followup", label: "Follow-Up" },
                 { id: "crm", label: "CRM" },
                 { id: "non_fb_ads", label: "Non FB Ads" },
