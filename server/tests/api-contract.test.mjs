@@ -1102,4 +1102,73 @@ describe("MinAI HTTP API & Socket.IO Contract Suite", () => {
     assert.equal(cfgBody.overview.config.emergencyThresholdPercent, 80);
     assert.equal(cfgBody.overview.config.maxIncomingMediaMb, 15);
   });
+
+  it("POST /api/leads/:id/forward-messages validates payload, enforces account isolation, and forwards messages", async () => {
+    const srcLead = leadRepo.upsertFromIncoming({
+      accountId: 1,
+      jid: "628111555001@s.whatsapp.net",
+      phone: "628111555001",
+      pushName: "Src Lead",
+    });
+    const dstLead = leadRepo.upsertFromIncoming({
+      accountId: 1,
+      jid: "628111555002@s.whatsapp.net",
+      phone: "628111555002",
+      pushName: "Dst Lead",
+    });
+    const foreignLead = leadRepo.upsertFromIncoming({
+      accountId: 2,
+      jid: "628111555003@s.whatsapp.net",
+      phone: "628111555003",
+      pushName: "Foreign Lead",
+    });
+
+    const msg = messageRepo.create({
+      accountId: 1,
+      leadId: srcLead.id,
+      direction: "inbound",
+      senderType: "customer",
+      messageType: "text",
+      content: "Halo, ini pesan untuk diteruskan",
+    });
+
+    const resEmpty = await fetch(`${baseUrl}/api/leads/${srcLead.id}/forward-messages`, {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ messageIds: [], targetLeadIds: [] }),
+    });
+    assert.equal(resEmpty.status, 400);
+
+    const resForeign = await fetch(`${baseUrl}/api/leads/${srcLead.id}/forward-messages`, {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ messageIds: [msg.id], targetLeadIds: [foreignLead.id] }),
+    });
+    assert.equal(resForeign.status, 404);
+
+    // Stub outbound transport to verify forwarding without live WA socket
+    const { setOutboundTestTransport } = await import("../dist/whatsapp/client.js");
+    const sent = [];
+    setOutboundTestTransport(async (event) => {
+      sent.push(event);
+      return `fwd-${sent.length}`;
+    });
+    try {
+      const resOk = await fetch(`${baseUrl}/api/leads/${srcLead.id}/forward-messages`, {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ messageIds: [msg.id], targetLeadIds: [dstLead.id] }),
+      });
+      assert.equal(resOk.status, 200);
+      const bodyOk = await resOk.json();
+      assert.equal(bodyOk.ok, true);
+      assert.equal(bodyOk.forwardedCount, 1);
+      assert.equal(bodyOk.targetCount, 1);
+      assert.equal(sent.length, 1);
+      assert.equal(sent[0].jid, dstLead.jid);
+      assert.equal(sent[0].text, "Halo, ini pesan untuk diteruskan");
+    } finally {
+      setOutboundTestTransport(null);
+    }
+  });
 });

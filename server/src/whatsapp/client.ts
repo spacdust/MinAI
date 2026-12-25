@@ -1259,6 +1259,96 @@ export async function sendWhatsAppImage(
   return msgId;
 }
 
+export async function sendWhatsAppVideo(
+  jid: string,
+  videoBuffer: Buffer,
+  mimeType: string,
+  caption?: string,
+  accountId = 1,
+  quoted?: QuotedMessageRef,
+  guardContext?: OutboundGuardContext
+): Promise<string | null> {
+  assertOutboundAutomationAllowed(accountId, jid, guardContext);
+
+  if (outboundTestTransport) {
+    const msgId = await outboundTestTransport({
+      kind: "image",
+      accountId,
+      jid,
+      text: caption?.trim() || undefined,
+      channel: guardContext?.channel,
+      leadId: guardContext?.leadId,
+      crmContactId: guardContext?.crmContactId,
+    });
+    markSentByBot(msgId, accountId);
+    return msgId;
+  }
+
+  const rt = getRuntime(accountId);
+  if (!rt.sock || rt.state.status !== "connected") {
+    throw new Error("WhatsApp belum terhubung");
+  }
+
+  const sendOpts = buildBotSendOptions(rt.sock, accountId, jid, quoted);
+  const sent = await rt.sock.sendMessage(
+    jid,
+    {
+      video: videoBuffer,
+      mimetype: mimeType || "video/mp4",
+      caption: caption?.trim() || undefined,
+    },
+    sendOpts
+  );
+  const msgId = sent?.key?.id ?? sendOpts.messageId;
+  markSentByBot(msgId, accountId);
+  return msgId;
+}
+
+export async function sendWhatsAppAudio(
+  jid: string,
+  audioBuffer: Buffer,
+  mimeType: string,
+  ptt = true,
+  accountId = 1,
+  quoted?: QuotedMessageRef,
+  guardContext?: OutboundGuardContext
+): Promise<string | null> {
+  assertOutboundAutomationAllowed(accountId, jid, guardContext);
+
+  if (outboundTestTransport) {
+    const msgId = await outboundTestTransport({
+      kind: "text",
+      accountId,
+      jid,
+      text: "[Voice Note]",
+      channel: guardContext?.channel,
+      leadId: guardContext?.leadId,
+      crmContactId: guardContext?.crmContactId,
+    });
+    markSentByBot(msgId, accountId);
+    return msgId;
+  }
+
+  const rt = getRuntime(accountId);
+  if (!rt.sock || rt.state.status !== "connected") {
+    throw new Error("WhatsApp belum terhubung");
+  }
+
+  const sendOpts = buildBotSendOptions(rt.sock, accountId, jid, quoted);
+  const sent = await rt.sock.sendMessage(
+    jid,
+    {
+      audio: audioBuffer,
+      mimetype: mimeType || "audio/ogg; codecs=opus",
+      ptt,
+    },
+    sendOpts
+  );
+  const msgId = sent?.key?.id ?? sendOpts.messageId;
+  markSentByBot(msgId, accountId);
+  return msgId;
+}
+
 export async function sendWhatsAppDocument(
   jid: string,
   fileBuffer: Buffer,

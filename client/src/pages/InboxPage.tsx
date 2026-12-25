@@ -7,6 +7,7 @@ import {
   Bot,
   Check,
   CheckCheck,
+  CheckSquare,
   ChevronDown,
   ChevronUp,
   Download,
@@ -16,6 +17,7 @@ import {
   Loader2,
   MailOpen,
   MessageSquare,
+  Mic,
   MoreVertical,
   Paperclip,
   Pause,
@@ -44,6 +46,7 @@ import {
   Zap,
 } from "lucide-react";
 import { EmojiPickerPopover } from "@/components/inbox/EmojiPickerPopover";
+import { ForwardMessagesModal } from "@/components/inbox/ForwardMessagesModal";
 import { InboxModals } from "@/components/inbox/InboxModals";
 import {
   QuickRepliesManagerModal,
@@ -75,6 +78,29 @@ import {
   SENDER_LABELS,
 } from "@/utils/labels";
 import type { CrmContact, Lead, LeadStatus, Message, WaLabel } from "@/types";
+
+const CHAT_DRAFTS_STORAGE_KEY = "minai_chat_drafts_v1";
+
+function loadChatDrafts(): Record<string, string> {
+  if (typeof window === "undefined") return {};
+  try {
+    const raw = window.localStorage.getItem(CHAT_DRAFTS_STORAGE_KEY);
+    if (!raw) return {};
+    const parsed = JSON.parse(raw) as unknown;
+    return parsed && typeof parsed === "object" ? (parsed as Record<string, string>) : {};
+  } catch {
+    return {};
+  }
+}
+
+function persistChatDrafts(next: Record<string, string>): void {
+  if (typeof window === "undefined") return;
+  try {
+    window.localStorage.setItem(CHAT_DRAFTS_STORAGE_KEY, JSON.stringify(next));
+  } catch {
+    // ignore storage quota errors
+  }
+}
 
 interface InboxPageProps {
   leads: Lead[];
@@ -193,6 +219,20 @@ export function InboxPage({
     setInChatMatchIdx(0);
     setDraftingAi(false);
     draftingLeadIdRef.current = null;
+    setSelectMode(false);
+    setSelectedMsgIds(new Set());
+    setPendingVideoFile(null);
+    setPendingVideoPreview((prev) => {
+      if (prev) URL.revokeObjectURL(prev);
+      return null;
+    });
+    setVideoCaption("");
+    if (selectedLeadId) {
+      const saved = loadChatDrafts()[String(selectedLeadId)] ?? "";
+      setReplyTextState(saved);
+    } else {
+      setReplyTextState("");
+    }
   }, [selectedLeadId]);
   const [statusFilter, setStatusFilter] = useState<LeadStatus | "ALL">("ALL");
   const [statusFilterDropdownOpen, setStatusFilterDropdownOpen] = useState(false);
@@ -200,7 +240,36 @@ export function InboxPage({
   const [labelFilterDropdownOpen, setLabelFilterDropdownOpen] = useState(false);
   const [serverFilteredLeads, setServerFilteredLeads] = useState<Lead[] | null>(null);
   const [visibleLeadCount, setVisibleLeadCount] = useState(60);
-  const [replyText, setReplyText] = useState("");
+  const [chatDrafts, setChatDrafts] = useState<Record<string, string>>(() => loadChatDrafts());
+  const [replyText, setReplyTextState] = useState("");
+  const setReplyText = (updater: string | ((prev: string) => string)) => {
+    setReplyTextState((prev) => {
+      const next = typeof updater === "function" ? updater(prev) : updater;
+      if (selectedLeadId) {
+        setChatDrafts((prevDrafts) => {
+          const key = String(selectedLeadId);
+          const copy = { ...prevDrafts };
+          if (next.trim()) copy[key] = next;
+          else delete copy[key];
+          persistChatDrafts(copy);
+          return copy;
+        });
+      }
+      return next;
+    });
+  };
+  const [pendingVideoFile, setPendingVideoFile] = useState<File | null>(null);
+  const [pendingVideoPreview, setPendingVideoPreview] = useState<string | null>(null);
+  const [videoCaption, setVideoCaption] = useState("");
+  const [recordingVoice, setRecordingVoice] = useState(false);
+  const [recordingSeconds, setRecordingSeconds] = useState(0);
+  const mediaRecorderRef = useRef<MediaRecorder | null>(null);
+  const voiceChunksRef = useRef<Blob[]>([]);
+  const voiceCancelledRef = useRef(false);
+  const [selectMode, setSelectMode] = useState(false);
+  const [selectedMsgIds, setSelectedMsgIds] = useState<Set<number>>(new Set());
+  const [forwardModalOpen, setForwardModalOpen] = useState(false);
+  const [forwardingMessages, setForwardingMessages] = useState(false);
   const [replyToMessage, setReplyToMessage] = useState<Message | null>(null);
   const replyInputRef = useRef<HTMLTextAreaElement | null>(null);
   const messageElsRef = useRef<Map<number, HTMLDivElement>>(new Map());
@@ -1450,6 +1519,185 @@ export function InboxPage({
     }
   };
 
+  useEffect(() => {
+    if (!recordingVoice) {
+      setRecordingSeconds(0);
+      return;
+    }
+    const timer = window.setInterval(() => setRecordingSeconds((s) => s + 1), 1000);
+    return () => window.clearInterval(timer);
+  }, [recordingVoice]);
+
+  const handleSelectVideoFile = (file: File | null | undefined) => {
+    if (!file) return;
+    setPendingVideoPreview((prev) => {
+      if (prev) URL.revokeObjectURL(prev);
+      return URL.createObjectURL(file);
+    });
+    setPendingVideoFile(file);
+    setVideoCaption(replyText);
+  };
+
+  const clearPendingVideo = () => {
+    setPendingVideoFile(null);
+    setPendingVideoPreview((prev) => {
+      if (prev) URL.revokeObjectURL(prev);
+      return null;
+    });
+    setVideoCaption("");
+  };
+
+  const handleSelectAnyDroppedFile = (file: File | null | undefined) => {
+    if (!file) return;
+    if (file.type.startsWith("image/")) {
+      handleSelectImageFile(file);
+    } else if (file.type.startsWith("video/")) {
+      handleSelectVideoFile(file);
+    } else {
+      setPendingDocFile(file);
+      setDocCaption(replyText);
+    }
+  };
+
+  const handleSendVideo = async (e: React.FormEvent) => {
+    e.preventDefault();
+    if (!selectedLead || !pendingVideoFile || sending) return;
+    setSending(true);
+    try {
+      const res = await api.sendLeadVideo(
+        selectedLead.id,
+        pendingVideoFile,
+        videoCaption.trim(),
+        replyToMessage?.id ?? null
+      );
+      clearPendingVideo();
+      setReplyText("");
+      setReplyToMessage(null);
+      onLeadUpdated(res.lead);
+      setMessages((prev) =>
+        prev.some((m) => m.id === res.message.id) ? prev : [...prev, res.message]
+      );
+    } catch (err) {
+      toast({
+        type: "error",
+        title: "Gagal mengirim video",
+        description: err instanceof Error ? err.message : undefined,
+      });
+    } finally {
+      setSending(false);
+    }
+  };
+
+  const startVoiceRecording = async () => {
+    if (!selectedLead || recordingVoice || sending) return;
+    if (!navigator.mediaDevices?.getUserMedia || typeof MediaRecorder === "undefined") {
+      toast({
+        type: "error",
+        title: "Browser tidak mendukung rekam suara",
+        description: "Gunakan Chrome/Edge terbaru atau pastikan akses mikrofon diizinkan.",
+      });
+      return;
+    }
+    try {
+      const stream = await navigator.mediaDevices.getUserMedia({ audio: true });
+      const preferredMime = MediaRecorder.isTypeSupported("audio/ogg; codecs=opus")
+        ? "audio/ogg; codecs=opus"
+        : MediaRecorder.isTypeSupported("audio/webm; codecs=opus")
+          ? "audio/webm; codecs=opus"
+          : "";
+      const recorder = preferredMime
+        ? new MediaRecorder(stream, { mimeType: preferredMime })
+        : new MediaRecorder(stream);
+
+      voiceChunksRef.current = [];
+      voiceCancelledRef.current = false;
+      recorder.ondataavailable = (ev) => {
+        if (ev.data && ev.data.size > 0) voiceChunksRef.current.push(ev.data);
+      };
+      recorder.onstop = async () => {
+        stream.getTracks().forEach((t) => t.stop());
+        setRecordingVoice(false);
+        if (voiceCancelledRef.current) return;
+        const mimeType = recorder.mimeType || preferredMime || "audio/ogg";
+        const ext = mimeType.includes("ogg") ? "ogg" : mimeType.includes("mp4") ? "m4a" : "webm";
+        const blob = new Blob(voiceChunksRef.current, { type: mimeType });
+        if (blob.size === 0 || !selectedLead) return;
+        const file = new File([blob], `voice-note-${Date.now()}.${ext}`, { type: mimeType });
+        setSending(true);
+        try {
+          const res = await api.sendLeadAudio(
+            selectedLead.id,
+            file,
+            replyToMessage?.id ?? null,
+            true
+          );
+          setReplyToMessage(null);
+          onLeadUpdated(res.lead);
+          setMessages((prev) =>
+            prev.some((m) => m.id === res.message.id) ? prev : [...prev, res.message]
+          );
+        } catch (err) {
+          toast({
+            type: "error",
+            title: "Gagal mengirim voice note",
+            description: err instanceof Error ? err.message : undefined,
+          });
+        } finally {
+          setSending(false);
+        }
+      };
+
+      mediaRecorderRef.current = recorder;
+      recorder.start();
+      setRecordingVoice(true);
+    } catch (err) {
+      toast({
+        type: "error",
+        title: "Izin mikrofon ditolak",
+        description: err instanceof Error ? err.message : "Izinkan akses mikrofon di browser.",
+      });
+    }
+  };
+
+  const stopAndSendVoice = () => {
+    voiceCancelledRef.current = false;
+    mediaRecorderRef.current?.stop();
+  };
+
+  const cancelVoiceRecording = () => {
+    voiceCancelledRef.current = true;
+    mediaRecorderRef.current?.stop();
+    setRecordingVoice(false);
+  };
+
+  const handleForwardSelectedMessages = async (targetLeadIds: number[]) => {
+    if (!selectedLead || selectedMsgIds.size === 0 || targetLeadIds.length === 0) return;
+    setForwardingMessages(true);
+    try {
+      const res = await api.forwardLeadMessages(
+        selectedLead.id,
+        Array.from(selectedMsgIds),
+        targetLeadIds
+      );
+      toast({
+        type: "success",
+        title: "Pesan diteruskan",
+        description: `${res.forwardedCount} pesan diteruskan ke ${res.targetCount} chat.`,
+      });
+      setForwardModalOpen(false);
+      setSelectMode(false);
+      setSelectedMsgIds(new Set());
+    } catch (err) {
+      toast({
+        type: "error",
+        title: "Gagal meneruskan pesan",
+        description: err instanceof Error ? err.message : undefined,
+      });
+    } finally {
+      setForwardingMessages(false);
+    }
+  };
+
   const handleGenerateAiDraft = async () => {
     if (!selectedLead || draftingAi || sending) return;
     const targetLeadId = selectedLead.id;
@@ -1633,7 +1881,14 @@ export function InboxPage({
                   isUnread ? "font-medium text-foreground" : "text-muted-foreground"
                 )}
               >
-                {lead.last_message_preview || "Belum ada pesan"}
+                {chatDrafts[String(lead.id)] ? (
+                  <>
+                    <span className="font-semibold text-emerald-500">Draft: </span>
+                    {chatDrafts[String(lead.id)]}
+                  </>
+                ) : (
+                  lead.last_message_preview || "Belum ada pesan"
+                )}
               </p>
               <div className="mt-1.5 flex items-center justify-between gap-2 text-[10px]">
                 <div className="flex min-w-0 items-center gap-1 overflow-hidden">
@@ -2135,14 +2390,14 @@ export function InboxPage({
           setIsDragging(false);
           if (!selectedLead) return;
           const file = e.dataTransfer.files?.[0];
-          handleSelectImageFile(file);
+          handleSelectAnyDroppedFile(file);
         }}
       >
         {isDragging && selectedLead && (
           <div className="pointer-events-none absolute inset-0 z-40 flex flex-col items-center justify-center gap-2 border-2 border-dashed border-primary bg-primary/10 backdrop-blur-[2px]">
             <ImagePlus className="h-10 w-10 text-primary" />
             <p className="text-sm font-semibold text-primary">
-              Lepas gambar di sini untuk mengirim ke chat
+              Lepas foto, video, atau dokumen di sini untuk mengirim
             </p>
           </div>
         )}
@@ -2930,6 +3185,17 @@ export function InboxPage({
                           <Reply className="h-3 w-3" />
                         </button>
                       )}
+                      <button
+                        type="button"
+                        title="Pilih / Teruskan pesan"
+                        onClick={() => {
+                          setSelectMode(true);
+                          setSelectedMsgIds(new Set([m.id]));
+                        }}
+                        className="inline-flex h-6 w-6 items-center justify-center rounded-md text-muted-foreground hover:bg-accent hover:text-foreground"
+                      >
+                        <Forward className="h-3 w-3" />
+                      </button>
                       {canEditMsg && (
                         <button
                           type="button"
@@ -2956,9 +3222,36 @@ export function InboxPage({
                   <div key={m.id} className="space-y-2">
                     {dateDividerEl}
                     <div
-                      className={cn("group flex items-end gap-1.5", isCustomer ? "justify-start" : "justify-end")}
+                      onClick={() => {
+                        if (!selectMode) return;
+                        setSelectedMsgIds((prev) => {
+                          const next = new Set(prev);
+                          if (next.has(m.id)) next.delete(m.id);
+                          else next.add(m.id);
+                          return next;
+                        });
+                      }}
+                      className={cn(
+                        "group flex items-end gap-1.5",
+                        isCustomer ? "justify-start" : "justify-end",
+                        selectMode && "cursor-pointer rounded-lg px-1 py-0.5 hover:bg-accent/30"
+                      )}
                     >
-                      {!isCustomer && actionButtons}
+                      {selectMode && (
+                        <div className="mb-2 flex shrink-0 items-center">
+                          <div
+                            className={cn(
+                              "flex h-4 w-4 items-center justify-center rounded border",
+                              selectedMsgIds.has(m.id)
+                                ? "border-primary bg-primary text-primary-foreground"
+                                : "border-muted-foreground/50 bg-background"
+                            )}
+                          >
+                            {selectedMsgIds.has(m.id) && <Check className="h-3 w-3" />}
+                          </div>
+                        </div>
+                      )}
+                      {!isCustomer && !selectMode && actionButtons}
                     <div
                       ref={(el) => {
                         if (el) messageElsRef.current.set(m.id, el);
@@ -3242,7 +3535,7 @@ export function InboxPage({
                         </>
                       )}
                     </div>
-                    {isCustomer && actionButtons}
+                    {isCustomer && !selectMode && actionButtons}
                     </div>
                     {reactingMsgId === m.id && (
                       <div
@@ -3453,6 +3746,42 @@ export function InboxPage({
               </form>
             )}
 
+            {pendingVideoPreview && (
+              <form
+                onSubmit={handleSendVideo}
+                className="flex flex-wrap items-center gap-3 border-t border-border bg-card/95 p-3"
+              >
+                <video
+                  src={pendingVideoPreview}
+                  controls
+                  className="h-16 w-24 shrink-0 rounded-lg border border-border object-cover"
+                />
+                <Input
+                  value={videoCaption}
+                  onChange={(e) => setVideoCaption(e.target.value)}
+                  placeholder="Tambah keterangan video (opsional)..."
+                  disabled={sending}
+                  className="min-w-[180px] flex-1"
+                  autoFocus
+                />
+                <div className="flex items-center gap-2">
+                  <Button
+                    type="button"
+                    size="sm"
+                    variant="outline"
+                    onClick={clearPendingVideo}
+                    disabled={sending}
+                  >
+                    Batal
+                  </Button>
+                  <Button type="submit" size="sm" disabled={sending}>
+                    <Send className="h-3.5 w-3.5" />
+                    {sending ? "Mengirim..." : "Kirim Video"}
+                  </Button>
+                </div>
+              </form>
+            )}
+
             {pendingDocFile && (
               <form
                 onSubmit={handleSendDocument}
@@ -3491,6 +3820,65 @@ export function InboxPage({
               </form>
             )}
 
+            {selectMode ? (
+              <div className="relative z-30 flex items-center justify-between gap-3 border-t border-border bg-card px-4 py-3">
+                <div className="flex items-center gap-2 text-xs font-medium">
+                  <CheckSquare className="h-4 w-4 text-primary" />
+                  <span>{selectedMsgIds.size} pesan dipilih</span>
+                </div>
+                <div className="flex items-center gap-2">
+                  <Button
+                    type="button"
+                    size="sm"
+                    variant="outline"
+                    onClick={() => {
+                      setSelectMode(false);
+                      setSelectedMsgIds(new Set());
+                    }}
+                  >
+                    Batal
+                  </Button>
+                  <Button
+                    type="button"
+                    size="sm"
+                    disabled={selectedMsgIds.size === 0}
+                    onClick={() => setForwardModalOpen(true)}
+                  >
+                    <Forward className="h-3.5 w-3.5" />
+                    Teruskan ke...
+                  </Button>
+                </div>
+              </div>
+            ) : recordingVoice ? (
+              <div className="relative z-30 flex items-center justify-between gap-3 border-t border-border bg-card px-4 py-3">
+                <div className="flex items-center gap-2.5 text-xs font-medium">
+                  <span className="h-2.5 w-2.5 animate-pulse rounded-full bg-destructive" />
+                  <span>
+                    Merekam Voice Note... {Math.floor(recordingSeconds / 60)}:
+                    {String(recordingSeconds % 60).padStart(2, "0")}
+                  </span>
+                </div>
+                <div className="flex items-center gap-2">
+                  <Button
+                    type="button"
+                    size="sm"
+                    variant="outline"
+                    onClick={cancelVoiceRecording}
+                  >
+                    <Trash2 className="h-3.5 w-3.5" />
+                    Batal
+                  </Button>
+                  <Button
+                    type="button"
+                    size="sm"
+                    onClick={stopAndSendVoice}
+                  >
+                    <Send className="h-3.5 w-3.5" />
+                    Kirim Voice Note
+                  </Button>
+                </div>
+              </div>
+            ) : (
             <form
               onSubmit={handleSendReply}
               className="relative z-30 flex items-end gap-1.5 border-t border-border bg-card p-2.5 sm:gap-2 sm:p-3"
@@ -3509,10 +3897,10 @@ export function InboxPage({
               <input
                 ref={fileInputRef}
                 type="file"
-                accept="image/*"
+                accept="image/*,video/*"
                 className="hidden"
                 onChange={(e) => {
-                  handleSelectImageFile(e.target.files?.[0]);
+                  handleSelectAnyDroppedFile(e.target.files?.[0]);
                   e.target.value = "";
                 }}
               />
@@ -3676,11 +4064,26 @@ export function InboxPage({
                 disabled={draftingAi}
                 className="max-h-32 min-h-[38px] min-w-0 flex-1 resize-none rounded-md border border-input bg-background px-3 py-2 text-sm leading-snug outline-none placeholder:text-muted-foreground focus-visible:ring-1 focus-visible:ring-ring disabled:opacity-50"
               />
-              <Button type="submit" className="shrink-0" disabled={draftingAi || !replyText.trim()}>
-                <Send className="h-4 w-4" />
-                Kirim
-              </Button>
+              {replyText.trim() ? (
+                <Button type="submit" className="shrink-0" disabled={draftingAi || !replyText.trim()}>
+                  <Send className="h-4 w-4" />
+                  Kirim
+                </Button>
+              ) : (
+                <Button
+                  type="button"
+                  variant="outline"
+                  size="icon"
+                  className="shrink-0"
+                  title="Rekam & kirim Voice Note"
+                  disabled={sending || draftingAi}
+                  onClick={() => void startVoiceRecording()}
+                >
+                  <Mic className="h-4 w-4 text-primary" />
+                </Button>
+              )}
             </form>
+            )}
           </>
         )}
       </div>
@@ -3701,6 +4104,16 @@ export function InboxPage({
           setConfirmResumeAi(false);
           await handleTogglePause();
         }}
+      />
+
+      <ForwardMessagesModal
+        open={forwardModalOpen}
+        messageCount={selectedMsgIds.size}
+        leads={leads}
+        currentLeadId={selectedLead?.id}
+        loading={forwardingMessages}
+        onCancel={() => setForwardModalOpen(false)}
+        onConfirm={handleForwardSelectedMessages}
       />
 
       <ForwardCourierGroupModal

@@ -615,6 +615,58 @@ export const api = {
     }
     return data;
   },
+  sendLeadVideo: async (
+    leadId: number,
+    file: File,
+    caption = "",
+    replyToMessageId?: number | null
+  ) => {
+    const formData = new FormData();
+    formData.append("file", file);
+    formData.append("caption", caption);
+    if (replyToMessageId) {
+      formData.append("replyToMessageId", String(replyToMessageId));
+    }
+    const res = await fetch(`/api/leads/${leadId}/send-video`, {
+      method: "POST",
+      body: formData,
+    });
+    const data = (await res.json()) as { ok: boolean; message: Message; lead: Lead; error?: string };
+    if (!res.ok) {
+      throw new Error(data.error ?? `Request failed (${res.status})`);
+    }
+    return data;
+  },
+  sendLeadAudio: async (
+    leadId: number,
+    file: File,
+    replyToMessageId?: number | null,
+    ptt = true
+  ) => {
+    const formData = new FormData();
+    formData.append("file", file);
+    formData.append("ptt", String(ptt));
+    if (replyToMessageId) {
+      formData.append("replyToMessageId", String(replyToMessageId));
+    }
+    const res = await fetch(`/api/leads/${leadId}/send-audio`, {
+      method: "POST",
+      body: formData,
+    });
+    const data = (await res.json()) as { ok: boolean; message: Message; lead: Lead; error?: string };
+    if (!res.ok) {
+      throw new Error(data.error ?? `Request failed (${res.status})`);
+    }
+    return data;
+  },
+  forwardLeadMessages: (leadId: number, messageIds: number[], targetLeadIds: number[]) =>
+    requestJson<{ ok: boolean; forwardedCount: number; targetCount: number }>(
+      `/api/leads/${leadId}/forward-messages`,
+      {
+        method: "POST",
+        body: JSON.stringify({ messageIds, targetLeadIds }),
+      }
+    ),
 
   getOrders: (params?: {
     search?: string;

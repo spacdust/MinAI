@@ -1,3 +1,5 @@
+import fs from "node:fs";
+import path from "node:path";
 import type { Router } from "express";
 import type { Server as SocketIOServer } from "socket.io";
 import { getDb } from "../../database/db.js";
@@ -11,10 +13,12 @@ import {
   editWhatsAppText,
   getWaState,
   resyncWaLabels,
+  sendWhatsAppAudio,
   sendWhatsAppDocument,
   sendWhatsAppImage,
   sendWhatsAppReaction,
   sendWhatsAppText,
+  sendWhatsAppVideo,
   syncAssignChatLabel,
   syncCreateOrUpdateWaLabel,
   syncDeleteWaLabel,
@@ -36,7 +40,7 @@ import {
 } from "../../whatsapp/courierGroup.js";
 import { syncManualOrderAndNameFromText } from "../../whatsapp/manualOrderParser.js";
 import { generateInboxReplyDraft } from "../../llm/deepseek.js";
-import { saveOutgoingMediaBuffer } from "../../whatsapp/media.js";
+import { getMediaDir, saveOutgoingMediaBuffer } from "../../whatsapp/media.js";
 import { parseAccountId, uploadImage } from "./helpers.js";
 
 export function registerLeadsOrdersRoutes(apiRouter: Router, io: SocketIOServer): void {
@@ -1409,6 +1413,312 @@ export function registerLeadsOrdersRoutes(apiRouter: Router, io: SocketIOServer)
     } catch (err) {
       res.status(500).json({
         error: err instanceof Error ? err.message : "Gagal mengirim dokumen WhatsApp",
+      });
+    }
+  });
+
+  apiRouter.post("/leads/:id/send-video", uploadImage.single("file"), async (req, res) => {
+    const leadId = Number(req.params.id);
+    const lead = leadRepo.findById(leadId);
+    if (!lead) {
+      res.status(404).json({ error: "Prospek tidak ditemukan" });
+      return;
+    }
+
+    const file = req.file;
+    if (!file || !file.mimetype.startsWith("video/")) {
+      res.status(400).json({ error: "File video wajib dilampirkan" });
+      return;
+    }
+
+    const caption = typeof req.body?.caption === "string" ? req.body.caption.trim() : "";
+    const accountId = lead.account_id ?? 1;
+    const customerLabel = lead.custom_name || lead.push_name || lead.phone;
+    const quotedTarget = resolveQuotedTarget(lead.id, customerLabel, req.body?.replyToMessageId);
+
+    try {
+      const waMessageId = await sendWhatsAppVideo(
+        lead.jid,
+        file.buffer,
+        file.mimetype,
+        caption,
+        accountId,
+        quotedTarget
+          ? {
+              waMessageId: quotedTarget.waMessageId,
+              fromMe: quotedTarget.fromMe,
+              content: quotedTarget.content,
+            }
+          : undefined,
+        { channel: "manual_admin", leadId: lead.id }
+      );
+      const mediaUrl = saveOutgoingMediaBuffer(file.buffer, file.mimetype, file.originalname);
+      const savedMsg = messageRepo.create({
+        accountId,
+        leadId: lead.id,
+        waMessageId,
+        senderType: "admin",
+        messageType: "video",
+        content: caption || "🎥 Video",
+        mediaUrl,
+        mediaMime: file.mimetype,
+        mediaName: file.originalname,
+        quotedWaMessageId: quotedTarget?.waMessageId ?? null,
+        quotedSender: quotedTarget?.quotedSender ?? null,
+        quotedContent: quotedTarget?.content ?? null,
+      });
+
+      const pauseMinutes = settingsRepo.getAutoPauseMinutes(accountId);
+      leadRepo.setUnread(lead.id, false);
+      let updatedLead = leadRepo.setPaused(lead.id, true, pauseMinutes) ?? lead;
+      if (caption) {
+        updatedLead = await syncManualOrderAndNameFromText({
+          accountId,
+          lead: updatedLead,
+          text: caption,
+          actor: "admin",
+          io,
+          detectOrder: true,
+        });
+      }
+
+      const leadWithLabels = { ...updatedLead, labels: labelRepo.getForLead(updatedLead.id) };
+      io.emit("chat:message", { accountId, leadId: lead.id, message: savedMsg });
+      io.emit("lead:updated", { accountId, lead: leadWithLabels });
+      logActivity({
+        accountId,
+        actor: "admin",
+        category: "chat",
+        action: "send_manual_video",
+        summary: `Admin mengirim video ke ${customerLabel}`,
+        target: lead.phone,
+        detail: caption ? caption.slice(0, 120) : file.originalname,
+      });
+
+      res.json({ ok: true, message: savedMsg, lead: leadWithLabels });
+    } catch (err) {
+      res.status(500).json({
+        error: err instanceof Error ? err.message : "Gagal mengirim video WhatsApp",
+      });
+    }
+  });
+
+  apiRouter.post("/leads/:id/send-audio", uploadImage.single("file"), async (req, res) => {
+    const leadId = Number(req.params.id);
+    const lead = leadRepo.findById(leadId);
+    if (!lead) {
+      res.status(404).json({ error: "Prospek tidak ditemukan" });
+      return;
+    }
+
+    const file = req.file;
+    if (!file || !file.mimetype.startsWith("audio/")) {
+      res.status(400).json({ error: "File audio / voice note wajib dilampirkan" });
+      return;
+    }
+
+    const accountId = lead.account_id ?? 1;
+    const customerLabel = lead.custom_name || lead.push_name || lead.phone;
+    const quotedTarget = resolveQuotedTarget(lead.id, customerLabel, req.body?.replyToMessageId);
+    const ptt = String(req.body?.ptt ?? "true") !== "false";
+
+    try {
+      const waMessageId = await sendWhatsAppAudio(
+        lead.jid,
+        file.buffer,
+        file.mimetype,
+        ptt,
+        accountId,
+        quotedTarget
+          ? {
+              waMessageId: quotedTarget.waMessageId,
+              fromMe: quotedTarget.fromMe,
+              content: quotedTarget.content,
+            }
+          : undefined,
+        { channel: "manual_admin", leadId: lead.id }
+      );
+      const mediaUrl = saveOutgoingMediaBuffer(file.buffer, file.mimetype, file.originalname || "voice-note.ogg");
+      const savedMsg = messageRepo.create({
+        accountId,
+        leadId: lead.id,
+        waMessageId,
+        senderType: "admin",
+        messageType: "audio",
+        content: "🎤 Voice Note",
+        mediaUrl,
+        mediaMime: file.mimetype,
+        mediaName: file.originalname || "voice-note.ogg",
+        quotedWaMessageId: quotedTarget?.waMessageId ?? null,
+        quotedSender: quotedTarget?.quotedSender ?? null,
+        quotedContent: quotedTarget?.content ?? null,
+      });
+
+      const pauseMinutes = settingsRepo.getAutoPauseMinutes(accountId);
+      leadRepo.setUnread(lead.id, false);
+      const updatedLead = leadRepo.setPaused(lead.id, true, pauseMinutes) ?? lead;
+      const leadWithLabels = { ...updatedLead, labels: labelRepo.getForLead(updatedLead.id) };
+      io.emit("chat:message", { accountId, leadId: lead.id, message: savedMsg });
+      io.emit("lead:updated", { accountId, lead: leadWithLabels });
+      logActivity({
+        accountId,
+        actor: "admin",
+        category: "chat",
+        action: "send_manual_audio",
+        summary: `Admin mengirim voice note ke ${customerLabel}`,
+        target: lead.phone,
+      });
+
+      res.json({ ok: true, message: savedMsg, lead: leadWithLabels });
+    } catch (err) {
+      res.status(500).json({
+        error: err instanceof Error ? err.message : "Gagal mengirim voice note WhatsApp",
+      });
+    }
+  });
+
+  apiRouter.post("/leads/:id/forward-messages", async (req, res) => {
+    const sourceLeadId = Number(req.params.id);
+    const sourceLead = leadRepo.findById(sourceLeadId);
+    if (!sourceLead) {
+      res.status(404).json({ error: "Prospek sumber tidak ditemukan" });
+      return;
+    }
+    const accountId = sourceLead.account_id ?? 1;
+
+    const { messageIds, targetLeadIds } = (req.body ?? {}) as {
+      messageIds?: number[];
+      targetLeadIds?: number[];
+    };
+    const cleanMsgIds = Array.isArray(messageIds)
+      ? Array.from(new Set(messageIds.map(Number).filter((n) => Number.isInteger(n) && n > 0)))
+      : [];
+    const cleanTargetIds = Array.isArray(targetLeadIds)
+      ? Array.from(new Set(targetLeadIds.map(Number).filter((n) => Number.isInteger(n) && n > 0)))
+      : [];
+
+    if (cleanMsgIds.length === 0 || cleanTargetIds.length === 0) {
+      res.status(400).json({ error: "Pilih minimal 1 pesan dan 1 kontak/grup tujuan" });
+      return;
+    }
+
+    const sourceMessages = messageRepo
+      .listByLeadId(sourceLead.id, 500)
+      .filter((m) => cleanMsgIds.includes(m.id));
+    if (sourceMessages.length === 0) {
+      res.status(404).json({ error: "Pesan yang dipilih tidak ditemukan" });
+      return;
+    }
+
+    const targetLeads = cleanTargetIds
+      .map((tid) => leadRepo.findById(tid))
+      .filter((l): l is NonNullable<typeof l> => Boolean(l) && (l!.account_id ?? 1) === accountId);
+
+    if (targetLeads.length === 0) {
+      res.status(404).json({ error: "Kontak/grup tujuan tidak valid untuk akun ini" });
+      return;
+    }
+
+    const mediaDir = getMediaDir();
+    const pauseMinutes = settingsRepo.getAutoPauseMinutes(accountId);
+    let forwardedCount = 0;
+
+    try {
+      for (const targetLead of targetLeads) {
+        for (const msg of sourceMessages) {
+          let waMessageId: string | null = null;
+          let sentMediaUrl: string | null = msg.media_url ?? null;
+          const caption = msg.content && !["📷 Foto", "🎥 Video", "🎤 Voice Note"].includes(msg.content) ? msg.content : "";
+
+          if (msg.media_url && msg.media_url.startsWith("/api/media/")) {
+            const fileName = path.basename(decodeURIComponent(msg.media_url.slice("/api/media/".length)));
+            const fullPath = path.join(mediaDir, fileName);
+            if (fs.existsSync(fullPath)) {
+              const buf = fs.readFileSync(fullPath);
+              if (msg.message_type === "image") {
+                waMessageId = await sendWhatsAppImage(targetLead.jid, buf, caption, accountId, undefined, {
+                  channel: "manual_admin",
+                  leadId: targetLead.id,
+                });
+              } else if (msg.message_type === "video") {
+                waMessageId = await sendWhatsAppVideo(
+                  targetLead.jid,
+                  buf,
+                  msg.media_mime || "video/mp4",
+                  caption,
+                  accountId,
+                  undefined,
+                  { channel: "manual_admin", leadId: targetLead.id }
+                );
+              } else if (msg.message_type === "audio") {
+                waMessageId = await sendWhatsAppAudio(
+                  targetLead.jid,
+                  buf,
+                  msg.media_mime || "audio/ogg; codecs=opus",
+                  true,
+                  accountId,
+                  undefined,
+                  { channel: "manual_admin", leadId: targetLead.id }
+                );
+              } else {
+                waMessageId = await sendWhatsAppDocument(
+                  targetLead.jid,
+                  buf,
+                  msg.media_name || fileName,
+                  msg.media_mime || "application/octet-stream",
+                  caption,
+                  accountId
+                );
+              }
+            }
+          }
+
+          if (!waMessageId) {
+            sentMediaUrl = null;
+            waMessageId = await sendWhatsAppText(
+              targetLead.jid,
+              msg.content,
+              false,
+              accountId,
+              undefined,
+              { channel: "manual_admin", leadId: targetLead.id }
+            );
+          }
+
+          const savedMsg = messageRepo.create({
+            accountId,
+            leadId: targetLead.id,
+            waMessageId,
+            senderType: "admin",
+            messageType: sentMediaUrl ? msg.message_type : "text",
+            content: msg.content,
+            mediaUrl: sentMediaUrl,
+            mediaMime: sentMediaUrl ? msg.media_mime : null,
+            mediaName: sentMediaUrl ? msg.media_name : null,
+          });
+          io.emit("chat:message", { accountId, leadId: targetLead.id, message: savedMsg });
+          forwardedCount += 1;
+        }
+
+        leadRepo.setUnread(targetLead.id, false);
+        const updatedTarget = leadRepo.setPaused(targetLead.id, true, pauseMinutes) ?? targetLead;
+        const leadWithLabels = { ...updatedTarget, labels: labelRepo.getForLead(updatedTarget.id) };
+        io.emit("lead:updated", { accountId, lead: leadWithLabels });
+      }
+
+      logActivity({
+        accountId,
+        actor: "admin",
+        category: "chat",
+        action: "forward_messages",
+        summary: `Admin meneruskan ${sourceMessages.length} pesan ke ${targetLeads.length} chat`,
+        target: sourceLead.phone,
+      });
+
+      res.json({ ok: true, forwardedCount, targetCount: targetLeads.length });
+    } catch (err) {
+      res.status(500).json({
+        error: err instanceof Error ? err.message : "Gagal meneruskan pesan",
       });
     }
   });
