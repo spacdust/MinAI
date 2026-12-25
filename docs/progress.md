@@ -53,8 +53,8 @@ Dokumen ini mencatat status pengerjaan aktual dari proyek **MinAI (Admin AI)**.
 ---
 
 ## Catatan Update
-- **2026-12-26 (Menu Sidebar `Broadcasting` Dev-Only dengan Lock Produksi)**:
-  - Menambahkan tab navigasi `broadcast` (**Broadcasting**) di `Sidebar.tsx`, `TopBar.tsx`, `App.tsx`, dan `BroadcastPage.tsx` (di bawah grup **Otomatisasi**): hanya terbuka saat `import.meta.env.DEV` (`npm run dev`), sedangkan pada hasil production `build` otomatis terkunci dan menampilkan kartu **"Dalam Pengembangan"**. (Menghapus tab preview `Mode CS (Dev)` dari `SettingsPage.tsx`).
+- **2026-12-26 (Menu Sidebar `Broadcasting` Multi-Tab Dev-Only dengan Lock Produksi)**:
+  - Menambahkan tab navigasi `broadcast` (**Broadcasting**) di `Sidebar.tsx`, `TopBar.tsx`, `App.tsx`, dan `BroadcastPage.tsx`: saat `import.meta.env.DEV` (`npm run dev`), tersedia 3 sub-tab (**Buat Broadcast**, **Antrian & Progress** dengan progress bar live + tabel detail penerima + log proses real-time + jeda/hentikan, dan **Riwayat**); sedangkan pada hasil production `build` otomatis terkunci dan menampilkan kartu **"Dalam Pengembangan"**.
 - **2026-12-26 (Upgrade Dashboard `Ringkasan` Lengkap & Selaras dengan Fitur Terbaru)**:
   - **Backend**: Memperluas `leadRepo.getStats()` (`leadRepo.ts`, `types.ts`) agar menyertakan `unreadCount`, `scheduledCount`, dan `funnel.scheduled` (`Order Pending`).
   - **Frontend**: Memperbarui `OverviewPage.tsx` dan `App.tsx`: menambahkan kartu **Storage VPS & Sistem** (bar disk, status Aman/Perhatian/Kritis, status Auto-Cleanup, klik buka Pengaturan), segmen **Order Pending** di Donut Chart, metrik **Belum Dibaca** & **Order Pending** di kartu KPI, filter `Belum Dibaca` & `Order Pending` + label `AI Nyala`/`AI Dijeda` + preview catatan di **Chat Masuk Terbaru**, serta klik item langsung membuka chat terkait di Kotak Masuk (`onOpenLead`).
