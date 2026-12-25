@@ -1233,4 +1233,36 @@ describe("MinAI HTTP API & Socket.IO Contract Suite", () => {
     assert.equal(noteBody.lead.notes, "Kirim Sabtu jam 09.00, 2 cup");
     assert.ok(Array.isArray(noteBody.lead.labels) && noteBody.lead.labels.length === 1);
   });
+
+  it("POST /api/leads/import validates payload, normalizes phones, imports/updates with account isolation", async () => {
+    const resEmpty = await fetch(`${baseUrl}/api/leads/import?accountId=1`, {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ contacts: [] }),
+    });
+    assert.equal(resEmpty.status, 400);
+
+    const resOk = await fetch(`${baseUrl}/api/leads/import?accountId=1`, {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({
+        contacts: [
+          { name: "Import Satu", phone: "081234500111", city: "Jakarta", notes: "VIP" },
+          { name: "Import Invalid", phone: "123" },
+        ],
+      }),
+    });
+    assert.equal(resOk.status, 200);
+    const bodyOk = await resOk.json();
+    assert.equal(bodyOk.ok, true);
+    assert.equal(bodyOk.importedCount, 1);
+    assert.equal(bodyOk.skippedCount, 1);
+
+    const imported = leadRepo.findByPhone("6281234500111", 1);
+    assert.ok(imported);
+    assert.equal(imported.custom_name, "Import Satu");
+    assert.equal(imported.city, "Jakarta");
+    assert.equal(imported.notes, "VIP");
+    assert.equal(leadRepo.findByPhone("6281234500111", 2), undefined);
+  });
 });

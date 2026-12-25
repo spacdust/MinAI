@@ -3829,18 +3829,24 @@ export function InboxPage({
                                   title={
                                     m.automation_channel === "crm"
                                       ? `Pesan CRM Layer #${m.automation_layer}`
-                                      : `Pesan Follow-Up Layer #${m.automation_layer}`
+                                      : m.automation_channel === "broadcast"
+                                        ? "Pesan dikirim dari Broadcast"
+                                        : `Pesan Follow-Up Layer #${m.automation_layer}`
                                   }
                                   className={cn(
                                     "rounded px-1.5 py-0.5 text-[9px] font-semibold leading-none",
                                     m.automation_channel === "crm"
                                       ? "bg-violet-500/25 text-violet-100 ring-1 ring-violet-300/40"
-                                      : "bg-sky-500/25 text-sky-100 ring-1 ring-sky-300/40"
+                                      : m.automation_channel === "broadcast"
+                                        ? "bg-amber-500/25 text-amber-100 ring-1 ring-amber-300/40"
+                                        : "bg-sky-500/25 text-sky-100 ring-1 ring-sky-300/40"
                                   )}
                                 >
                                   {m.automation_channel === "crm"
                                     ? `CRM #${m.automation_layer}`
-                                    : `FU #${m.automation_layer}`}
+                                    : m.automation_channel === "broadcast"
+                                      ? "Broadcast"
+                                      : `FU #${m.automation_layer}`}
                                 </span>
                               )}
                           </span>

@@ -20,6 +20,7 @@ import {
   Search,
   Tag,
   Trash2,
+  Upload,
   UserMinus,
   UserPlus,
   X,
@@ -32,6 +33,7 @@ import { ConfirmDialog } from "@/components/ui/confirm-dialog";
 import { CustomSelect } from "@/components/ui/custom-select";
 import { DateRangeInlineInputs, defaultCustomDateRange } from "@/components/ui/date-range-control";
 import { Input } from "@/components/ui/input";
+import { ImportLeadsModal } from "@/components/leads/ImportLeadsModal";
 import { LeadProfileModal } from "@/components/leads/LeadProfileModal";
 import { SegmentedControl } from "@/components/ui/segmented-control";
 import { useToast } from "@/components/ui/toast";
@@ -99,6 +101,7 @@ export function LeadsOrdersPage({ isActive = true, onOpenInInbox }: LeadsOrdersP
   const [drawerLeadId, setDrawerLeadId] = useState<number | null>(null);
   const [syncingLabels, setSyncingLabels] = useState(false);
   const [exportMenuOpen, setExportMenuOpen] = useState(false);
+  const [importModalOpen, setImportModalOpen] = useState(false);
 
   // Customer Detail Modal state
   const [selectedLead, setSelectedLead] = useState<Lead | null>(null);
@@ -678,6 +681,15 @@ export function LeadsOrdersPage({ isActive = true, onOpenInInbox }: LeadsOrdersP
           >
             <RefreshCw className={`h-4 w-4 ${syncingLabels ? "animate-spin" : ""}`} />
             {syncingLabels ? "Menyinkronkan..." : "Sinkron Label WA"}
+          </Button>
+          <Button
+            type="button"
+            variant="outline"
+            size="sm"
+            onClick={() => setImportModalOpen(true)}
+          >
+            <Upload className="h-4 w-4" />
+            Import Kontak
           </Button>
           <div className="relative">
             <Button
@@ -1592,6 +1604,14 @@ export function LeadsOrdersPage({ isActive = true, onOpenInInbox }: LeadsOrdersP
           </div>,
           document.body
         )}
+
+      <ImportLeadsModal
+        open={importModalOpen}
+        onClose={() => setImportModalOpen(false)}
+        onImported={() => {
+          void fetchData();
+        }}
+      />
     </div>
   );
 }

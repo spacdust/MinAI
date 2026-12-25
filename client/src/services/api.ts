@@ -422,6 +422,24 @@ export const api = {
       method: "PATCH",
       body: JSON.stringify(patch),
     }),
+  importLeads: (
+    contacts: Array<{
+      name?: string;
+      phone: string;
+      city?: string;
+      address?: string;
+      notes?: string;
+    }>
+  ) =>
+    requestJson<{
+      ok: boolean;
+      importedCount: number;
+      updatedCount: number;
+      skippedCount: number;
+    }>(withAccountQuery("/api/leads/import"), {
+      method: "POST",
+      body: JSON.stringify({ contacts }),
+    }),
   saveLeadContact: (leadId: number) =>
     requestJson<{ ok: boolean; formattedName: string; lead: Lead }>(
       `/api/leads/${leadId}/save-contact`,

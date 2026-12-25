@@ -53,6 +53,9 @@ Dokumen ini mencatat status pengerjaan aktual dari proyek **MinAI (Admin AI)**.
 ---
 
 ## Catatan Update
+- **2026-12-26 (Import Kontak di Data Pelanggan & Badge `Broadcast` di Kotak Masuk)**:
+  - **Backend**: Menambahkan endpoint `POST /api/leads/import` (`leadsOrdersRoutes.ts`) dengan normalisasi nomor Indonesia (`628...`), update aman kontak yang sudah ada tanpa menimpa status/jeda, dan isolasi per `accountId`; serta menambahkan channel `"broadcast"` pada tipe `automation_channel` (`types.ts`).
+  - **Frontend**: Menambahkan tombol & modal `ImportLeadsModal.tsx` di `LeadsOrdersPage.tsx` (unggah `.csv/.txt` atau tempel teks, pratinjau langsung), serta dukungan badge `Broadcast` pada bubble chat di `InboxPage.tsx`.
 - **2026-12-26 (Menu Sidebar `Broadcasting` Multi-Tab Dev-Only dengan Lock Produksi)**:
   - Menambahkan tab navigasi `broadcast` (**Broadcasting**) di `Sidebar.tsx`, `TopBar.tsx`, `App.tsx`, dan `BroadcastPage.tsx`: saat `import.meta.env.DEV` (`npm run dev`), tersedia 3 sub-tab (**Buat Broadcast**, **Antrian & Progress** dengan progress bar live + tabel detail penerima + log proses real-time + jeda/hentikan, dan **Riwayat**); sedangkan pada hasil production `build` otomatis terkunci dan menampilkan kartu **"Dalam Pengembangan"**.
 - **2026-12-26 (Upgrade Dashboard `Ringkasan` Lengkap & Selaras dengan Fitur Terbaru)**:

@@ -362,6 +362,105 @@ export function registerLeadsOrdersRoutes(apiRouter: Router, io: SocketIOServer)
     res.json({ lead: leadWithLabels });
   });
 
+  apiRouter.post("/leads/import", (req, res) => {
+    const accountId = parseAccountId(req);
+    const { contacts } = (req.body ?? {}) as {
+      contacts?: Array<{
+        name?: string;
+        phone?: string;
+        city?: string;
+        address?: string;
+        notes?: string;
+      }>;
+    };
+    if (!Array.isArray(contacts) || contacts.length === 0) {
+      res.status(400).json({ error: "Daftar kontak tidak boleh kosong" });
+      return;
+    }
+    if (contacts.length > 2000) {
+      res.status(400).json({ error: "Maksimal 2000 kontak per sekali import" });
+      return;
+    }
+
+    let importedCount = 0;
+    let updatedCount = 0;
+    let skippedCount = 0;
+
+    for (const item of contacts) {
+      const rawPhone = String(item?.phone ?? "").trim();
+      const phone = normalizeIndoPhone(rawPhone);
+      if (!phone || phone.length < 8 || phone.length > 16) {
+        skippedCount += 1;
+        continue;
+      }
+      const jid = `${phone}@s.whatsapp.net`;
+      const name = typeof item?.name === "string" ? item.name.trim() : "";
+      const city = typeof item?.city === "string" ? item.city.trim() : "";
+      const address = typeof item?.address === "string" ? item.address.trim() : "";
+      const notes = typeof item?.notes === "string" ? item.notes.trim() : "";
+
+      const existing = leadRepo.findByJid(jid, accountId) ?? leadRepo.findByPhone(phone, accountId);
+      if (existing) {
+        const patch: {
+          custom_name?: string;
+          city?: string;
+          address?: string;
+          notes?: string;
+        } = {};
+        if (name && !existing.custom_name) patch.custom_name = name;
+        if (city && !existing.city) patch.city = city;
+        if (address && !existing.address) patch.address = address;
+        if (notes && !existing.notes) patch.notes = notes;
+        const updated =
+          Object.keys(patch).length > 0
+            ? leadRepo.updateProfile(existing.id, patch) ?? existing
+            : existing;
+        updatedCount += 1;
+        io.emit("lead:updated", {
+          accountId,
+          lead: { ...updated, labels: labelRepo.getForLead(updated.id) },
+        });
+      } else {
+        const created = leadRepo.upsertFromIncoming({
+          accountId,
+          jid,
+          phone,
+          pushName: name || undefined,
+          status: "NEW_LEAD",
+        });
+        const patch: {
+          custom_name?: string;
+          city?: string;
+          address?: string;
+          notes?: string;
+        } = {};
+        if (name) patch.custom_name = name;
+        if (city) patch.city = city;
+        if (address) patch.address = address;
+        if (notes) patch.notes = notes;
+        const finalLead =
+          Object.keys(patch).length > 0
+            ? leadRepo.updateProfile(created.id, patch) ?? created
+            : created;
+        importedCount += 1;
+        io.emit("lead:updated", {
+          accountId,
+          lead: { ...finalLead, labels: labelRepo.getForLead(finalLead.id) },
+        });
+      }
+    }
+
+    logActivity({
+      accountId,
+      actor: "admin",
+      category: "data",
+      action: "import_leads",
+      summary: `Admin mengimport ${importedCount} kontak baru (${updatedCount} diperbarui, ${skippedCount} dilewati)`,
+    });
+
+    res.json({ ok: true, importedCount, updatedCount, skippedCount });
+  });
+
   apiRouter.post("/leads/sync-recent-history", async (req, res) => {
     const accountId = parseAccountId(req);
     const rawHours = Number((req.body as { hours?: unknown })?.hours ?? 24);
