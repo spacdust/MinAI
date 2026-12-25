@@ -1,9 +1,12 @@
+import fs from "node:fs";
+import path from "node:path";
 import type { Router } from "express";
 import type { Server as SocketIOServer } from "socket.io";
 import { leadRepo } from "../../database/repositories.js";
 import type { LeadStatus } from "../../database/repos/types.js";
 import { broadcastManager, setBroadcastIo, type BroadcastRecipientInput } from "../../whatsapp/broadcastManager.js";
-import { parseAccountId } from "./helpers.js";
+import { getMediaDir, saveOutgoingMediaBuffer } from "../../whatsapp/media.js";
+import { parseAccountId, uploadImage } from "./helpers.js";
 
 export function registerBroadcastRoutes(apiRouter: Router, io: SocketIOServer): void {
   setBroadcastIo(io);
@@ -13,15 +16,43 @@ export function registerBroadcastRoutes(apiRouter: Router, io: SocketIOServer): 
     res.json(broadcastManager.getStatus(accountId));
   });
 
+  apiRouter.post("/broadcast/upload-image", uploadImage.single("image"), (req, res) => {
+    try {
+      const file = req.file;
+      if (!file) {
+        res.status(400).json({ error: "File gambar wajib dipilih." });
+        return;
+      }
+      if (!file.mimetype.startsWith("image/")) {
+        res.status(400).json({ error: "Hanya file gambar (JPG/PNG/WebP) yang didukung." });
+        return;
+      }
+      const mediaUrl = saveOutgoingMediaBuffer(file.buffer, file.mimetype, file.originalname);
+      res.json({
+        ok: true,
+        mediaUrl,
+        mediaMime: file.mimetype,
+        mediaName: file.originalname,
+      });
+    } catch (err) {
+      res.status(400).json({ error: err instanceof Error ? err.message : "Gagal mengunggah gambar" });
+    }
+  });
+
   apiRouter.post("/broadcast/start", (req, res) => {
     try {
       const accountId = parseAccountId(req);
       const body = req.body as {
         title?: string;
         message?: string;
+        mediaUrl?: string | null;
+        mediaMime?: string | null;
+        mediaName?: string | null;
         replyMode?: "ai" | "admin";
         delayMinSec?: number;
         delayMaxSec?: number;
+        batchSize?: number;
+        batchPauseSec?: number;
         targetType?: "manual" | "all" | "status" | "label";
         targetStatus?: LeadStatus;
         targetLabelId?: string;
@@ -29,8 +60,20 @@ export function registerBroadcastRoutes(apiRouter: Router, io: SocketIOServer): 
       };
 
       const message = typeof body.message === "string" ? body.message.trim() : "";
-      if (!message) {
-        res.status(400).json({ error: "Isi pesan broadcast wajib diisi." });
+      const mediaUrl = typeof body.mediaUrl === "string" && body.mediaUrl.trim() ? body.mediaUrl.trim() : null;
+      let imageBuffer: Buffer | null = null;
+      if (mediaUrl) {
+        const filename = path.basename(mediaUrl);
+        const fullPath = path.join(getMediaDir(), filename);
+        if (!fs.existsSync(fullPath)) {
+          res.status(400).json({ error: "File gambar broadcast tidak ditemukan di server. Silakan unggah ulang." });
+          return;
+        }
+        imageBuffer = fs.readFileSync(fullPath);
+      }
+
+      if (!message && !imageBuffer) {
+        res.status(400).json({ error: "Isi pesan atau gambar broadcast wajib diisi." });
         return;
       }
 
@@ -60,9 +103,15 @@ export function registerBroadcastRoutes(apiRouter: Router, io: SocketIOServer): 
         accountId,
         title: typeof body.title === "string" ? body.title : "",
         message,
+        mediaUrl,
+        mediaMime: body.mediaMime ?? null,
+        mediaName: body.mediaName ?? null,
+        imageBuffer,
         replyMode: body.replyMode === "admin" ? "admin" : "ai",
         delayMinSec: body.delayMinSec,
         delayMaxSec: body.delayMaxSec,
+        batchSize: body.batchSize,
+        batchPauseSec: body.batchPauseSec,
         recipients,
       });
 

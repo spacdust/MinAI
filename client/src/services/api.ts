@@ -1190,12 +1190,37 @@ export const api = {
   getBroadcastStatus: () =>
     requestJson<BroadcastStatusSnapshot>(withAccountQuery("/api/broadcast/status")),
 
+  uploadBroadcastImage: async (file: File) => {
+    const formData = new FormData();
+    formData.append("image", file);
+    const res = await fetch(withAccountQuery("/api/broadcast/upload-image"), {
+      method: "POST",
+      body: formData,
+    });
+    const data = (await res.json()) as {
+      ok: boolean;
+      mediaUrl: string;
+      mediaMime: string;
+      mediaName: string;
+      error?: string;
+    };
+    if (!res.ok) {
+      throw new Error(data.error || "Gagal mengunggah gambar broadcast");
+    }
+    return data;
+  },
+
   startBroadcast: (payload: {
     title: string;
     message: string;
+    mediaUrl?: string | null;
+    mediaMime?: string | null;
+    mediaName?: string | null;
     replyMode: "ai" | "admin";
     delayMinSec: number;
     delayMaxSec: number;
+    batchSize?: number;
+    batchPauseSec?: number;
     targetType: "manual" | "all" | "status" | "label";
     targetStatus?: LeadStatus;
     targetLabelId?: string;
@@ -1264,9 +1289,12 @@ export interface BroadcastStatusSnapshot {
   accountId: number;
   title: string;
   messageTemplate: string;
+  mediaUrl?: string | null;
   replyMode: "ai" | "admin";
   delayMinSec: number;
   delayMaxSec: number;
+  batchSize?: number;
+  batchPauseSec?: number;
   status: "idle" | "running" | "paused" | "completed" | "stopped";
   startedAt: string | null;
   finishedAt: string | null;

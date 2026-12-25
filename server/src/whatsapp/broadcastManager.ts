@@ -3,7 +3,7 @@ import { leadRepo, messageRepo, settingsRepo } from "../database/repositories.js
 import { logActivity } from "../utils/activityLogger.js";
 import { logger } from "../utils/logger.js";
 import { normalizeIndoPhone } from "../database/repos/shared.js";
-import { sendWhatsAppText } from "./client.js";
+import { sendWhatsAppImage, sendWhatsAppText } from "./client.js";
 
 export type BroadcastJobStatus = "idle" | "running" | "paused" | "completed" | "stopped";
 export type BroadcastReplyMode = "ai" | "admin";
@@ -50,9 +50,12 @@ export interface BroadcastJobSnapshot {
   accountId: number;
   title: string;
   messageTemplate: string;
+  mediaUrl: string | null;
   replyMode: BroadcastReplyMode;
   delayMinSec: number;
   delayMaxSec: number;
+  batchSize: number;
+  batchPauseSec: number;
   status: BroadcastJobStatus;
   startedAt: string | null;
   finishedAt: string | null;
@@ -70,9 +73,15 @@ interface InternalJobState {
   accountId: number;
   title: string;
   messageTemplate: string;
+  mediaUrl: string | null;
+  mediaMime: string | null;
+  mediaName: string | null;
+  imageBuffer: Buffer | null;
   replyMode: BroadcastReplyMode;
   delayMinSec: number;
   delayMaxSec: number;
+  batchSize: number;
+  batchPauseSec: number;
   status: BroadcastJobStatus;
   startedAt: string | null;
   finishedAt: string | null;
@@ -121,9 +130,15 @@ function getOrInitState(accountId: number): InternalJobState {
       accountId,
       title: "",
       messageTemplate: "",
+      mediaUrl: null,
+      mediaMime: null,
+      mediaName: null,
+      imageBuffer: null,
       replyMode: "ai",
-      delayMinSec: 4,
-      delayMaxSec: 10,
+      delayMinSec: 10,
+      delayMaxSec: 16,
+      batchSize: 15,
+      batchPauseSec: 45,
       status: "idle",
       startedAt: null,
       finishedAt: null,
@@ -166,9 +181,12 @@ function buildSnapshot(state: InternalJobState): BroadcastJobSnapshot {
     accountId: state.accountId,
     title: state.title,
     messageTemplate: state.messageTemplate,
+    mediaUrl: state.mediaUrl,
     replyMode: state.replyMode,
     delayMinSec: state.delayMinSec,
     delayMaxSec: state.delayMaxSec,
+    batchSize: state.batchSize,
+    batchPauseSec: state.batchPauseSec,
     status: state.status,
     startedAt: state.startedAt,
     finishedAt: state.finishedAt,
@@ -278,18 +296,27 @@ async function processNextItem(accountId: number): Promise<void> {
     } else {
       const targetJid = lead.jid || nextItem.jid;
       const text = personalizeMessage(state.messageTemplate, nextItem.name || lead.custom_name || lead.push_name || "");
-      const waMessageId = await sendWhatsAppText(targetJid, text, true, accountId, undefined, {
-        channel: "broadcast",
-        leadId: lead.id,
-      });
+      const hasImage = Boolean(state.imageBuffer && state.imageBuffer.length > 0);
+      const waMessageId = hasImage
+        ? await sendWhatsAppImage(targetJid, state.imageBuffer!, text, accountId, undefined, {
+            channel: "broadcast",
+            leadId: lead.id,
+          })
+        : await sendWhatsAppText(targetJid, text, true, accountId, undefined, {
+            channel: "broadcast",
+            leadId: lead.id,
+          });
 
       const savedMsg = messageRepo.create({
         accountId,
         leadId: lead.id,
         waMessageId,
         senderType: "admin",
-        messageType: "text",
+        messageType: hasImage ? "image" : "text",
         content: text,
+        mediaUrl: hasImage ? state.mediaUrl : null,
+        mediaMime: hasImage ? state.mediaMime : null,
+        mediaName: hasImage ? state.mediaName : null,
         automationChannel: "broadcast",
       });
 
@@ -333,7 +360,24 @@ async function processNextItem(accountId: number): Promise<void> {
 
   const minMs = Math.max(1, state.delayMinSec) * 1000;
   const maxMs = Math.max(state.delayMinSec, state.delayMaxSec) * 1000;
-  const jitterDelay = Math.floor(minMs + Math.random() * (maxMs - minMs + 1));
+  let jitterDelay = Math.floor(minMs + Math.random() * (maxMs - minMs + 1));
+
+  const sentCount = state.queue.filter((q) => q.status === "sent").length;
+  if (
+    state.batchSize > 0 &&
+    state.batchPauseSec > 0 &&
+    sentCount > 0 &&
+    sentCount % state.batchSize === 0
+  ) {
+    jitterDelay += state.batchPauseSec * 1000;
+    pushLog(
+      state,
+      "info",
+      `Istirahat batch ${state.batchPauseSec} detik setelah ${sentCount} pesan terkirim (anti-ban).`
+    );
+    emitProgress(state);
+  }
+
   scheduleNextTick(accountId, jitterDelay);
 }
 
@@ -346,9 +390,15 @@ export const broadcastManager = {
     accountId: number;
     title: string;
     message: string;
+    mediaUrl?: string | null;
+    mediaMime?: string | null;
+    mediaName?: string | null;
+    imageBuffer?: Buffer | null;
     replyMode?: BroadcastReplyMode;
     delayMinSec?: number;
     delayMaxSec?: number;
+    batchSize?: number;
+    batchPauseSec?: number;
     recipients: BroadcastRecipientInput[];
   }): BroadcastJobSnapshot {
     const state = getOrInitState(input.accountId);
@@ -378,9 +428,15 @@ export const broadcastManager = {
     state.jobId = `bc-${Date.now()}`;
     state.title = input.title.trim() || `Broadcast ${new Date().toLocaleDateString("id-ID")}`;
     state.messageTemplate = input.message.trim();
+    state.mediaUrl = input.mediaUrl ?? null;
+    state.mediaMime = input.mediaMime ?? null;
+    state.mediaName = input.mediaName ?? null;
+    state.imageBuffer = input.imageBuffer ?? null;
     state.replyMode = input.replyMode === "admin" ? "admin" : "ai";
-    state.delayMinSec = Math.max(1, Math.min(120, Number(input.delayMinSec) || 4));
-    state.delayMaxSec = Math.max(state.delayMinSec, Math.min(180, Number(input.delayMaxSec) || 10));
+    state.delayMinSec = Math.max(1, Math.min(120, Number(input.delayMinSec) || 10));
+    state.delayMaxSec = Math.max(state.delayMinSec, Math.min(180, Number(input.delayMaxSec) || 16));
+    state.batchSize = Math.max(0, Math.min(100, Number(input.batchSize) ?? 15));
+    state.batchPauseSec = Math.max(0, Math.min(300, Number(input.batchPauseSec) ?? 45));
     state.status = "running";
     state.startedAt = new Date().toISOString();
     state.finishedAt = null;
@@ -441,6 +497,10 @@ export const broadcastManager = {
     state.jobId = null;
     state.title = "";
     state.messageTemplate = "";
+    state.mediaUrl = null;
+    state.mediaMime = null;
+    state.mediaName = null;
+    state.imageBuffer = null;
     state.status = "idle";
     state.startedAt = null;
     state.finishedAt = null;

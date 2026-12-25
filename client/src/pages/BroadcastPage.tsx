@@ -1,5 +1,5 @@
 /// <reference types="vite/client" />
-import { useEffect, useMemo, useState } from "react";
+import { useEffect, useMemo, useRef, useState } from "react";
 import {
   Bot,
   CheckCheck,
@@ -8,12 +8,14 @@ import {
   Construction,
   FlaskConical,
   History,
+  ImagePlus,
   ListChecks,
   Loader2,
   Lock,
   Megaphone,
   Pause,
   Play,
+  RotateCcw,
   Send,
   ShieldCheck,
   Smartphone,
@@ -22,6 +24,7 @@ import {
   Trash2,
   UserCheck,
   Users,
+  X,
   XCircle,
 } from "lucide-react";
 import { LeadAvatar } from "@/components/LeadAvatar";
@@ -62,10 +65,19 @@ export function BroadcastPage({ leads, waLabels }: BroadcastPageProps) {
   const [messageText, setMessageText] = useState(
     "Halo Kak {nama} 😊 Ada promo spesial hari ini, yuk cek katalog kami!"
   );
+  const imageInputRef = useRef<HTMLInputElement | null>(null);
+  const [imageAttachment, setImageAttachment] = useState<{
+    mediaUrl: string;
+    mediaMime: string;
+    mediaName: string;
+  } | null>(null);
+  const [uploadingImage, setUploadingImage] = useState(false);
   const [replyMode, setReplyMode] = useState<"ai" | "admin">("ai");
-  const [delaySeconds, setDelaySeconds] = useState(5);
+  const [delaySeconds, setDelaySeconds] = useState(12);
   const [randomizeDelay, setRandomizeDelay] = useState(true);
-  const [maxBatch, setMaxBatch] = useState(100);
+  const [maxBatch, setMaxBatch] = useState(50);
+  const [batchSize, setBatchSize] = useState(15);
+  const [batchPauseSec, setBatchPauseSec] = useState(45);
   const [busy, setBusy] = useState(false);
 
   const [snapshot, setSnapshot] = useState<BroadcastStatusSnapshot | null>(null);
@@ -175,17 +187,60 @@ export function BroadcastPage({ leads, waLabels }: BroadcastPageProps) {
     /\{\{\s*nama\s*\}\}|\{\s*nama\s*\}/gi,
     sampleRecipientName
   );
+  const batchRestTotalSec =
+    batchSize > 0 && batchPauseSec > 0
+      ? Math.floor(Math.max(0, resolvedRecipients.length - 1) / batchSize) * batchPauseSec
+      : 0;
   const estimatedMinutes = Math.max(
     1,
-    Math.ceil((resolvedRecipients.length * (randomizeDelay ? delaySeconds + 0.5 : delaySeconds)) / 60)
+    Math.ceil(
+      (resolvedRecipients.length * (randomizeDelay ? delaySeconds + 0.5 : delaySeconds) +
+        batchRestTotalSec) /
+        60
+    )
   );
 
+  const handleUploadImage = async (file: File | undefined) => {
+    if (!file) return;
+    setUploadingImage(true);
+    try {
+      const uploaded = await api.uploadBroadcastImage(file);
+      setImageAttachment({
+        mediaUrl: uploaded.mediaUrl,
+        mediaMime: uploaded.mediaMime,
+        mediaName: uploaded.mediaName,
+      });
+      toast({ type: "success", title: "Gambar broadcast siap digunakan" });
+    } catch (err) {
+      toast({
+        type: "error",
+        title: "Gagal mengunggah gambar",
+        description: err instanceof Error ? err.message : undefined,
+      });
+    } finally {
+      setUploadingImage(false);
+    }
+  };
+
+  const applyOptimalAntiBanPreset = () => {
+    setDelaySeconds(12);
+    setRandomizeDelay(true);
+    setMaxBatch(50);
+    setBatchSize(15);
+    setBatchPauseSec(45);
+    toast({
+      type: "success",
+      title: "Setingan Optimal Anti-Ban diterapkan",
+      description: "Jeda 10–15 detik, maks 50/sesi, istirahat 45 detik setiap 15 pesan.",
+    });
+  };
+
   const handleStartBroadcast = async () => {
-    if (resolvedRecipients.length === 0 || !messageText.trim() || busy) return;
+    if (resolvedRecipients.length === 0 || (!messageText.trim() && !imageAttachment) || busy) return;
     setBusy(true);
     try {
-      const delayMinSec = randomizeDelay ? Math.max(1, delaySeconds - 1) : delaySeconds;
-      const delayMaxSec = randomizeDelay ? delaySeconds + 2 : delaySeconds;
+      const delayMinSec = randomizeDelay ? Math.max(2, delaySeconds - 2) : delaySeconds;
+      const delayMaxSec = randomizeDelay ? delaySeconds + 3 : delaySeconds;
       const campaignTitle =
         title.trim() ||
         (targetType === "all"
@@ -199,9 +254,14 @@ export function BroadcastPage({ leads, waLabels }: BroadcastPageProps) {
       const res = await api.startBroadcast({
         title: campaignTitle,
         message: messageText.trim(),
+        mediaUrl: imageAttachment?.mediaUrl ?? null,
+        mediaMime: imageAttachment?.mediaMime ?? null,
+        mediaName: imageAttachment?.mediaName ?? null,
         replyMode,
         delayMinSec,
         delayMaxSec,
+        batchSize,
+        batchPauseSec,
         targetType,
         targetStatus: targetType === "status" ? selectedStatus : undefined,
         targetLabelId: targetType === "label" ? selectedLabelId : undefined,
@@ -381,10 +441,10 @@ export function BroadcastPage({ leads, waLabels }: BroadcastPageProps) {
                   )}
                 </div>
 
-                {/* Message Composer */}
-                <div className="space-y-2">
+                {/* Message Composer + Optional Image */}
+                <div className="space-y-2.5">
                   <div className="flex items-center justify-between">
-                    <label className="text-xs font-medium">Isi Pesan Broadcast</label>
+                    <label className="text-xs font-medium">Isi Pesan / Caption Broadcast</label>
                     <div className="flex items-center gap-2">
                       <span className="text-[11px] text-muted-foreground tabular-nums">
                         {messageText.length} karakter
@@ -406,6 +466,66 @@ export function BroadcastPage({ leads, waLabels }: BroadcastPageProps) {
                     placeholder="Gunakan {nama} untuk menyapa nama pelanggan secara otomatis..."
                     className="text-xs leading-relaxed"
                   />
+
+                  <input
+                    ref={imageInputRef}
+                    type="file"
+                    accept="image/*"
+                    className="hidden"
+                    onChange={(e) => {
+                      void handleUploadImage(e.target.files?.[0]);
+                      e.target.value = "";
+                    }}
+                  />
+
+                  {imageAttachment ? (
+                    <div className="flex items-center justify-between gap-3 rounded-lg border border-border bg-secondary/20 p-2.5">
+                      <div className="flex min-w-0 items-center gap-2.5">
+                        <img
+                          src={imageAttachment.mediaUrl}
+                          alt={imageAttachment.mediaName}
+                          className="h-12 w-12 shrink-0 rounded-md object-cover border border-border"
+                        />
+                        <div className="min-w-0">
+                          <p className="truncate text-xs font-medium">{imageAttachment.mediaName}</p>
+                          <p className="text-[11px] text-muted-foreground">
+                            Teks di atas akan dikirim sebagai caption gambar ini.
+                          </p>
+                        </div>
+                      </div>
+                      <Button
+                        type="button"
+                        size="icon"
+                        variant="ghost"
+                        className="h-7 w-7 shrink-0 text-muted-foreground hover:text-destructive"
+                        onClick={() => setImageAttachment(null)}
+                        title="Hapus gambar"
+                      >
+                        <X className="h-4 w-4" />
+                      </Button>
+                    </div>
+                  ) : (
+                    <div className="flex items-center justify-between gap-2 rounded-lg border border-dashed border-border px-3 py-2">
+                      <span className="text-[11px] text-muted-foreground">
+                        Lampiran Gambar (Opsional) — kirim foto promo + caption sekaligus
+                      </span>
+                      <Button
+                        type="button"
+                        size="sm"
+                        variant="outline"
+                        className="h-7 text-xs"
+                        disabled={uploadingImage}
+                        onClick={() => imageInputRef.current?.click()}
+                      >
+                        {uploadingImage ? (
+                          <Loader2 className="h-3.5 w-3.5 animate-spin" />
+                        ) : (
+                          <ImagePlus className="h-3.5 w-3.5" />
+                        )}
+                        Pilih Gambar
+                      </Button>
+                    </div>
+                  )}
                 </div>
 
                 {/* Reply Handling Mode */}
@@ -453,40 +573,91 @@ export function BroadcastPage({ leads, waLabels }: BroadcastPageProps) {
                 </div>
 
                 {/* Anti-Ban Safety Settings */}
-                <div className="rounded-xl border border-border bg-secondary/20 p-3.5 space-y-3">
-                  <div className="flex items-center gap-2 text-xs font-semibold">
-                    <ShieldCheck className="h-4 w-4 text-emerald-500" />
-                    <span>Pengaturan Keamanan Anti-Banned</span>
+                <div className="space-y-3.5 rounded-xl border border-border bg-secondary/20 p-4">
+                  <div className="flex flex-wrap items-center justify-between gap-2">
+                    <div className="flex items-center gap-2 text-xs font-semibold">
+                      <ShieldCheck className="h-4 w-4 text-emerald-500" />
+                      <span>Pengaturan Keamanan Anti-Banned</span>
+                    </div>
+                    <Button
+                      type="button"
+                      size="sm"
+                      variant="outline"
+                      className="h-7 gap-1 text-[11px]"
+                      onClick={applyOptimalAntiBanPreset}
+                    >
+                      <RotateCcw className="h-3 w-3" />
+                      Setingan Optimal Anti-Ban
+                    </Button>
                   </div>
+
                   <div className="grid gap-3 sm:grid-cols-2">
                     <div className="space-y-1">
-                      <label className="text-[11px] text-muted-foreground">Jeda Antar Pesan (detik)</label>
+                      <label className="text-xs font-medium">Jeda Antar Pesan (detik)</label>
                       <Input
                         type="number"
-                        min={1}
+                        min={2}
                         max={120}
                         value={delaySeconds}
-                        onChange={(e) => setDelaySeconds(Math.max(1, Number(e.target.value) || 5))}
+                        onChange={(e) => setDelaySeconds(Math.max(2, Number(e.target.value) || 12))}
                         className="h-8 bg-background text-xs"
                       />
+                      <p className="text-[11px] leading-snug text-muted-foreground">
+                        Waktu tunggu sebelum mengirim ke kontak berikutnya. Rekomendasi aman: <strong>10–15 detik</strong> (hindari &lt; 5 detik).
+                      </p>
                     </div>
+
                     <div className="space-y-1">
-                      <label className="text-[11px] text-muted-foreground">Maks. Penerima / Sesi</label>
+                      <label className="text-xs font-medium">Maks. Penerima / Sesi</label>
                       <Input
                         type="number"
                         min={1}
                         max={1000}
                         value={maxBatch}
-                        onChange={(e) => setMaxBatch(Math.max(1, Number(e.target.value) || 100))}
+                        onChange={(e) => setMaxBatch(Math.max(1, Number(e.target.value) || 50))}
                         className="h-8 bg-background text-xs"
                       />
+                      <p className="text-[11px] leading-snug text-muted-foreground">
+                        Batas jumlah target sekali jalan. Aman: <strong>30–50 kontak</strong> (15–25 jika nomor WA baru).
+                      </p>
+                    </div>
+
+                    <div className="space-y-1">
+                      <label className="text-xs font-medium">Istirahat Tiap (pesan)</label>
+                      <Input
+                        type="number"
+                        min={0}
+                        max={100}
+                        value={batchSize}
+                        onChange={(e) => setBatchSize(Math.max(0, Number(e.target.value) || 0))}
+                        className="h-8 bg-background text-xs"
+                      />
+                      <p className="text-[11px] leading-snug text-muted-foreground">
+                        Setiap N pesan terkirim, sistem berhenti sejenak. Rekomendasi: <strong>15 pesan</strong> (0 = nonaktif).
+                      </p>
+                    </div>
+
+                    <div className="space-y-1">
+                      <label className="text-xs font-medium">Durasi Istirahat Batch (detik)</label>
+                      <Input
+                        type="number"
+                        min={0}
+                        max={300}
+                        value={batchPauseSec}
+                        onChange={(e) => setBatchPauseSec(Math.max(0, Number(e.target.value) || 0))}
+                        className="h-8 bg-background text-xs"
+                      />
+                      <p className="text-[11px] leading-snug text-muted-foreground">
+                        Lama jeda istirahat antar batch agar ritme mirip manusia. Rekomendasi: <strong>30–60 detik</strong>.
+                      </p>
                     </div>
                   </div>
-                  <div className="flex items-center justify-between pt-1">
+
+                  <div className="flex items-center justify-between border-t border-border/60 pt-2.5">
                     <div>
                       <p className="text-xs font-medium">Acak Jeda Pengiriman (Jitter)</p>
                       <p className="text-[11px] text-muted-foreground">
-                        Variasi jeda otomatis ({Math.max(1, delaySeconds - 1)}–{delaySeconds + 2} detik) agar terlihat natural.
+                        Mengacak jeda otomatis (<strong>{Math.max(2, delaySeconds - 2)}–{delaySeconds + 3} detik</strong>) supaya tidak terbaca pola robot oleh WhatsApp.
                       </p>
                     </div>
                     <Switch checked={randomizeDelay} onCheckedChange={setRandomizeDelay} />
@@ -513,13 +684,22 @@ export function BroadcastPage({ leads, waLabels }: BroadcastPageProps) {
               </CardHeader>
               <CardContent className="bg-[#0b141a] p-4">
                 <div className="mx-auto max-w-sm space-y-2">
-                  <div className="ml-auto max-w-[88%] rounded-xl rounded-tr-xs bg-[#005c4b] px-3 py-2 text-xs text-white shadow-sm">
-                    <p className="whitespace-pre-wrap break-words leading-relaxed">
-                      {previewMessage || "Ketik isi pesan broadcast untuk melihat pratinjau..."}
-                    </p>
-                    <div className="mt-1 flex items-center justify-end gap-1 text-[10px] text-white/70">
-                      <span>{new Date().toLocaleTimeString("id-ID", { hour: "2-digit", minute: "2-digit" })}</span>
-                      <CheckCheck className="h-3.5 w-3.5 text-sky-300" />
+                  <div className="ml-auto max-w-[88%] overflow-hidden rounded-xl rounded-tr-xs bg-[#005c4b] p-1.5 text-xs text-white shadow-sm">
+                    {imageAttachment && (
+                      <img
+                        src={imageAttachment.mediaUrl}
+                        alt={imageAttachment.mediaName}
+                        className="mb-1.5 max-h-48 w-full rounded-lg object-cover"
+                      />
+                    )}
+                    <div className="px-1.5 pb-0.5">
+                      <p className="whitespace-pre-wrap break-words leading-relaxed">
+                        {previewMessage || (imageAttachment ? "" : "Ketik isi pesan broadcast untuk melihat pratinjau...")}
+                      </p>
+                      <div className="mt-1 flex items-center justify-end gap-1 text-[10px] text-white/70">
+                        <span>{new Date().toLocaleTimeString("id-ID", { hour: "2-digit", minute: "2-digit" })}</span>
+                        <CheckCheck className="h-3.5 w-3.5 text-sky-300" />
+                      </div>
                     </div>
                   </div>
                   <p className="text-center text-[10px] text-zinc-400">
@@ -579,7 +759,7 @@ export function BroadcastPage({ leads, waLabels }: BroadcastPageProps) {
                   className="w-full gap-2"
                   disabled={
                     resolvedRecipients.length === 0 ||
-                    !messageText.trim() ||
+                    (!messageText.trim() && !imageAttachment) ||
                     runnerState === "running" ||
                     runnerState === "paused" ||
                     busy
