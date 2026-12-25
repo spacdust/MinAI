@@ -875,6 +875,15 @@ export function registerLeadsOrdersRoutes(apiRouter: Router, io: SocketIOServer)
       res.status(400).json({ error: "Pesan ini tidak memiliki ID WhatsApp untuk diedit" });
       return;
     }
+    const sentAtMs = msg.created_at
+      ? Date.parse(msg.created_at.includes("T") ? msg.created_at : `${msg.created_at.replace(" ", "T")}Z`)
+      : NaN;
+    if (Number.isFinite(sentAtMs) && Date.now() - sentAtMs > 15 * 60 * 1000) {
+      res.status(400).json({
+        error: "Batas waktu edit pesan WhatsApp (15 menit) sudah lewat",
+      });
+      return;
+    }
 
     const accountId = lead.account_id ?? 1;
     try {

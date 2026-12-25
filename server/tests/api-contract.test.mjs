@@ -840,4 +840,38 @@ describe("MinAI HTTP API & Socket.IO Contract Suite", () => {
     const bodyNameB = await resNameB.json();
     assert.equal(bodyNameB.lead.phone, "6287711122233");
   });
+
+  it("PATCH /api/leads/:id/messages/:msgId rejects edits older than WhatsApp 15-minute window with 400", async () => {
+    const { accountRepo, leadRepo, messageRepo } = await import("../dist/database/repositories.js");
+    const { getDb } = await import("../dist/database/db.js");
+
+    const acc = accountRepo.create("Edit Window Contract");
+    const lead = leadRepo.upsertFromIncoming({
+      accountId: acc.id,
+      jid: "628111666777@s.whatsapp.net",
+      phone: "628111666777",
+      pushName: "Edit Window User",
+    });
+    const oldMsg = messageRepo.create({
+      accountId: acc.id,
+      leadId: lead.id,
+      waMessageId: "WA-OLD-16M",
+      senderType: "admin",
+      messageType: "text",
+      content: "Pesan lama",
+    });
+    getDb()
+      .prepare(`UPDATE messages SET created_at = datetime('now', '-16 minutes') WHERE id = ?`)
+      .run(oldMsg.id);
+
+    const resExpired = await fetch(`${baseUrl}/api/leads/${lead.id}/messages/${oldMsg.id}`, {
+      method: "PATCH",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ message: "Coba edit lewat batas" }),
+    });
+    assert.equal(resExpired.status, 400);
+    const bodyExpired = await resExpired.json();
+    assert.ok(String(bodyExpired.error || "").includes("15 menit"));
+    assert.equal(messageRepo.findById(oldMsg.id)?.content, "Pesan lama");
+  });
 });

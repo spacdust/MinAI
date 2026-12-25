@@ -114,6 +114,16 @@ const FUNNEL_STATUSES: LeadStatus[] = [
   "WHITELIST",
 ];
 
+const WA_EDIT_WINDOW_MS = 15 * 60 * 1000;
+
+function getWaEditRemainingMinutes(iso: string | null | undefined, nowMs: number): number {
+  if (!iso) return 0;
+  const ms = Date.parse(iso.includes("T") ? iso : `${iso.replace(" ", "T")}Z`);
+  if (!Number.isFinite(ms)) return 0;
+  const remaining = WA_EDIT_WINDOW_MS - (nowMs - ms);
+  return remaining > 0 ? Math.ceil(remaining / 60_000) : 0;
+}
+
 function formatTime(iso: string): string {
   const date = new Date(iso.includes("T") ? iso : `${iso}Z`);
   if (Number.isNaN(date.getTime())) return "";
@@ -160,6 +170,12 @@ export function InboxPage({
   const [search, setSearch] = useState("");
   const [filter, setFilter] = useState<InboxFilter>("all");
   const [showScrollBottom, setShowScrollBottom] = useState(false);
+  const [nowMs, setNowMs] = useState(() => Date.now());
+
+  useEffect(() => {
+    const timer = setInterval(() => setNowMs(Date.now()), 30_000);
+    return () => clearInterval(timer);
+  }, []);
 
   useEffect(() => {
     if (!quickFilter) return;
@@ -2762,7 +2778,13 @@ export function InboxPage({
                 const msgType = m.message_type ?? "text";
                 const isDeletedMsg = Boolean(m.is_deleted);
                 const canReplyMsg = !isDeletedMsg && Boolean(m.wa_message_id);
-                const canEditMsg = !isCustomer && !isDeletedMsg && msgType === "text" && Boolean(m.wa_message_id);
+                const editRemainingMin = getWaEditRemainingMinutes(m.created_at, nowMs);
+                const canEditMsg =
+                  !isCustomer &&
+                  !isDeletedMsg &&
+                  msgType === "text" &&
+                  Boolean(m.wa_message_id) &&
+                  editRemainingMin > 0;
                 const canDeleteMsg = !isCustomer && !isDeletedMsg;
                 const isEditingThis = editingMessage?.id === m.id;
                 const actionButtons =
@@ -2811,7 +2833,7 @@ export function InboxPage({
                       {canEditMsg && (
                         <button
                           type="button"
-                          title="Edit pesan"
+                          title={`Edit pesan (sisa waktu ${editRemainingMin} menit)`}
                           onClick={() => setEditingMessage({ id: m.id, content: m.content })}
                           className="inline-flex h-6 w-6 items-center justify-center rounded-md text-muted-foreground hover:bg-accent hover:text-foreground"
                         >
