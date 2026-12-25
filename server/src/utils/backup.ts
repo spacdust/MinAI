@@ -3,7 +3,7 @@ import os from "node:os";
 import path from "node:path";
 import zlib from "node:zlib";
 import { env } from "../config/env.js";
-import { getDb } from "../database/db.js";
+import { closeDatabase, getDb, getDbFilePath, initDatabase } from "../database/db.js";
 
 export interface ZipEntry {
   name: string;
@@ -339,4 +339,79 @@ export function restoreMediaFilesFromZip(entries: ZipEntry[]): string[] {
     restored.push(safeName);
   }
   return restored;
+}
+
+export function restoreFullBackupZipFromFile(zipFilePath: string): {
+  dbSizeBytes: number;
+  knowledgeFilesCount: number;
+  mediaFilesCount: number;
+} {
+  const zipBuffer = fs.readFileSync(zipFilePath);
+  const entries = parseZipBuffer(zipBuffer);
+  const dbEntry = entries.find((e) => {
+    const n = e.name.replace(/\\/g, "/").replace(/^\/+/, "");
+    return n === "data/bot.db" || n === "bot.db";
+  });
+
+  if (!dbEntry) {
+    const hasConfigJson = entries.some((e) => e.name.replace(/\\/g, "/") === "config.json");
+    if (hasConfigJson) {
+      throw new Error(
+        "File ini adalah Backup Pengaturan/Template (config.json), bukan Full Backup Database. Gunakan tombol Restore di kartu Pengaturan & Knowledge."
+      );
+    }
+    throw new Error("File data/bot.db tidak ditemukan di dalam arsip ZIP.");
+  }
+
+  const magic = dbEntry.data.subarray(0, 16).toString("utf8");
+  if (!magic.startsWith("SQLite format 3")) {
+    throw new Error("Isi data/bot.db di dalam ZIP bukan database SQLite yang valid.");
+  }
+
+  const targetDbPath = getDbFilePath();
+  fs.mkdirSync(path.dirname(targetDbPath), { recursive: true });
+  closeDatabase();
+  try {
+    for (const suffix of ["-wal", "-shm"]) {
+      const sidecar = `${targetDbPath}${suffix}`;
+      if (fs.existsSync(sidecar)) {
+        fs.unlinkSync(sidecar);
+      }
+    }
+    fs.writeFileSync(targetDbPath, dbEntry.data);
+  } finally {
+    initDatabase();
+  }
+
+  const knowledgeDir = path.join(env.rootDir, "knowledge");
+  fs.mkdirSync(knowledgeDir, { recursive: true });
+  let knowledgeFilesCount = 0;
+  for (const entry of entries) {
+    const normalized = entry.name.replace(/\\/g, "/").replace(/^\/+/, "");
+    if (!normalized.startsWith("knowledge/")) continue;
+    const rel = normalized.slice("knowledge/".length);
+    if (!rel || rel.includes("..") || path.isAbsolute(rel)) continue;
+    const dest = path.join(knowledgeDir, rel);
+    fs.mkdirSync(path.dirname(dest), { recursive: true });
+    fs.writeFileSync(dest, entry.data);
+    knowledgeFilesCount += 1;
+  }
+
+  const mediaDir = path.join(env.rootDir, "data", "media");
+  fs.mkdirSync(mediaDir, { recursive: true });
+  let mediaFilesCount = 0;
+  for (const entry of entries) {
+    const normalized = entry.name.replace(/\\/g, "/").replace(/^\/+/, "");
+    if (!normalized.startsWith("data/media/") && !normalized.startsWith("media/")) continue;
+    const safeName = path.basename(normalized);
+    if (!safeName || safeName === "." || safeName === "..") continue;
+    fs.writeFileSync(path.join(mediaDir, safeName), entry.data);
+    mediaFilesCount += 1;
+  }
+
+  return {
+    dbSizeBytes: dbEntry.data.length,
+    knowledgeFilesCount,
+    mediaFilesCount,
+  };
 }

@@ -144,6 +144,21 @@ export const DEFAULT_ACCOUNT_SETTINGS: Record<string, string> = {
   ]),
 };
 
+export function getDbFilePath(): string {
+  const dataDir = path.join(env.rootDir, "data");
+  return process.env.DB_PATH?.trim() || path.join(dataDir, "bot.db");
+}
+
+export function closeDatabase(): void {
+  if (!dbInstance) return;
+  try {
+    dbInstance.close();
+  } catch {
+    // ignore close error
+  }
+  dbInstance = null;
+}
+
 export function getDb(): DatabaseSync {
   if (!dbInstance) {
     throw new Error("Database not initialized. Call initDatabase() first.");

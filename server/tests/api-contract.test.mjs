@@ -988,4 +988,42 @@ describe("MinAI HTTP API & Socket.IO Contract Suite", () => {
     assert.equal(bodyResume.lead.crm_paused, 0);
     assert.equal(bodyResume.contact.crm_enabled, 1);
   });
+
+  it("POST /api/backup/restore-full restores full ZIP backup and /restore-config-zip rejects full backup ZIP clearly", async () => {
+    const { createBackupZipBuffer } = await import("../dist/utils/backup.js");
+    const { leadRepo } = await import("../dist/database/repositories.js");
+
+    // Seed a recognizable lead before creating full backup
+    const seeded = leadRepo.upsertFromIncoming({
+      accountId: 1,
+      jid: "6281999888777@s.whatsapp.net",
+      phone: "6281999888777",
+      pushName: "Backup Seed Lead",
+    });
+    const { buffer } = createBackupZipBuffer(false);
+
+    // 1. Uploading Full Backup ZIP to /restore-config-zip must return 400 with clear guidance
+    const formWrong = new FormData();
+    formWrong.append("file", new Blob([buffer], { type: "application/zip" }), "full-backup.zip");
+    const resWrong = await fetch(`${baseUrl}/api/backup/restore-config-zip?accountId=1`, {
+      method: "POST",
+      body: formWrong,
+    });
+    assert.equal(resWrong.status, 400);
+    const bodyWrong = await resWrong.json();
+    assert.ok(String(bodyWrong.error || "").includes("Restore Full"));
+
+    // 2. Uploading Full Backup ZIP to /restore-full restores data/bot.db cleanly
+    const formFull = new FormData();
+    formFull.append("file", new Blob([buffer], { type: "application/zip" }), "full-backup.zip");
+    const resFull = await fetch(`${baseUrl}/api/backup/restore-full?accountId=1`, {
+      method: "POST",
+      body: formFull,
+    });
+    assert.equal(resFull.status, 200);
+    const bodyFull = await resFull.json();
+    assert.equal(bodyFull.ok, true);
+    assert.ok(bodyFull.dbSizeBytes > 0);
+    assert.equal(leadRepo.findById(seeded.id)?.phone, "6281999888777");
+  });
 });

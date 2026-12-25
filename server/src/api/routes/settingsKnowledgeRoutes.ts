@@ -1,3 +1,4 @@
+import fs from "node:fs";
 import type { Router } from "express";
 import type { Server as SocketIOServer } from "socket.io";
 import { env } from "../../config/env.js";
@@ -9,6 +10,7 @@ import {
   createConfigZipBuffer,
   getBackupInfo,
   parseZipBuffer,
+  restoreFullBackupZipFromFile,
   restoreMediaFilesFromZip,
 } from "../../utils/backup.js";
 import {
@@ -18,7 +20,7 @@ import {
 } from "../../utils/autoUpdater.js";
 import { logActivity, maskSensitiveValue, queryActivityLogs } from "../../utils/activityLogger.js";
 import { saveOutgoingMediaBuffer } from "../../whatsapp/media.js";
-import { parseAccountId, uploadBackupZip, uploadImage } from "./helpers.js";
+import { parseAccountId, uploadBackupZip, uploadFullBackupZip, uploadImage } from "./helpers.js";
 
 export function registerSettingsKnowledgeRoutes(apiRouter: Router, io: SocketIOServer): void {
   apiRouter.get("/knowledge", (req, res) => {
@@ -304,7 +306,15 @@ export function registerSettingsKnowledgeRoutes(apiRouter: Router, io: SocketIOS
       const entries = parseZipBuffer(req.file.buffer);
       const configEntry = entries.find((e) => e.name.replace(/\\/g, "/") === "config.json");
       if (!configEntry) {
-        res.status(400).json({ error: "File config.json tidak ditemukan di dalam ZIP" });
+        const hasBotDb = entries.some((e) => {
+          const n = e.name.replace(/\\/g, "/").replace(/^\/+/, "");
+          return n === "data/bot.db" || n === "bot.db";
+        });
+        res.status(400).json({
+          error: hasBotDb
+            ? "File ini adalah Full Backup (berisi data/bot.db), bukan Template Pengaturan. Gunakan tombol Restore Full Backup (.zip) di kartu sebelah kanan."
+            : "File config.json tidak ditemukan di dalam ZIP",
+        });
         return;
       }
 
@@ -371,6 +381,39 @@ export function registerSettingsKnowledgeRoutes(apiRouter: Router, io: SocketIOS
       res.status(500).json({
         error: err instanceof Error ? err.message : "Gagal membuat file backup",
       });
+    }
+  });
+
+  apiRouter.post("/backup/restore-full", uploadFullBackupZip.single("file"), (req, res) => {
+    const accountId = parseAccountId(req);
+    const uploadedPath = req.file?.path;
+    if (!uploadedPath) {
+      res.status(400).json({ error: "File .zip full backup tidak ditemukan" });
+      return;
+    }
+    try {
+      const result = restoreFullBackupZipFromFile(uploadedPath);
+      io.emit("data:cleared", { accountId, scope: "full_restore" });
+      logActivity({
+        accountId,
+        actor: "admin",
+        category: "data",
+        action: "restore_full_backup",
+        summary: `Admin me-restore Full Backup ZIP (DB ${(result.dbSizeBytes / 1024).toFixed(0)} KB, ${result.knowledgeFilesCount} knowledge, ${result.mediaFilesCount} media)`,
+      });
+      res.json({ ok: true, ...result });
+    } catch (err) {
+      res.status(400).json({
+        error: err instanceof Error ? err.message : "Gagal memulihkan Full Backup ZIP",
+      });
+    } finally {
+      if (fs.existsSync(uploadedPath)) {
+        try {
+          fs.unlinkSync(uploadedPath);
+        } catch {
+          // ignore cleanup error
+        }
+      }
     }
   });
 

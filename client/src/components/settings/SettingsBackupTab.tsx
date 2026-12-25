@@ -30,9 +30,14 @@ export function SettingsBackupTab({
   const { toast } = useToast();
   const [includeMediaBackup, setIncludeMediaBackup] = useState(true);
   const [downloadingBackup, setDownloadingBackup] = useState(false);
+  const [downloadProgress, setDownloadProgress] = useState<{ pct: number; loaded: number; total: number } | null>(null);
   const [downloadingConfigBackup, setDownloadingConfigBackup] = useState(false);
   const [downloadingConfigZip, setDownloadingConfigZip] = useState(false);
   const [restoringConfig, setRestoringConfig] = useState(false);
+  const [configUploadProgress, setConfigUploadProgress] = useState<{ pct: number; loaded: number; total: number } | null>(null);
+  const [pendingFullRestoreFile, setPendingFullRestoreFile] = useState<File | null>(null);
+  const [restoringFull, setRestoringFull] = useState(false);
+  const [fullUploadProgress, setFullUploadProgress] = useState<{ pct: number; loaded: number; total: number } | null>(null);
   const [pendingRestorePayload, setPendingRestorePayload] = useState<{
     filename: string;
     settings?: Record<string, unknown>;
@@ -246,50 +251,121 @@ export function SettingsBackupTab({
                   />
                 </div>
 
-                <Button
-                  type="button"
-                  variant="outline"
-                  className="w-full"
-                  disabled={downloadingBackup}
-                  onClick={async () => {
-                    setDownloadingBackup(true);
-                    try {
-                      const res = await fetch(
-                        `/api/backup/download?includeMedia=${String(includeMediaBackup)}`
-                      );
-                      if (!res.ok) throw new Error("Gagal mengunduh backup");
-                      const blob = await res.blob();
-                      const url = URL.createObjectURL(blob);
-                      const a = document.createElement("a");
-                      a.href = url;
-                      a.download = `minai-backup-${new Date().toISOString().slice(0, 10)}.zip`;
-                      document.body.appendChild(a);
-                      a.click();
-                      a.remove();
-                      URL.revokeObjectURL(url);
-                      toast({
-                        type: "success",
-                        title: "Backup berhasil diunduh",
-                        description: "Simpan file .zip di tempat aman.",
-                      });
-                    } catch (err) {
-                      toast({
-                        type: "error",
-                        title: "Gagal membuat backup",
-                        description: err instanceof Error ? err.message : undefined,
-                      });
-                    } finally {
-                      setDownloadingBackup(false);
-                    }
-                  }}
-                >
-                  {downloadingBackup ? (
-                    <Loader2 className="h-4 w-4 animate-spin" />
-                  ) : (
-                    <Download className="h-4 w-4" />
-                  )}
-                  {downloadingBackup ? "Menyiapkan ZIP..." : "Unduh Backup (.zip)"}
-                </Button>
+                <div className="grid gap-2 sm:grid-cols-2">
+                  <Button
+                    type="button"
+                    variant="outline"
+                    className="w-full"
+                    disabled={downloadingBackup}
+                    onClick={async () => {
+                      setDownloadingBackup(true);
+                      setDownloadProgress(null);
+                      try {
+                        const res = await fetch(
+                          `/api/backup/download?includeMedia=${String(includeMediaBackup)}`
+                        );
+                        if (!res.ok) throw new Error("Gagal mengunduh backup");
+                        const total = Number(res.headers.get("Content-Length") ?? 0);
+                        let blob: Blob;
+                        if (res.body) {
+                          const reader = res.body.getReader();
+                          const chunks: Uint8Array<ArrayBuffer>[] = [];
+                          let loaded = 0;
+                          while (true) {
+                            const { done, value } = await reader.read();
+                            if (done) break;
+                            if (value) {
+                              chunks.push(new Uint8Array(value));
+                              loaded += value.byteLength;
+                              const pct = total > 0 ? Math.min(100, Math.round((loaded / total) * 100)) : 0;
+                              setDownloadProgress({ pct, loaded, total });
+                            }
+                          }
+                          blob = new Blob(chunks, { type: "application/zip" });
+                        } else {
+                          blob = await res.blob();
+                        }
+                        const url = URL.createObjectURL(blob);
+                        const a = document.createElement("a");
+                        a.href = url;
+                        a.download = `minai-backup-${new Date().toISOString().slice(0, 10)}.zip`;
+                        document.body.appendChild(a);
+                        a.click();
+                        a.remove();
+                        URL.revokeObjectURL(url);
+                        toast({
+                          type: "success",
+                          title: "Backup berhasil diunduh",
+                          description: "Simpan file .zip di tempat aman.",
+                        });
+                      } catch (err) {
+                        toast({
+                          type: "error",
+                          title: "Gagal membuat backup",
+                          description: err instanceof Error ? err.message : undefined,
+                        });
+                      } finally {
+                        setDownloadingBackup(false);
+                        setDownloadProgress(null);
+                      }
+                    }}
+                  >
+                    {downloadingBackup ? (
+                      <Loader2 className="h-4 w-4 animate-spin" />
+                    ) : (
+                      <Download className="h-4 w-4" />
+                    )}
+                    {downloadingBackup
+                      ? downloadProgress && downloadProgress.total > 0
+                        ? `Mengunduh ${downloadProgress.pct}%`
+                        : "Menyiapkan ZIP..."
+                      : "Unduh Backup (.zip)"}
+                  </Button>
+
+                  <label className="inline-flex h-9 w-full cursor-pointer items-center justify-center gap-2 whitespace-nowrap rounded-md border border-input bg-background px-3 text-xs font-medium transition-colors hover:bg-accent">
+                    <Upload className="h-4 w-4 shrink-0 text-primary" />
+                    <span>Restore Full (.zip)</span>
+                    <input
+                      type="file"
+                      accept=".zip,application/zip"
+                      className="hidden"
+                      onChange={(e) => {
+                        const file = e.target.files?.[0];
+                        e.target.value = "";
+                        if (!file) return;
+                        if (!file.name.toLowerCase().endsWith(".zip")) {
+                          toast({
+                            type: "error",
+                            title: "Format tidak didukung",
+                            description: "Pilih file Full Backup berformat .zip.",
+                          });
+                          return;
+                        }
+                        setPendingFullRestoreFile(file);
+                      }}
+                    />
+                  </label>
+                </div>
+
+                {downloadingBackup && downloadProgress && (
+                  <div className="space-y-1 rounded-md border border-border bg-secondary/20 p-2.5 text-[11px]">
+                    <div className="flex items-center justify-between text-muted-foreground">
+                      <span>Mengunduh arsip Full Backup...</span>
+                      <span className="font-mono font-semibold text-foreground">
+                        {formatBytes(downloadProgress.loaded)}
+                        {downloadProgress.total > 0 ? ` / ${formatBytes(downloadProgress.total)} (${downloadProgress.pct}%)` : ""}
+                      </span>
+                    </div>
+                    {downloadProgress.total > 0 && (
+                      <div className="h-1.5 w-full overflow-hidden rounded-full bg-muted">
+                        <div
+                          className="h-full rounded-full bg-primary transition-all duration-200"
+                          style={{ width: `${downloadProgress.pct}%` }}
+                        />
+                      </div>
+                    )}
+                  </div>
+                )}
               </CardContent>
             </Card>
 
@@ -398,15 +474,48 @@ export function SettingsBackupTab({
                     File: <span className="font-mono text-foreground">{pendingRestorePayload.filename}</span>
                   </p>
                   <div className="mt-2 rounded-md border border-border bg-secondary/30 p-2.5 text-xs">
-                    <p>
-                      &bull; Pengaturan ditemukan:{" "}
-                      <strong>{Object.keys(pendingRestorePayload.settings ?? {}).length}</strong> item
-                    </p>
-                    <p>
-                      &bull; File Knowledge ditemukan:{" "}
-                      <strong>{Object.keys(pendingRestorePayload.knowledge ?? {}).length}</strong> file
-                    </p>
+                    {pendingRestorePayload.zipFile ? (
+                      <>
+                        <p>
+                          &bull; Jenis file: <strong>Paket Template ZIP</strong> ({formatBytes(pendingRestorePayload.zipFile.size)})
+                        </p>
+                        <p className="mt-0.5 text-[11px] text-muted-foreground">
+                          Catatan: Jika file ini adalah Full Backup (<code>bot.db</code>), gunakan tombol <strong>Restore Full (.zip)</strong> di kartu sebelah kanan.
+                        </p>
+                      </>
+                    ) : (
+                      <>
+                        <p>
+                          &bull; Pengaturan ditemukan:{" "}
+                          <strong>{Object.keys(pendingRestorePayload.settings ?? {}).length}</strong> item
+                        </p>
+                        <p>
+                          &bull; File Knowledge ditemukan:{" "}
+                          <strong>{Object.keys(pendingRestorePayload.knowledge ?? {}).length}</strong> file
+                        </p>
+                      </>
+                    )}
                   </div>
+                  {restoringConfig && configUploadProgress && (
+                    <div className="mt-2 space-y-1 rounded-md border border-border bg-secondary/20 p-2.5 text-[11px]">
+                      <div className="flex items-center justify-between text-muted-foreground">
+                        <span>
+                          {configUploadProgress.pct < 100
+                            ? "Mengunggah template ZIP..."
+                            : "Memulihkan pengaturan di server..."}
+                        </span>
+                        <span className="font-mono font-semibold text-foreground">
+                          {configUploadProgress.pct}% ({formatBytes(configUploadProgress.loaded)})
+                        </span>
+                      </div>
+                      <div className="h-1.5 w-full overflow-hidden rounded-full bg-muted">
+                        <div
+                          className="h-full rounded-full bg-primary transition-all duration-200"
+                          style={{ width: `${configUploadProgress.pct}%` }}
+                        />
+                      </div>
+                    </div>
+                  )}
                   <p className="pt-1 text-[11px] text-muted-foreground">
                     Pengaturan &amp; knowledge saat ini akan ditimpa. Riwayat chat, kontak, dan sesi WA tidak berubah.
                   </p>
@@ -428,9 +537,13 @@ export function SettingsBackupTab({
                   disabled={restoringConfig}
                   onClick={async () => {
                     setRestoringConfig(true);
+                    setConfigUploadProgress(null);
                     try {
                       if (pendingRestorePayload.zipFile) {
-                        const res = await api.restoreConfigZipBackup(pendingRestorePayload.zipFile);
+                        const res = await api.restoreConfigZipBackup(
+                          pendingRestorePayload.zipFile,
+                          (pct, loaded, total) => setConfigUploadProgress({ pct, loaded, total })
+                        );
                         setPendingRestorePayload(null);
                         void api.getBackupInfo().then(setBackupInfo).catch(() => {});
                         toast({
@@ -459,6 +572,7 @@ export function SettingsBackupTab({
                       });
                     } finally {
                       setRestoringConfig(false);
+                      setConfigUploadProgress(null);
                     }
                   }}
                 >
@@ -468,6 +582,114 @@ export function SettingsBackupTab({
                     <Upload className="h-4 w-4" />
                   )}
                   {restoringConfig ? "Memulihkan..." : "Ya, Restore Sekarang"}
+                </Button>
+              </div>
+            </div>
+          </div>,
+          document.body
+        )}
+      {pendingFullRestoreFile &&
+        createPortal(
+          <div
+            className="fixed inset-0 z-50 flex items-center justify-center bg-black/50 p-4 backdrop-blur-[2px]"
+            onClick={() => !restoringFull && setPendingFullRestoreFile(null)}
+          >
+            <div
+              className="w-full max-w-md rounded-xl border border-border bg-card p-5 text-card-foreground shadow-xl"
+              onClick={(e) => e.stopPropagation()}
+            >
+              <div className="flex items-start gap-3">
+                <div className="rounded-full bg-amber-500/15 p-2 text-amber-600 dark:text-amber-400">
+                  <Database className="h-5 w-5" />
+                </div>
+                <div className="min-w-0 flex-1 space-y-1.5">
+                  <h4 className="text-sm font-semibold">Restore Full Backup Database?</h4>
+                  <p className="truncate text-xs text-muted-foreground">
+                    File: <span className="font-mono text-foreground">{pendingFullRestoreFile.name}</span>
+                  </p>
+                  <div className="rounded-md border border-border bg-secondary/30 p-2.5 text-xs">
+                    <p>
+                      &bull; Ukuran file: <strong>{formatBytes(pendingFullRestoreFile.size)}</strong>
+                    </p>
+                    <p className="mt-1 text-[11px] text-muted-foreground">
+                      Seluruh database (<code>bot.db</code>: chat, pelanggan, order, CRM, pengaturan &amp; API Key AI), folder <code>knowledge/</code>, dan <code>data/media/</code> akan dipulihkan dari file ini.
+                    </p>
+                  </div>
+                  {restoringFull && (
+                    <div className="space-y-1.5 rounded-md border border-primary/30 bg-primary/5 p-2.5 text-xs">
+                      <div className="flex items-center justify-between">
+                        <span className="font-medium text-foreground">
+                          {fullUploadProgress && fullUploadProgress.pct < 100
+                            ? "Mengunggah Full Backup ke server..."
+                            : "Mengekstrak & memulihkan database..."}
+                        </span>
+                        <span className="font-mono font-semibold text-primary">
+                          {fullUploadProgress ? `${fullUploadProgress.pct}%` : "0%"}
+                        </span>
+                      </div>
+                      <div className="h-2 w-full overflow-hidden rounded-full bg-muted">
+                        <div
+                          className="h-full rounded-full bg-primary transition-all duration-200"
+                          style={{ width: `${fullUploadProgress?.pct ?? 0}%` }}
+                        />
+                      </div>
+                      {fullUploadProgress && (
+                        <p className="text-[11px] text-muted-foreground tabular-nums">
+                          {formatBytes(fullUploadProgress.loaded)} / {formatBytes(fullUploadProgress.total)}
+                        </p>
+                      )}
+                    </div>
+                  )}
+                </div>
+              </div>
+              <div className="mt-5 flex justify-end gap-2">
+                <Button
+                  type="button"
+                  size="sm"
+                  variant="outline"
+                  disabled={restoringFull}
+                  onClick={() => setPendingFullRestoreFile(null)}
+                >
+                  Batal
+                </Button>
+                <Button
+                  type="button"
+                  size="sm"
+                  disabled={restoringFull}
+                  onClick={async () => {
+                    setRestoringFull(true);
+                    setFullUploadProgress({ pct: 0, loaded: 0, total: pendingFullRestoreFile.size });
+                    try {
+                      const res = await api.restoreFullBackupZip(
+                        pendingFullRestoreFile,
+                        (pct, loaded, total) => setFullUploadProgress({ pct, loaded, total })
+                      );
+                      setPendingFullRestoreFile(null);
+                      void api.getBackupInfo().then(setBackupInfo).catch(() => {});
+                      toast({
+                        type: "success",
+                        title: "Full Backup berhasil dipulihkan",
+                        description: `DB ${formatBytes(res.dbSizeBytes)}, ${res.knowledgeFilesCount} knowledge, & ${res.mediaFilesCount} media dipulihkan. Memuat ulang...`,
+                      });
+                      setTimeout(() => window.location.reload(), 1400);
+                    } catch (err) {
+                      toast({
+                        type: "error",
+                        title: "Gagal memulihkan Full Backup",
+                        description: err instanceof Error ? err.message : undefined,
+                      });
+                    } finally {
+                      setRestoringFull(false);
+                      setFullUploadProgress(null);
+                    }
+                  }}
+                >
+                  {restoringFull ? (
+                    <Loader2 className="h-4 w-4 animate-spin" />
+                  ) : (
+                    <Upload className="h-4 w-4" />
+                  )}
+                  {restoringFull ? "Memulihkan..." : "Ya, Restore Full"}
                 </Button>
               </div>
             </div>

@@ -103,6 +103,42 @@ async function requestJson<T>(url: string, init?: RequestInit): Promise<T> {
   return (data ?? ({} as T));
 }
 
+function uploadZipWithProgress<T extends { error?: string }>(
+  url: string,
+  file: File,
+  onProgress?: (pct: number, loaded: number, total: number) => void
+): Promise<T> {
+  return new Promise((resolve, reject) => {
+    const xhr = new XMLHttpRequest();
+    xhr.open("POST", url);
+    xhr.upload.onprogress = (ev) => {
+      if (ev.lengthComputable && ev.total > 0) {
+        const pct = Math.min(100, Math.round((ev.loaded / ev.total) * 100));
+        onProgress?.(pct, ev.loaded, ev.total);
+      }
+    };
+    xhr.onload = () => {
+      let data: T | null = null;
+      try {
+        data = xhr.responseText ? (JSON.parse(xhr.responseText) as T) : null;
+      } catch {
+        data = null;
+      }
+      if (xhr.status >= 200 && xhr.status < 300) {
+        resolve(data ?? ({} as T));
+      } else {
+        reject(new Error(data?.error || `Gagal upload backup (${xhr.status})`));
+      }
+    };
+    xhr.onerror = () => {
+      reject(new Error("Koneksi terputus saat mengunggah file backup."));
+    };
+    const formData = new FormData();
+    formData.append("file", file);
+    xhr.send(formData);
+  });
+}
+
 export const api = {
   getAccounts: () => requestJson<{ accounts: Account[] }>("/api/accounts"),
   createAccount: (
@@ -808,28 +844,41 @@ export const api = {
       method: "POST",
       body: JSON.stringify({ accountId: activeAccountId, ...payload }),
     }),
-  restoreConfigZipBackup: async (file: File) => {
-    const formData = new FormData();
-    formData.append("file", file);
-    const res = await fetch(`/api/backup/restore-config-zip?accountId=${activeAccountId}`, {
-      method: "POST",
-      body: formData,
-    });
-    const data = (await res.json()) as {
+  restoreConfigZipBackup: async (
+    file: File,
+    onProgress?: (pct: number, loaded: number, total: number) => void
+  ) => {
+    const data = await uploadZipWithProgress<{
       ok?: boolean;
       restoredSettingsCount?: number;
       restoredKnowledgeFiles?: string[];
       restoredMediaCount?: number;
       error?: string;
-    };
-    if (!res.ok) {
-      throw new Error(data.error || "Gagal restore template ZIP");
-    }
+    }>(`/api/backup/restore-config-zip?accountId=${activeAccountId}`, file, onProgress);
     return {
       ok: Boolean(data.ok),
       restoredSettingsCount: Number(data.restoredSettingsCount ?? 0),
       restoredKnowledgeFiles: data.restoredKnowledgeFiles ?? [],
       restoredMediaCount: Number(data.restoredMediaCount ?? 0),
+    };
+  },
+
+  restoreFullBackupZip: async (
+    file: File,
+    onProgress?: (pct: number, loaded: number, total: number) => void
+  ) => {
+    const data = await uploadZipWithProgress<{
+      ok?: boolean;
+      dbSizeBytes?: number;
+      knowledgeFilesCount?: number;
+      mediaFilesCount?: number;
+      error?: string;
+    }>(`/api/backup/restore-full?accountId=${activeAccountId}`, file, onProgress);
+    return {
+      ok: Boolean(data.ok),
+      dbSizeBytes: Number(data.dbSizeBytes ?? 0),
+      knowledgeFilesCount: Number(data.knowledgeFilesCount ?? 0),
+      mediaFilesCount: Number(data.mediaFilesCount ?? 0),
     };
   },
 

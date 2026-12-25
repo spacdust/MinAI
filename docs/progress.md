@@ -53,6 +53,9 @@ Dokumen ini mencatat status pengerjaan aktual dari proyek **MinAI (Admin AI)**.
 ---
 
 ## Catatan Update
+- **2026-12-25 (Restore Full Backup ZIP & Progress Bar Upload/Download)**:
+  - **Backend**: Menambahkan `closeDatabase()` & `getDbFilePath()` (`db.ts`), `uploadFullBackupZip` disk-storage hingga 2 GB (`helpers.ts`), `restoreFullBackupZipFromFile()` (`backup.ts`), serta endpoint `POST /api/backup/restore-full` (`settingsKnowledgeRoutes.ts`). Juga memperjelas pesan error bila file Full Backup (`bot.db`) salah diunggah ke `/api/backup/restore-config-zip`.
+  - **Frontend**: Menambahkan `uploadZipWithProgress()` berbasis `XMLHttpRequest` & `api.restoreFullBackupZip()` (`api.ts`), tombol **Restore Full (.zip)** beserta modal konfirmasi, progress bar upload real-time (`%` + MB) dan status ekstraksi server, serta progress bar download ZIP di `SettingsBackupTab.tsx`.
 - **2026-12-25 (Batal Otomatis Saat Label `Order baru` Dilepas & Akurasi Statistik Pesanan)**:
   - Menambahkan `orderRepo.cancelPendingForLead()` (`orderRepo.ts`) serta `isNewOrderLabel()` & normalisasi karakter tak terlihat `\u200e`/`\u200f` di `isOrderCompletionLabel()` (`waLabels.ts`): melepas label `Order baru` secara manual (dari Dashboard maupun HP Utama) tanpa label selesai akan otomatis membatalkan pesanan `PENDING` (`CANCELLED`) dan mengembalikan status `CLOSING` ke `INTERESTED`, sedangkan pemasangan label selesai (`selesai`, `Order selesai`, `Orderan selesai`, `RO 1–3`) tetap mengonfirmasi pesanan menjadi `CONFIRMED`.
   - Memperbarui `leadRepo.getStats()` (`leadRepo.ts`) dan fallback `OverviewPage.tsx` agar pesanan `CANCELLED` tidak lagi ikut terhitung di **Pesanan Hari Ini** maupun **Total Pesanan**.
