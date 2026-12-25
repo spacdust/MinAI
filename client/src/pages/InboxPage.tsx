@@ -684,40 +684,49 @@ export function InboxPage({
     [filteredLeads, visibleLeadCount]
   );
 
-  const tabAlertCounts = useMemo(() => {
-    const counts: Partial<Record<InboxFilter, number>> = {};
+  const tabAlertBadges = useMemo(() => {
+    const counts: Partial<Record<InboxFilter, { unread: number; needHuman: number }>> = {};
+    const bump = (key: InboxFilter, hasUnread: boolean, isNeedHuman: boolean) => {
+      const cur = counts[key] ?? { unread: 0, needHuman: 0 };
+      if (hasUnread) cur.unread += 1;
+      if (isNeedHuman) cur.needHuman += 1;
+      counts[key] = cur;
+    };
     for (const l of leads) {
       if (!l.last_message_preview && !l.last_sender) continue;
       if (l.status === "HISTORY_CHAT") continue;
       const hasUnread = Boolean(l.is_unread);
-      if (!hasUnread) continue;
+      const isNeedHuman = l.status === "NEED_HUMAN";
+      if (!hasUnread && !isNeedHuman) continue;
       if (l.jid.endsWith("@g.us")) {
-        counts.groups = (counts.groups ?? 0) + 1;
+        bump("groups", hasUnread, isNeedHuman);
         continue;
       }
       if (l.status === "WHITELIST") {
-        counts.whitelist = (counts.whitelist ?? 0) + 1;
+        bump("whitelist", hasUnread, isNeedHuman);
         continue;
       }
-      counts.unread = (counts.unread ?? 0) + 1;
-      if (l.status === "NEED_HUMAN") {
-        counts.need_human = (counts.need_human ?? 0) + 1;
+      bump("all", hasUnread, isNeedHuman);
+      if (hasUnread) bump("unread", hasUnread, isNeedHuman);
+      if (isNeedHuman) bump("need_human", hasUnread, isNeedHuman);
+      if (!l.is_paused) bump("ai", hasUnread, isNeedHuman);
+      if (l.is_paused) bump("paused", hasUnread, isNeedHuman);
+      if (isLeadOrderInProgress(l)) bump("order_in_progress", hasUnread, isNeedHuman);
+      if (
+        (l.followup_step ?? 0) > 0 ||
+        (!l.is_paused &&
+          (l.order_count ?? 0) === 0 &&
+          ["NEW_LEAD", "ASKING", "INTERESTED", "CLOSING"].includes(l.status))
+      ) {
+        bump("followup", hasUnread, isNeedHuman);
       }
-      if (l.is_paused) {
-        counts.paused = (counts.paused ?? 0) + 1;
-      }
-      if (isLeadOrderInProgress(l)) {
-        counts.order_in_progress = (counts.order_in_progress ?? 0) + 1;
-      }
-      if (isLeadInCrm(l)) {
-        counts.crm = (counts.crm ?? 0) + 1;
-      }
+      if (isLeadInCrm(l)) bump("crm", hasUnread, isNeedHuman);
       if (!(l.ad_title ?? "").trim() && !(l.ad_source ?? "").trim()) {
-        counts.non_fb_ads = (counts.non_fb_ads ?? 0) + 1;
+        bump("non_fb_ads", hasUnread, isNeedHuman);
       }
     }
     return counts;
-  }, [leads, crmByLeadId, crmByPhone]);
+  }, [leads, crmByLeadId, crmByPhone, inProgressOrderLabelSet]);
 
   useEffect(() => {
     if (focusedLeadId) {
@@ -2205,7 +2214,7 @@ export function InboxPage({
           <div className="grid grid-cols-3 gap-1">
             {(
               [
-                { id: "all", label: "Pelanggan" },
+                { id: "all", label: "Semua" },
                 { id: "unread", label: "Belum Dibaca" },
                 { id: "need_human", label: "Ke Admin" },
                 { id: "ai", label: "AI Nyala" },
@@ -2218,12 +2227,18 @@ export function InboxPage({
                 { id: "whitelist", label: "Whitelist" },
               ] as const
             ).map((f) => {
-              const alertCount = f.id === "groups" ? 0 : tabAlertCounts[f.id] ?? 0;
+              const badge = tabAlertBadges[f.id] ?? { unread: 0, needHuman: 0 };
+              const unreadTabCount = badge.unread;
+              const needHumanTabCount = badge.needHuman;
               return (
               <button
                 key={f.id}
                 type="button"
-                title={alertCount > 0 ? `${f.label} (${alertCount} belum dibalas)` : f.label}
+                title={
+                  `${f.label}` +
+                  (unreadTabCount > 0 ? ` • ${unreadTabCount} belum dibaca` : "") +
+                  (needHumanTabCount > 0 ? ` • ${needHumanTabCount} butuh admin` : "")
+                }
                 onClick={() => {
                   setFilter(f.id);
                   setStatusFilter("ALL");
@@ -2236,13 +2251,27 @@ export function InboxPage({
                 )}
               >
                 <span className="truncate">{f.label}</span>
-                {alertCount > 0 && (
+                {unreadTabCount > 0 && (
                   <span
                     className={cn(
-                      "h-1.5 w-1.5 shrink-0 rounded-full",
-                      filter === f.id ? "bg-white" : "bg-emerald-500"
+                      "inline-flex h-4 min-w-4 shrink-0 items-center justify-center rounded-full px-1 text-[9px] font-semibold leading-none tabular-nums",
+                      filter === f.id
+                        ? "bg-white text-emerald-700"
+                        : "bg-emerald-600 text-white"
                     )}
-                  />
+                  >
+                    {unreadTabCount}
+                  </span>
+                )}
+                {needHumanTabCount > 0 && (
+                  <span
+                    className={cn(
+                      "inline-flex h-4 min-w-4 shrink-0 items-center justify-center rounded-full bg-rose-500 px-1 text-[9px] font-semibold leading-none text-white tabular-nums",
+                      filter === f.id && "ring-1 ring-white/50"
+                    )}
+                  >
+                    {needHumanTabCount}
+                  </span>
                 )}
               </button>
               );
