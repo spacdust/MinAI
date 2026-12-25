@@ -1243,9 +1243,14 @@ export function InboxPage({
     }
   };
 
+  const labelToggleSeqRef = useRef<Map<number, number>>(new Map());
+
   const handleToggleChatLabel = async (label: WaLabel) => {
     if (!selectedLead) return;
     const targetLead = selectedLead;
+    const nextSeq = (labelToggleSeqRef.current.get(targetLead.id) ?? 0) + 1;
+    labelToggleSeqRef.current.set(targetLead.id, nextSeq);
+
     const prevLabels = targetLead.labels ?? [];
     const currentlyAssigned = prevLabels.some((l) => l.id === label.id);
     const optimisticLabels = currentlyAssigned
@@ -1254,12 +1259,31 @@ export function InboxPage({
     onLeadUpdated({ ...targetLead, labels: optimisticLabels });
     try {
       const res = await api.toggleLeadLabel(targetLead.id, label.id, !currentlyAssigned);
-      onLeadUpdated({ ...targetLead, labels: res.labels });
+      if (labelToggleSeqRef.current.get(targetLead.id) === nextSeq) {
+        onLeadUpdated({ ...targetLead, labels: res.labels });
+      }
     } catch (err) {
-      onLeadUpdated({ ...targetLead, labels: prevLabels });
+      if (labelToggleSeqRef.current.get(targetLead.id) === nextSeq) {
+        onLeadUpdated({ ...targetLead, labels: prevLabels });
+      }
       toast({
         type: "error",
         title: "Gagal memperbarui label chat",
+        description: err instanceof Error ? err.message : undefined,
+      });
+    }
+  };
+
+  const handleOpenGroupSenderChat = async (senderQuery: string, groupJid: string) => {
+    try {
+      const res = await api.openChatFromGroupSender(senderQuery, groupJid);
+      onLeadUpdated(res.lead);
+      setSelectedLeadId(res.lead.id);
+      setMobileShowChat(true);
+    } catch (err) {
+      toast({
+        type: "error",
+        title: "Tidak bisa membuka chat pribadi",
         description: err instanceof Error ? err.message : undefined,
       });
     }
@@ -2828,17 +2852,27 @@ export function InboxPage({
                       )}
                     >
                       <div className="mb-1 flex items-center justify-between gap-3 text-[10px] opacity-80">
-                        <span
-                          className={cn(
-                            "flex items-center gap-1",
-                            groupSenderName &&
-                              cn("font-semibold opacity-100", getGroupSenderColorClass(groupSenderName))
-                          )}
-                        >
-                          {m.sender_type === "bot" && <Bot className="h-3 w-3" />}
-                          {m.sender_type === "admin" && <User className="h-3 w-3" />}
-                          {groupSenderName || customerHeaderName}
-                        </span>
+                        {groupSenderName ? (
+                          <button
+                            type="button"
+                            title={`Klik untuk chat pribadi dengan ${groupSenderName}`}
+                            onClick={() =>
+                              void handleOpenGroupSenderChat(groupSenderName, selectedLead.jid)
+                            }
+                            className={cn(
+                              "flex items-center gap-1 text-left font-semibold opacity-100 hover:underline",
+                              getGroupSenderColorClass(groupSenderName)
+                            )}
+                          >
+                            {groupSenderName}
+                          </button>
+                        ) : (
+                          <span className="flex items-center gap-1">
+                            {m.sender_type === "bot" && <Bot className="h-3 w-3" />}
+                            {m.sender_type === "admin" && <User className="h-3 w-3" />}
+                            {customerHeaderName}
+                          </span>
+                        )}
                         <span className="inline-flex items-center gap-1">
                           {m.edited_at && !isDeletedMsg ? "diedit · " : ""}
                           {formatTime(m.created_at)}

@@ -357,6 +357,11 @@ export const api = {
       method: "POST",
       body: JSON.stringify({ labelId, assign }),
     }),
+  openChatFromGroupSender: (query: string, groupJid?: string) =>
+    requestJson<{ ok: boolean; lead: Lead }>(withAccountQuery("/api/leads/open-from-group"), {
+      method: "POST",
+      body: JSON.stringify({ accountId: activeAccountId, query, groupJid }),
+    }),
   bulkUpdateLeadStatus: (ids: number[], status: LeadStatus) =>
     requestJson<{ ok: boolean; updated: number; leads: Lead[] }>(
       withAccountQuery("/api/leads/bulk-status"),

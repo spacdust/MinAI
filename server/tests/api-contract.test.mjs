@@ -789,4 +789,55 @@ describe("MinAI HTTP API & Socket.IO Contract Suite", () => {
       rt.state.status = "disconnected";
     }
   });
+
+  it("POST /api/leads/open-from-group opens or creates a private lead from group sender phone/name with account isolation", async () => {
+    const { accountRepo, leadRepo } = await import("../dist/database/repositories.js");
+    const accA = accountRepo.create("Group Open A");
+    const accB = accountRepo.create("Group Open B");
+
+    leadRepo.upsertFromIncoming({
+      accountId: accB.id,
+      jid: "6287711122233@s.whatsapp.net",
+      phone: "6287711122233",
+      pushName: "Kurir B",
+    });
+
+    // 400 empty query
+    const res400 = await fetch(`${baseUrl}/api/leads/open-from-group`, {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ accountId: accA.id, query: "  " }),
+    });
+    assert.equal(res400.status, 400);
+
+    // 200 phone number creates private chat in accA without leaking accB
+    const resPhone = await fetch(`${baseUrl}/api/leads/open-from-group`, {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ accountId: accA.id, query: "081234567890" }),
+    });
+    assert.equal(resPhone.status, 200);
+    const bodyPhone = await resPhone.json();
+    assert.equal(bodyPhone.ok, true);
+    assert.equal(bodyPhone.lead.phone, "6281234567890");
+    assert.equal(bodyPhone.lead.account_id, accA.id);
+
+    // 404 unknown display name in accA (even though "Kurir B" exists in accB)
+    const res404 = await fetch(`${baseUrl}/api/leads/open-from-group`, {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ accountId: accA.id, query: "Kurir B" }),
+    });
+    assert.equal(res404.status, 404);
+
+    // 200 known display name in accB
+    const resNameB = await fetch(`${baseUrl}/api/leads/open-from-group`, {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ accountId: accB.id, query: "~Kurir B" }),
+    });
+    assert.equal(resNameB.status, 200);
+    const bodyNameB = await resNameB.json();
+    assert.equal(bodyNameB.lead.phone, "6287711122233");
+  });
 });

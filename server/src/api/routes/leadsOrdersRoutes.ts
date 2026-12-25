@@ -1,6 +1,10 @@
 import type { Router } from "express";
 import type { Server as SocketIOServer } from "socket.io";
+import { getDb } from "../../database/db.js";
+import { normalizeIndoPhone } from "../../database/repos/shared.js";
 import { crmRepo, labelRepo, leadRepo, messageRepo, orderRepo, settingsRepo, type LeadStatus, type OrderStatus } from "../../database/repositories.js";
+import { extractPhoneFromJid } from "../../utils/phone.js";
+import { getWaSocket } from "../../whatsapp/waRuntime.js";
 import { applyAutoLabelRules } from "../../whatsapp/autoLabeler.js";
 import {
   deleteWhatsAppMessage,
@@ -1032,6 +1036,122 @@ export function registerLeadsOrdersRoutes(apiRouter: Router, io: SocketIOServer)
     });
 
     res.json({ ok: true, order, lead: leadWithLabels });
+  });
+
+  apiRouter.post("/leads/open-from-group", async (req, res) => {
+    const accountId = parseAccountId(req);
+    const body = (req.body ?? {}) as { query?: unknown; groupJid?: unknown };
+    const rawQuery = typeof body.query === "string" ? body.query.trim().replace(/^~+/, "").trim() : "";
+    const groupJid = typeof body.groupJid === "string" ? body.groupJid.trim() : "";
+    if (!rawQuery) {
+      res.status(400).json({ error: "Nama atau nomor pengirim tidak boleh kosong" });
+      return;
+    }
+
+    const digits = rawQuery.replace(/\D/g, "");
+    const looksLikePhone = digits.length >= 8 && /^[\d+\s\-().]+$/.test(rawQuery);
+
+    const openByPhone = (phoneInput: string, displayName?: string) => {
+      const normalized = normalizeIndoPhone(phoneInput);
+      if (!normalized || normalized.length < 8) return null;
+      const existing =
+        leadRepo.findByPhone(normalized, accountId) ??
+        leadRepo.findByJid(`${normalized}@s.whatsapp.net`, accountId);
+      if (existing) {
+        return {
+          ...existing,
+          labels: labelRepo.getForLead(existing.id),
+        };
+      }
+      const created = leadRepo.upsertFromIncoming({
+        accountId,
+        jid: `${normalized}@s.whatsapp.net`,
+        phone: normalized,
+        pushName: displayName && displayName !== rawQuery ? displayName : undefined,
+        status: "NEW_LEAD",
+        markUnread: false,
+      });
+      const enriched = { ...created, labels: labelRepo.getForLead(created.id) };
+      io.emit("lead:updated", { accountId, lead: enriched });
+      return enriched;
+    };
+
+    if (looksLikePhone) {
+      const lead = openByPhone(digits);
+      if (lead) {
+        res.json({ ok: true, lead });
+        return;
+      }
+    }
+
+    // Search existing private leads by exact name first, then partial name
+    const db = getDb();
+    const qLower = rawQuery.toLowerCase();
+    const exactRow = db
+      .prepare(
+        `SELECT id FROM leads
+         WHERE account_id = ?
+           AND jid NOT LIKE '%@g.us'
+           AND (lower(trim(COALESCE(custom_name, ''))) = ? OR lower(trim(COALESCE(push_name, ''))) = ?)
+         ORDER BY last_message_at DESC, id DESC
+         LIMIT 1`
+      )
+      .get(accountId, qLower, qLower) as { id: number } | undefined;
+
+    if (exactRow) {
+      const found = leadRepo.findById(exactRow.id);
+      if (found) {
+        res.json({ ok: true, lead: { ...found, labels: labelRepo.getForLead(found.id) } });
+        return;
+      }
+    }
+
+    // Try resolving participant from WhatsApp group metadata if connected
+    if (groupJid && groupJid.endsWith("@g.us")) {
+      const sock = getWaSocket(accountId);
+      if (sock) {
+        try {
+          const meta = await sock.groupMetadata(groupJid);
+          const participants = meta?.participants ?? [];
+          for (const p of participants as Array<{
+            id?: string;
+            lid?: string;
+            phoneNumber?: string;
+            notify?: string;
+            name?: string;
+          }>) {
+            const pName = (p.notify || p.name || "").trim().replace(/^~+/, "").trim();
+            if (!pName || pName.toLowerCase() !== qLower) continue;
+            let resolvedPhone = p.phoneNumber ? extractPhoneFromJid(p.phoneNumber) : "";
+            if (!resolvedPhone && p.id?.endsWith("@s.whatsapp.net")) {
+              resolvedPhone = extractPhoneFromJid(p.id);
+            }
+            if (!resolvedPhone && p.id?.endsWith("@lid")) {
+              const lidStore = (
+                sock as { signalRepository?: { lidMapping?: { getPNForLID?: (l: string) => Promise<string | null> } } }
+              ).signalRepository?.lidMapping;
+              if (lidStore?.getPNForLID) {
+                const pn = await lidStore.getPNForLID(p.id).catch(() => null);
+                if (pn) resolvedPhone = extractPhoneFromJid(pn);
+              }
+            }
+            if (resolvedPhone) {
+              const lead = openByPhone(resolvedPhone, pName);
+              if (lead) {
+                res.json({ ok: true, lead });
+                return;
+              }
+            }
+          }
+        } catch {
+          // ignore groupMetadata error and fall back to 404
+        }
+      }
+    }
+
+    res.status(404).json({
+      error: `Nomor WhatsApp untuk "${rawQuery}" belum ditemukan di kontak/grup`,
+    });
   });
 
   apiRouter.post("/leads/:id/forward-courier-group", async (req, res) => {
