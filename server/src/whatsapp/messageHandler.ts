@@ -578,6 +578,14 @@ export async function handleIncomingMessages(
     }
 
     try {
+      if (
+        msg.key.fromMe &&
+        (wasSentByBot(waMessageId, accountId) ||
+          (waMessageId && messageRepo.hasBotMessageId(waMessageId, accountId)))
+      ) {
+        continue;
+      }
+
       let mediaUrl: string | null = null;
       if (parsed.hasMedia) {
         try {

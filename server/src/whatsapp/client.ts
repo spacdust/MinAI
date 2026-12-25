@@ -6,6 +6,7 @@ import makeWASocket, {
   DisconnectReason,
   fetchLatestBaileysVersion,
   fetchLatestWaWebVersion,
+  generateMessageIDV2,
   jidNormalizedUser,
   proto,
   type WAMessage,
@@ -1126,14 +1127,25 @@ export async function sendWhatsAppText(
     }
   }
 
-  const sent = await rt.sock.sendMessage(
-    jid,
-    { text },
-    quoted ? { quoted: buildQuotedPayload(jid, quoted) } : undefined
-  );
-  const msgId = sent?.key?.id ?? null;
+  const sendOpts = buildBotSendOptions(rt.sock, accountId, jid, quoted);
+  const sent = await rt.sock.sendMessage(jid, { text }, sendOpts);
+  const msgId = sent?.key?.id ?? sendOpts.messageId;
   markSentByBot(msgId, accountId);
   return msgId;
+}
+
+function buildBotSendOptions(
+  sock: WASocket,
+  accountId: number,
+  jid: string,
+  quoted?: QuotedMessageRef
+): { messageId: string; quoted?: ReturnType<typeof buildQuotedPayload> } {
+  const messageId = generateMessageIDV2(sock.user?.id);
+  markSentByBot(messageId, accountId);
+  return {
+    messageId,
+    ...(quoted ? { quoted: buildQuotedPayload(jid, quoted) } : {}),
+  };
 }
 
 export async function editWhatsAppText(
@@ -1203,15 +1215,16 @@ export async function sendWhatsAppImage(
     throw new Error("WhatsApp belum terhubung");
   }
 
+  const sendOpts = buildBotSendOptions(rt.sock, accountId, jid, quoted);
   const sent = await rt.sock.sendMessage(
     jid,
     {
       image: imageBuffer,
       caption: caption?.trim() || undefined,
     },
-    quoted ? { quoted: buildQuotedPayload(jid, quoted) } : undefined
+    sendOpts
   );
-  const msgId = sent?.key?.id ?? null;
+  const msgId = sent?.key?.id ?? sendOpts.messageId;
   markSentByBot(msgId, accountId);
   return msgId;
 }
@@ -1230,6 +1243,7 @@ export async function sendWhatsAppDocument(
     throw new Error("WhatsApp belum terhubung");
   }
 
+  const sendOpts = buildBotSendOptions(rt.sock, accountId, jid, quoted);
   const sent = await rt.sock.sendMessage(
     jid,
     {
@@ -1238,9 +1252,9 @@ export async function sendWhatsAppDocument(
       fileName: fileName || "dokumen",
       caption: caption?.trim() || undefined,
     },
-    quoted ? { quoted: buildQuotedPayload(jid, quoted) } : undefined
+    sendOpts
   );
-  const msgId = sent?.key?.id ?? null;
+  const msgId = sent?.key?.id ?? sendOpts.messageId;
   markSentByBot(msgId, accountId);
   return msgId;
 }
@@ -1259,6 +1273,7 @@ export async function sendWhatsAppLocation(
     throw new Error("WhatsApp belum terhubung");
   }
 
+  const sendOpts = buildBotSendOptions(rt.sock, accountId, jid, quoted);
   const sent = await rt.sock.sendMessage(
     jid,
     {
@@ -1269,9 +1284,9 @@ export async function sendWhatsAppLocation(
         ...(address?.trim() ? { address: address.trim() } : {}),
       },
     },
-    quoted ? { quoted: buildQuotedPayload(jid, quoted) } : undefined
+    sendOpts
   );
-  const msgId = sent?.key?.id ?? null;
+  const msgId = sent?.key?.id ?? sendOpts.messageId;
   markSentByBot(msgId, accountId);
   return msgId;
 }
