@@ -12,17 +12,20 @@ import {
   CheckSquare,
   ChevronDown,
   ChevronUp,
+  Clock,
   Download,
   ExternalLink,
   FileText,
   Forward,
   Globe,
   ImagePlus,
+  Inbox,
   Loader2,
   MailOpen,
   MessageSquare,
   Mic,
   MoreVertical,
+  Package,
   Paperclip,
   Pause,
   Pencil,
@@ -34,9 +37,12 @@ import {
   Play,
   Plus,
   RefreshCw,
+  Repeat,
   Reply,
   Search,
   Send,
+  ShieldCheck,
+  SlidersHorizontal,
   SmilePlus,
   Sparkles,
   StickyNote,
@@ -45,6 +51,7 @@ import {
   User,
   UserCheck,
   UserPlus,
+  Users,
   Video,
   VideoOff,
   X,
@@ -2303,12 +2310,13 @@ export function InboxPage({
           <div className="grid grid-cols-2 gap-1">
             {(
               [
-                { id: "all", label: "Semua" },
-                { id: "unread", label: "Belum Dibaca" },
-                { id: "need_human", label: "Ke Admin" },
-                { id: "order_in_progress", label: "Order Diproses" },
+                { id: "all", label: "Semua", icon: Inbox },
+                { id: "unread", label: "Belum Dibaca", icon: MailOpen },
+                { id: "need_human", label: "Ke Admin", icon: UserCheck },
+                { id: "order_in_progress", label: "Order Diproses", icon: Package },
               ] as const
             ).map((f) => {
+              const TabIcon = f.icon;
               const badge = tabAlertBadges[f.id] ?? { unread: 0, needHuman: 0 };
               const isMuted = mutedFilterTabs.has(f.id);
               const unreadTabCount = !isMuted && f.id === "unread" ? badge.unread : 0;
@@ -2332,16 +2340,15 @@ export function InboxPage({
                     setFilter(f.id);
                     setStatusFilter("ALL");
                     setMoreFilterDropdownOpen(false);
-    setEditingNoteOpen(false);
-    setNoteDraft("");
                   }}
                   className={cn(
-                    "inline-flex w-full items-center justify-center gap-1.5 whitespace-nowrap rounded-md px-2 py-1.5 text-center text-[11px] font-medium transition-colors",
+                    "inline-flex w-full items-center justify-center gap-1.5 whitespace-nowrap rounded-lg px-2 py-1.5 text-center text-[11px] font-medium transition-colors",
                     filter === f.id
                       ? "bg-primary text-primary-foreground shadow-xs"
                       : "bg-secondary/80 text-muted-foreground hover:bg-secondary hover:text-foreground"
                   )}
                 >
+                  <TabIcon className="h-3.5 w-3.5 shrink-0 opacity-85" />
                   <span className="truncate">{f.label}</span>
                   {isMuted && <BellOff className="h-3 w-3 shrink-0 opacity-60" />}
                   {unreadTabCount > 0 && (
@@ -2372,13 +2379,13 @@ export function InboxPage({
           </div>
           {(() => {
             const secondaryFilters = [
-              { id: "ai", label: "AI Nyala" },
-              { id: "paused", label: "AI Dijeda" },
-              { id: "followup", label: "Follow-Up" },
-              { id: "crm", label: "CRM" },
-              { id: "non_fb_ads", label: "Non FB Ads" },
-              { id: "groups", label: "Grup" },
-              { id: "whitelist", label: "Whitelist" },
+              { id: "ai", label: "AI Nyala", icon: Bot },
+              { id: "paused", label: "AI Dijeda", icon: Pause },
+              { id: "followup", label: "Follow-Up", icon: Clock },
+              { id: "crm", label: "CRM", icon: Repeat },
+              { id: "non_fb_ads", label: "Non FB Ads", icon: MessageSquare },
+              { id: "groups", label: "Grup", icon: Users },
+              { id: "whitelist", label: "Whitelist", icon: ShieldCheck },
             ] as const;
             const activeSecondary = secondaryFilters.find((s) => s.id === filter) ?? null;
             const secondaryUnreadTotal =
@@ -2401,9 +2408,10 @@ export function InboxPage({
                         : "border-input bg-background text-foreground hover:bg-accent/40"
                     )}
                   >
-                    <span className="flex min-w-0 items-center gap-1">
+                    <span className="flex min-w-0 items-center gap-1.5">
+                      <SlidersHorizontal className="h-3 w-3 shrink-0 text-muted-foreground" />
                       <span className="truncate">
-                        {activeSecondary ? activeSecondary.label : "Filter Lain"}
+                        {activeSecondary ? activeSecondary.label : "Lainnya"}
                       </span>
                       {!activeSecondary && secondaryUnreadTotal > 0 && (
                         <span className="inline-flex h-4 min-w-4 shrink-0 items-center justify-center rounded-full bg-emerald-600 px-1 text-[9px] font-semibold leading-none text-white tabular-nums">
@@ -2421,6 +2429,7 @@ export function InboxPage({
                   {moreFilterDropdownOpen && (
                     <div className="absolute left-0 top-9 z-40 w-44 rounded-lg border border-border bg-white p-1 text-xs shadow-xl dark:bg-zinc-900">
                       {secondaryFilters.map((sf) => {
+                        const SfIcon = sf.icon;
                         const sfMuted = mutedFilterTabs.has(sf.id);
                         const sfUnread =
                           !sfMuted && (sf.id === "groups" || sf.id === "whitelist")
@@ -2445,15 +2454,14 @@ export function InboxPage({
                               setFilter(sf.id);
                               setStatusFilter("ALL");
                               setMoreFilterDropdownOpen(false);
-    setEditingNoteOpen(false);
-    setNoteDraft("");
                             }}
                             className={cn(
                               "flex w-full items-center justify-between gap-2 rounded-md px-2.5 py-1.5 text-left transition-colors hover:bg-accent",
                               filter === sf.id && "bg-primary/15 font-semibold text-primary"
                             )}
                           >
-                            <span className="flex items-center gap-1.5">
+                            <span className="flex items-center gap-2">
+                              <SfIcon className="h-3.5 w-3.5 shrink-0 opacity-75" />
                               <span>{sf.label}</span>
                               {sfMuted && <BellOff className="h-3 w-3 opacity-55" />}
                             </span>
@@ -2475,10 +2483,8 @@ export function InboxPage({
                   setStatusFilterDropdownOpen((v) => !v);
                   setLabelFilterDropdownOpen(false);
                   setMoreFilterDropdownOpen(false);
-    setEditingNoteOpen(false);
-    setNoteDraft("");
                 }}
-                className="flex h-8 w-full items-center justify-between gap-1.5 rounded-md border border-input bg-background px-2 text-xs font-medium transition-colors hover:bg-accent/40 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring"
+                className="flex h-8 w-full items-center justify-between gap-1 rounded-md border border-input bg-background px-2 text-[11px] font-medium transition-colors hover:bg-accent/40 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring"
               >
                 <span className="flex min-w-0 items-center gap-1.5">
                   <span
@@ -2490,7 +2496,7 @@ export function InboxPage({
                     )}
                   />
                   <span className="truncate">
-                    {statusFilter !== "ALL" ? LEAD_STATUS_LABELS[statusFilter] : "Semua Status"}
+                    {statusFilter !== "ALL" ? LEAD_STATUS_LABELS[statusFilter] : "Status"}
                   </span>
                 </span>
                 <ChevronDown
@@ -2575,10 +2581,8 @@ export function InboxPage({
                     setLabelFilterDropdownOpen((v) => !v);
                     setStatusFilterDropdownOpen(false);
                     setMoreFilterDropdownOpen(false);
-    setEditingNoteOpen(false);
-    setNoteDraft("");
                   }}
-                  className="flex h-8 w-full items-center justify-between gap-1.5 rounded-md border border-input bg-background px-2 text-xs font-medium transition-colors hover:bg-accent/40 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring"
+                  className="flex h-8 w-full items-center justify-between gap-1 rounded-md border border-input bg-background px-2 text-[11px] font-medium transition-colors hover:bg-accent/40 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring"
                 >
                   <span className="flex min-w-0 items-center gap-1.5">
                     {activeLabel ? (
@@ -2587,14 +2591,14 @@ export function InboxPage({
                         style={{ backgroundColor: getLabelColorHex(activeLabel.color) }}
                       />
                     ) : (
-                      <Tag className="h-3.5 w-3.5 shrink-0 text-muted-foreground" />
+                      <Tag className="h-3 w-3 shrink-0 text-muted-foreground" />
                     )}
                     <span className="truncate">
                       {activeLabel
                         ? activeLabel.name
                         : labelFilterId === "NONE"
                           ? "Tanpa Label"
-                          : "Semua Label WA"}
+                          : "Label WA"}
                     </span>
                   </span>
                   <ChevronDown
