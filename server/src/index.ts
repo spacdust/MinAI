@@ -35,6 +35,7 @@ const server = http.createServer(app);
 // Prevent 5s Node default keepAliveTimeout from racing with Chrome's 60s idle socket pool (ERR_CONNECTION_RESET / Failed to fetch)
 server.keepAliveTimeout = 65_000;
 server.headersTimeout = 66_000;
+server.requestTimeout = 30 * 60_000;
 
 export const io = new SocketIOServer(server, {
   cors: {

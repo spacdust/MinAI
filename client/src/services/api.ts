@@ -110,6 +110,7 @@ function uploadZipWithProgress<T extends { error?: string }>(
 ): Promise<T> {
   return new Promise((resolve, reject) => {
     const xhr = new XMLHttpRequest();
+    xhr.withCredentials = true;
     xhr.open("POST", url);
     xhr.upload.onprogress = (ev) => {
       if (ev.lengthComputable && ev.total > 0) {
@@ -127,7 +128,15 @@ function uploadZipWithProgress<T extends { error?: string }>(
       if (xhr.status >= 200 && xhr.status < 300) {
         resolve(data ?? ({} as T));
       } else {
-        reject(new Error(data?.error || `Gagal upload backup (${xhr.status})`));
+        const fallbackMsg =
+          xhr.status === 413
+            ? "Ukuran file melebihi batas Nginx VPS (413). Tambahkan 'client_max_body_size 1G;' di config Nginx."
+            : xhr.status === 502
+              ? "Server VPS terputus/OOM saat memproses ZIP (502 Bad Gateway)."
+              : xhr.status === 504
+                ? "Server VPS timeout saat memproses ZIP (504 Gateway Timeout)."
+                : `Gagal upload backup (${xhr.status})`;
+        reject(new Error(data?.error || fallbackMsg));
       }
     };
     xhr.onerror = () => {

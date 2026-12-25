@@ -346,72 +346,149 @@ export function restoreFullBackupZipFromFile(zipFilePath: string): {
   knowledgeFilesCount: number;
   mediaFilesCount: number;
 } {
-  const zipBuffer = fs.readFileSync(zipFilePath);
-  const entries = parseZipBuffer(zipBuffer);
-  const dbEntry = entries.find((e) => {
-    const n = e.name.replace(/\\/g, "/").replace(/^\/+/, "");
-    return n === "data/bot.db" || n === "bot.db";
-  });
-
-  if (!dbEntry) {
-    const hasConfigJson = entries.some((e) => e.name.replace(/\\/g, "/") === "config.json");
-    if (hasConfigJson) {
-      throw new Error(
-        "File ini adalah Backup Pengaturan/Template (config.json), bukan Full Backup Database. Gunakan tombol Restore di kartu Pengaturan & Knowledge."
-      );
-    }
-    throw new Error("File data/bot.db tidak ditemukan di dalam arsip ZIP.");
+  const stat = fs.statSync(zipFilePath);
+  const fileSize = stat.size;
+  if (fileSize < 22) {
+    throw new Error("File ZIP tidak valid (ukuran terlalu kecil)");
   }
 
-  const magic = dbEntry.data.subarray(0, 16).toString("utf8");
-  if (!magic.startsWith("SQLite format 3")) {
-    throw new Error("Isi data/bot.db di dalam ZIP bukan database SQLite yang valid.");
-  }
-
-  const targetDbPath = getDbFilePath();
-  fs.mkdirSync(path.dirname(targetDbPath), { recursive: true });
-  closeDatabase();
+  const fd = fs.openSync(zipFilePath, "r");
   try {
-    for (const suffix of ["-wal", "-shm"]) {
-      const sidecar = `${targetDbPath}${suffix}`;
-      if (fs.existsSync(sidecar)) {
-        fs.unlinkSync(sidecar);
+    // 1. Read tail (up to 65557 bytes) to locate EOCD without loading entire 500MB+ ZIP into RAM
+    const tailLen = Math.min(fileSize, 65557);
+    const tailStart = fileSize - tailLen;
+    const tailBuf = Buffer.allocUnsafe(tailLen);
+    fs.readSync(fd, tailBuf, 0, tailLen, tailStart);
+
+    let eocdRel = -1;
+    for (let i = tailLen - 22; i >= 0; i--) {
+      if (tailBuf.readUInt32LE(i) === 0x06054b50) {
+        eocdRel = i;
+        break;
       }
     }
-    fs.writeFileSync(targetDbPath, dbEntry.data);
+    if (eocdRel < 0) {
+      throw new Error("File ZIP tidak valid (EOCD tidak ditemukan)");
+    }
+
+    const totalEntries = tailBuf.readUInt16LE(eocdRel + 10);
+    const cdSize = tailBuf.readUInt32LE(eocdRel + 12);
+    const cdOffset = tailBuf.readUInt32LE(eocdRel + 16);
+    if (cdOffset + cdSize > fileSize) {
+      throw new Error("Central directory ZIP tidak valid");
+    }
+
+    const cdBuf = Buffer.allocUnsafe(cdSize);
+    fs.readSync(fd, cdBuf, 0, cdSize, cdOffset);
+
+    interface CdItem {
+      name: string;
+      method: number;
+      compressedSize: number;
+      localHeaderOffset: number;
+    }
+    const items: CdItem[] = [];
+    let pos = 0;
+    for (let idx = 0; idx < totalEntries; idx++) {
+      if (pos + 46 > cdBuf.length || cdBuf.readUInt32LE(pos) !== 0x02014b50) {
+        throw new Error("Header ZIP rusak");
+      }
+      const method = cdBuf.readUInt16LE(pos + 10);
+      const compressedSize = cdBuf.readUInt32LE(pos + 20);
+      const nameLen = cdBuf.readUInt16LE(pos + 28);
+      const extraLen = cdBuf.readUInt16LE(pos + 30);
+      const commentLen = cdBuf.readUInt16LE(pos + 32);
+      const localHeaderOffset = cdBuf.readUInt32LE(pos + 42);
+      const name = cdBuf.toString("utf8", pos + 46, pos + 46 + nameLen);
+      pos += 46 + nameLen + extraLen + commentLen;
+      if (!name.endsWith("/")) {
+        items.push({ name, method, compressedSize, localHeaderOffset });
+      }
+    }
+
+    const readEntryData = (item: CdItem): Buffer => {
+      const localHdr = Buffer.allocUnsafe(30);
+      fs.readSync(fd, localHdr, 0, 30, item.localHeaderOffset);
+      if (localHdr.readUInt32LE(0) !== 0x04034b50) {
+        throw new Error("Local file header ZIP rusak");
+      }
+      const localNameLen = localHdr.readUInt16LE(26);
+      const localExtraLen = localHdr.readUInt16LE(28);
+      const dataStart = item.localHeaderOffset + 30 + localNameLen + localExtraLen;
+      const rawBuf = Buffer.allocUnsafe(item.compressedSize);
+      fs.readSync(fd, rawBuf, 0, item.compressedSize, dataStart);
+      if (item.method === 0) return rawBuf;
+      if (item.method === 8) return zlib.inflateRawSync(rawBuf);
+      throw new Error(`Metode kompresi ZIP tidak didukung (${item.method})`);
+    };
+
+    const dbItem = items.find((e) => {
+      const n = e.name.replace(/\\/g, "/").replace(/^\/+/, "");
+      return n === "data/bot.db" || n === "bot.db";
+    });
+
+    if (!dbItem) {
+      const hasConfigJson = items.some((e) => e.name.replace(/\\/g, "/") === "config.json");
+      if (hasConfigJson) {
+        throw new Error(
+          "File ini adalah Backup Pengaturan/Template (config.json), bukan Full Backup Database. Gunakan tombol Restore di kartu Pengaturan & Knowledge."
+        );
+      }
+      throw new Error("File data/bot.db tidak ditemukan di dalam arsip ZIP.");
+    }
+
+    const dbData = readEntryData(dbItem);
+    const magic = dbData.subarray(0, 16).toString("utf8");
+    if (!magic.startsWith("SQLite format 3")) {
+      throw new Error("Isi data/bot.db di dalam ZIP bukan database SQLite yang valid.");
+    }
+
+    const targetDbPath = getDbFilePath();
+    fs.mkdirSync(path.dirname(targetDbPath), { recursive: true });
+    closeDatabase();
+    try {
+      for (const suffix of ["-wal", "-shm"]) {
+        const sidecar = `${targetDbPath}${suffix}`;
+        if (fs.existsSync(sidecar)) {
+          fs.unlinkSync(sidecar);
+        }
+      }
+      fs.writeFileSync(targetDbPath, dbData);
+    } finally {
+      initDatabase();
+    }
+
+    const knowledgeDir = path.join(env.rootDir, "knowledge");
+    fs.mkdirSync(knowledgeDir, { recursive: true });
+    const mediaDir = path.join(env.rootDir, "data", "media");
+    fs.mkdirSync(mediaDir, { recursive: true });
+
+    let knowledgeFilesCount = 0;
+    let mediaFilesCount = 0;
+
+    for (const item of items) {
+      const normalized = item.name.replace(/\\/g, "/").replace(/^\/+/, "");
+      if (normalized.startsWith("knowledge/")) {
+        const rel = normalized.slice("knowledge/".length);
+        if (!rel || rel.includes("..") || path.isAbsolute(rel)) continue;
+        const dest = path.join(knowledgeDir, rel);
+        fs.mkdirSync(path.dirname(dest), { recursive: true });
+        fs.writeFileSync(dest, readEntryData(item));
+        knowledgeFilesCount += 1;
+      } else if (normalized.startsWith("data/media/") || normalized.startsWith("media/")) {
+        const safeName = path.basename(normalized);
+        if (!safeName || safeName === "." || safeName === "..") continue;
+        fs.writeFileSync(path.join(mediaDir, safeName), readEntryData(item));
+        mediaFilesCount += 1;
+      }
+    }
+
+    return {
+      dbSizeBytes: dbData.length,
+      knowledgeFilesCount,
+      mediaFilesCount,
+    };
   } finally {
-    initDatabase();
+    fs.closeSync(fd);
   }
-
-  const knowledgeDir = path.join(env.rootDir, "knowledge");
-  fs.mkdirSync(knowledgeDir, { recursive: true });
-  let knowledgeFilesCount = 0;
-  for (const entry of entries) {
-    const normalized = entry.name.replace(/\\/g, "/").replace(/^\/+/, "");
-    if (!normalized.startsWith("knowledge/")) continue;
-    const rel = normalized.slice("knowledge/".length);
-    if (!rel || rel.includes("..") || path.isAbsolute(rel)) continue;
-    const dest = path.join(knowledgeDir, rel);
-    fs.mkdirSync(path.dirname(dest), { recursive: true });
-    fs.writeFileSync(dest, entry.data);
-    knowledgeFilesCount += 1;
-  }
-
-  const mediaDir = path.join(env.rootDir, "data", "media");
-  fs.mkdirSync(mediaDir, { recursive: true });
-  let mediaFilesCount = 0;
-  for (const entry of entries) {
-    const normalized = entry.name.replace(/\\/g, "/").replace(/^\/+/, "");
-    if (!normalized.startsWith("data/media/") && !normalized.startsWith("media/")) continue;
-    const safeName = path.basename(normalized);
-    if (!safeName || safeName === "." || safeName === "..") continue;
-    fs.writeFileSync(path.join(mediaDir, safeName), entry.data);
-    mediaFilesCount += 1;
-  }
-
-  return {
-    dbSizeBytes: dbEntry.data.length,
-    knowledgeFilesCount,
-    mediaFilesCount,
-  };
 }

@@ -53,6 +53,7 @@ Dokumen ini mencatat status pengerjaan aktual dari proyek **MinAI (Admin AI)**.
 ---
 
 ## Catatan Update
+- **2026-12-25 (Streaming Parser Restore Full Backup ZIP Hemat RAM & RequestTimeout 30 Menit)**: Mengubah `restoreFullBackupZipFromFile()` (`backup.ts`) dari `fs.readFileSync` penuh menjadi streaming pembacaan EOCD + Central Directory + per-entry via `fs.readSync` (hemat RAM dari >1 GB menjadi ~15 MB agar tidak OOM di VPS), menaikkan `server.requestTimeout` menjadi `30 menit` (`index.ts`), serta menambahkan `xhr.withCredentials = true` dan pesan error HTTP `413/502/504` yang jelas di `uploadZipWithProgress()` (`api.ts`).
 - **2026-12-25 (Restore Full Backup ZIP & Progress Bar Upload/Download)**:
   - **Backend**: Menambahkan `closeDatabase()` & `getDbFilePath()` (`db.ts`), `uploadFullBackupZip` disk-storage hingga 2 GB (`helpers.ts`), `restoreFullBackupZipFromFile()` (`backup.ts`), serta endpoint `POST /api/backup/restore-full` (`settingsKnowledgeRoutes.ts`). Juga memperjelas pesan error bila file Full Backup (`bot.db`) salah diunggah ke `/api/backup/restore-config-zip`.
   - **Frontend**: Menambahkan `uploadZipWithProgress()` berbasis `XMLHttpRequest` & `api.restoreFullBackupZip()` (`api.ts`), tombol **Restore Full (.zip)** beserta modal konfirmasi, progress bar upload real-time (`%` + MB) dan status ekstraksi server, serta progress bar download ZIP di `SettingsBackupTab.tsx`.
