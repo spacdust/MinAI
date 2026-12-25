@@ -9,6 +9,7 @@ import {
   type Message,
 } from "../database/repositories.js";
 import { getKnowledge } from "../knowledge/loader.js";
+import { extractHonorificPrefix, formatCustomerCallName } from "../utils/customerName.js";
 import { retrieveStyleBankContext } from "./styleBankRetriever.js";
 
 function extractShippingPaymentSection(productsMd: string): string {
@@ -275,15 +276,26 @@ export function buildDynamicLeadContext(lead: Lead, latestText: string): string 
   );
 
   const allowWaProfileName = settingsRepo.get("ai_greet_with_wa_name", accountId) === "true";
+  const nameCallMode =
+    settingsRepo.get("ai_name_call_mode", accountId) === "first" ? "first" : "full";
   const latestOrderForName = orderRepo.findLatestForLead(lead.id, lead.phone, accountId);
   const confirmedName =
     lead.custom_name?.trim() || latestOrderForName?.customer_name?.trim() || "";
   const effectiveCustomerName =
     confirmedName || (allowWaProfileName ? lead.push_name?.trim() || "" : "");
+  const effectiveCallName = effectiveCustomerName
+    ? formatCustomerCallName(effectiveCustomerName, nameCallMode)
+    : "";
+  const detectedHonorific = effectiveCallName
+    ? extractHonorificPrefix(effectiveCallName)
+    : null;
 
   const lines = [
     "=== KONTEKS CUSTOMER SAAT INI ===",
     `Nama Customer: ${effectiveCustomerName || 'Belum diketahui (cukup panggil "Kak" tanpa nama)'}`,
+    ...(effectiveCallName && effectiveCallName !== effectiveCustomerName
+      ? [`Nama Panggilan Customer (untuk disapa di chat): ${effectiveCallName}`]
+      : []),
     `Nomor WA: ${lead.phone}`,
     `Status Funnel: ${lead.status}`,
   ];
@@ -334,6 +346,21 @@ export function buildDynamicLeadContext(lead: Lead, latestText: string): string 
     lines.push(
       `Aturan Panggilan Nama (WAJIB): Pelanggan BELUM menyebutkan namanya sendiri di chat. DILARANG memanggil atau menebak nama dari profil WhatsApp — cukup sapa "Kak" saja tanpa nama sampai pelanggan menyebutkan namanya sendiri.`
     );
+  } else if (effectiveCallName) {
+    const callRules: string[] = [];
+    if (nameCallMode === "first") {
+      callRules.push(
+        `Panggil pelanggan cukup dengan nama panggilan "${effectiveCallName}" (jangan kepanjangan memakai nama belakang di sapaan chat).`
+      );
+    }
+    if (detectedHonorific) {
+      callRules.push(
+        `Nama sudah mengandung sapaan hormat "${detectedHonorific}" — panggil langsung "${effectiveCallName}" TANPA menambah kata "Kak" di depannya (JANGAN tulis "Kak ${effectiveCallName}").`
+      );
+    }
+    if (callRules.length > 0) {
+      lines.push(`Aturan Panggilan Nama (WAJIB): ${callRules.join(" ")}`);
+    }
   }
 
   if (settingsRepo.get("auto_use_customer_phone", accountId) !== "false") {

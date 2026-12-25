@@ -4022,4 +4022,44 @@ describe("MinAI Boundary & Invariant Test Suite (BUG-001 to BUG-056)", () => {
     assert.equal(afterResetRo?.crm_step, 0);
     assert.equal(afterResetRo?.last_crm_at, null);
   });
+
+  it("formats customer call names (first vs full) with dynamic honorific detection (Bu, Pak, Oma, etc.) in promptBuilder", async () => {
+    const { formatCustomerCallName, extractHonorificPrefix } = await import(
+      "../dist/utils/customerName.js"
+    );
+    const { buildDynamicLeadContext } = await import("../dist/llm/promptBuilder.js");
+
+    // 1. Direct helper behavior
+    assert.equal(formatCustomerCallName("Budi Santoso", "first"), "Budi");
+    assert.equal(formatCustomerCallName("Budi Santoso", "full"), "Budi Santoso");
+    assert.equal(formatCustomerCallName("Bu Sari Wijaya", "first"), "Bu Sari");
+    assert.equal(formatCustomerCallName("Pak H. Ahmad Fauzi", "first"), "Pak H. Ahmad");
+    assert.equal(formatCustomerCallName("~Oma Lisawati Kusuma", "first"), "Oma Lisawati");
+    assert.equal(formatCustomerCallName("Ibu", "first"), "Ibu");
+    assert.equal(extractHonorificPrefix("Oma Lisawati"), "Oma");
+    assert.equal(extractHonorificPrefix("Budi Santoso"), null);
+
+    // 2. Prompt injection in buildSystemPrompt
+    const acc = accountRepo.create("Name Call Mode");
+    const lead = leadRepo.upsertFromIncoming({
+      accountId: acc.id,
+      jid: "628111333444@s.whatsapp.net",
+      phone: "628111333444",
+      pushName: "Oma Lisawati Kusuma",
+    });
+    leadRepo.updateCustomName(lead.id, "Oma Lisawati Kusuma");
+    settingsRepo.set("ai_name_call_mode", "first", acc.id);
+
+    const freshLead = leadRepo.findById(lead.id);
+    const promptFirst = buildDynamicLeadContext(freshLead, "Halo");
+    assert.equal(promptFirst.includes("Nama Customer: Oma Lisawati Kusuma"), true);
+    assert.equal(promptFirst.includes("Nama Panggilan Customer (untuk disapa di chat): Oma Lisawati"), true);
+    assert.equal(promptFirst.includes('TANPA menambah kata "Kak"'), true);
+
+    settingsRepo.set("ai_name_call_mode", "full", acc.id);
+    const promptFull = buildDynamicLeadContext(freshLead, "Halo");
+    assert.equal(promptFull.includes("Nama Customer: Oma Lisawati Kusuma"), true);
+    assert.equal(promptFull.includes("Nama Panggilan Customer"), false);
+    assert.equal(promptFull.includes('TANPA menambah kata "Kak"'), true);
+  });
 });

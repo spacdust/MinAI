@@ -16,6 +16,7 @@ import {
 } from "../database/repositories.js";
 import { renderCustomerGreetingTemplate } from "../database/repos/shared.js";
 import { generateFollowUpMessage } from "../llm/deepseek.js";
+import { formatCustomerCallName } from "../utils/customerName.js";
 import { logActivity } from "../utils/activityLogger.js";
 import { logger } from "../utils/logger.js";
 import { applyAutoLabelRules } from "./autoLabeler.js";
@@ -125,12 +126,17 @@ export async function sendFollowUpToLead(
   const accountId = freshLead.account_id ?? 1;
   const initialLastMsgAt = freshLead.last_message_at;
   const allowWaProfileName = settingsRepo.get("ai_greet_with_wa_name", accountId) === "true";
+  const nameCallMode =
+    settingsRepo.get("ai_name_call_mode", accountId) === "first" ? "first" : "full";
   const latestOrder = orderRepo.findLatestForLead(freshLead.id, freshLead.phone, accountId);
-  const greetingName =
+  const rawGreetingName =
     freshLead.custom_name?.trim() ||
     latestOrder?.customer_name?.trim() ||
     (allowWaProfileName ? freshLead.push_name?.trim() : "") ||
     "";
+  const greetingName = rawGreetingName
+    ? formatCustomerCallName(rawGreetingName, nameCallMode)
+    : "";
   let text = "";
   let tokensUsed = 0;
 

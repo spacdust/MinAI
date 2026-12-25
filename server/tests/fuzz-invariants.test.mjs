@@ -169,4 +169,32 @@ describe("MinAI Property-Based / Fuzzing Invariants", () => {
       }
     }
   });
+
+  it("fuzzes formatCustomerCallName & extractHonorificPrefix against noisy WhatsApp display names", async () => {
+    const { formatCustomerCallName, extractHonorificPrefix } = await import(
+      "../dist/utils/customerName.js"
+    );
+    const samples = [
+      "",
+      "   ",
+      "~~~",
+      "Bu   Sari   Wijaya 😊",
+      "Pak. Budi Santoso",
+      "Oma   Tina",
+      "~Mbak_Rina",
+      "Dr. Hendra Kusuma, S.Kom",
+      "😀🎉   ",
+      "6281234567890",
+      "A B C D E F",
+    ];
+    for (const s of samples) {
+      const first = formatCustomerCallName(s, "first");
+      const full = formatCustomerCallName(s, "full");
+      const hon = extractHonorificPrefix(s);
+      assert.equal(typeof first, "string");
+      assert.equal(typeof full, "string");
+      assert.ok(hon === null || typeof hon === "string");
+      assert.ok(first.length <= full.length);
+    }
+  });
 });

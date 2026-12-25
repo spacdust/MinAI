@@ -20,6 +20,7 @@ export const DEFAULT_ACCOUNT_SETTINGS: Record<string, string> = {
   fb_auto_detect: "true",
   auto_use_customer_phone: "true",
   ai_greet_with_wa_name: "false",
+  ai_name_call_mode: "full",
   auto_handover_on_order: "true",
   auto_escalate_unknown: "true",
   auto_escalate_non_text: "true",

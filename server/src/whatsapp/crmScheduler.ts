@@ -6,6 +6,7 @@ import { env } from "../config/env.js";
 import { accountRepo, automationLogRepo, crmRepo, labelRepo, leadRepo, messageRepo, orderRepo, settingsRepo } from "../database/repositories.js";
 import { renderCustomerGreetingTemplate } from "../database/repos/shared.js";
 import { generateCrmMessage } from "../llm/deepseek.js";
+import { formatCustomerCallName } from "../utils/customerName.js";
 import { logActivity } from "../utils/activityLogger.js";
 import { logger } from "../utils/logger.js";
 import { notifyAccountAdmins } from "./adminNotify.js";
@@ -110,6 +111,8 @@ export async function sendCrmLayerToContact(
   const displayName =
     fresh.name?.trim() || linkedLead?.custom_name?.trim() || linkedLead?.push_name?.trim() || "Kak";
   const allowWaProfileName = settingsRepo.get("ai_greet_with_wa_name", accountId) === "true";
+  const nameCallMode =
+    settingsRepo.get("ai_name_call_mode", accountId) === "first" ? "first" : "full";
   const latestOrder = linkedLead
     ? orderRepo.findLatestForLead(linkedLead.id, cleanPhone, accountId)
     : undefined;
@@ -118,12 +121,15 @@ export async function sendCrmLayerToContact(
     !crmRecordName ||
     crmRecordName === cleanPhone ||
     (linkedLead?.push_name?.trim() ? crmRecordName === linkedLead.push_name.trim() : false);
-  const greetingName =
+  const rawGreetingName =
     linkedLead?.custom_name?.trim() ||
     latestOrder?.customer_name?.trim() ||
     (!isCrmNameFromPushOrPhone ? crmRecordName : "") ||
     (allowWaProfileName ? linkedLead?.push_name?.trim() || crmRecordName : "") ||
     "";
+  const greetingName = rawGreetingName
+    ? formatCustomerCallName(rawGreetingName, nameCallMode)
+    : "";
   let text = "";
   let tokensUsed = 0;
 

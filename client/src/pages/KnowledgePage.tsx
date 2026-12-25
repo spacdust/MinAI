@@ -167,6 +167,7 @@ export function KnowledgePage() {
   const [adsItems, setAdsItems] = useState<AdCampaignItem[]>([]);
   const [autoUseCustomerPhone, setAutoUseCustomerPhone] = useState(true);
   const [aiGreetWithWaName, setAiGreetWithWaName] = useState(false);
+  const [aiNameCallMode, setAiNameCallMode] = useState<"full" | "first">("full");
   const [autoHandoverOnOrder, setAutoHandoverOnOrder] = useState(true);
   const [autoEscalateUnknown, setAutoEscalateUnknown] = useState(true);
   const [autoEscalateNonText, setAutoEscalateNonText] = useState(true);
@@ -216,6 +217,7 @@ export function KnowledgePage() {
     const applySettings = (settings: Record<string, string>) => {
       setAutoUseCustomerPhone(settings.auto_use_customer_phone !== "false");
       setAiGreetWithWaName(settings.ai_greet_with_wa_name === "true");
+      setAiNameCallMode(settings.ai_name_call_mode === "first" ? "first" : "full");
       setAutoHandoverOnOrder(settings.auto_handover_on_order !== "false");
       setAutoEscalateUnknown(settings.auto_escalate_unknown !== "false");
       setAutoEscalateNonText(settings.auto_escalate_non_text !== "false");
@@ -1249,6 +1251,35 @@ export function KnowledgePage() {
                             });
                           });
                         }}
+                      />
+                    </div>
+                    <div className="flex flex-col justify-between gap-2 rounded-md border border-border p-3">
+                      <div>
+                        <p className="text-sm font-medium">Format Panggilan Nama Pelanggan</p>
+                        <p className="text-xs text-muted-foreground">
+                          Pilih apakah AI &amp; Follow-Up/CRM menyapa dengan <strong>Nama Depan Saja</strong> (otomatis menjaga sapaan seperti <em>Bu, Pak, Oma, Mba, Mas</em> tanpa dobel &quot;Kak&quot;) atau <strong>Nama Lengkap</strong>.
+                        </p>
+                      </div>
+                      <CustomSelect
+                        value={aiNameCallMode}
+                        onChange={(val) => {
+                          const next = val === "first" ? "first" : "full";
+                          setAiNameCallMode(next);
+                          void api.updateSettings({ ai_name_call_mode: next }).then(() => {
+                            toast({
+                              type: "info",
+                              title:
+                                next === "first"
+                                  ? "Bot menyapa pakai Nama Depan (dinamis Bu/Pak/Oma)"
+                                  : "Bot menyapa pakai Nama Lengkap",
+                            });
+                          });
+                        }}
+                        className="h-9 w-full px-3 text-sm"
+                        options={[
+                          { value: "full", label: "Nama Lengkap (Full Name)" },
+                          { value: "first", label: "Nama Depan Saja (Kenali Bu/Pak/Oma)" },
+                        ]}
                       />
                     </div>
                     <div className="flex items-center justify-between gap-3 rounded-md border border-border p-3">
