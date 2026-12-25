@@ -4079,9 +4079,9 @@ export function InboxPage({
                           m.media_url &&
                           !m.media_url.endsWith(".was")
                         )) && (
-                        <p className="whitespace-pre-wrap break-words leading-relaxed">
+                        <div className="whitespace-pre-wrap break-words leading-relaxed">
                           {renderMessageContent(displayBody, isCustomer)}
-                        </p>
+                        </div>
                       )}
                         </>
                       )}
