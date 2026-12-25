@@ -417,6 +417,14 @@ export const api = {
       method: "POST",
       body: JSON.stringify(typeof paused === "boolean" ? { paused } : {}),
     }),
+  toggleCrmPause: (leadId: number, paused?: boolean) =>
+    requestJson<{ contact: CrmContact; paused: boolean; lead: Lead }>(
+      `/api/leads/${leadId}/toggle-crm-pause`,
+      {
+        method: "POST",
+        body: JSON.stringify(typeof paused === "boolean" ? { paused } : {}),
+      }
+    ),
   syncLeadHistory: (leadId: number, count = 25) =>
     requestJson<{ ok: boolean; requested: boolean }>(`/api/leads/${leadId}/sync-history`, {
       method: "POST",

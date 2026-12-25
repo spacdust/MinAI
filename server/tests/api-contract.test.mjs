@@ -932,4 +932,55 @@ describe("MinAI HTTP API & Socket.IO Contract Suite", () => {
     assert.equal(bodyA.aiUsage.repliesInRange, 2);
     assert.ok(typeof bodyA.aiUsage.model === "string" && bodyA.aiUsage.model.length > 0);
   });
+
+  it("POST /api/leads/:id/toggle-crm-pause toggles crm_enabled and returns 404 when not enrolled", async () => {
+    const { accountRepo, crmRepo, leadRepo } = await import("../dist/database/repositories.js");
+
+    const acc = accountRepo.create("Toggle CRM Contract");
+    const nonCrmLead = leadRepo.upsertFromIncoming({
+      accountId: acc.id,
+      jid: "628111999001@s.whatsapp.net",
+      phone: "628111999001",
+      pushName: "Non CRM",
+    });
+    const res404 = await fetch(`${baseUrl}/api/leads/${nonCrmLead.id}/toggle-crm-pause`, {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({}),
+    });
+    assert.equal(res404.status, 404);
+
+    const crmLead = leadRepo.upsertFromIncoming({
+      accountId: acc.id,
+      jid: "628111999002@s.whatsapp.net",
+      phone: "628111999002",
+      pushName: "CRM User",
+    });
+    crmRepo.upsertFromOrder({
+      accountId: acc.id,
+      leadId: crmLead.id,
+      phone: crmLead.phone,
+      name: "CRM User",
+    });
+
+    const resPause = await fetch(`${baseUrl}/api/leads/${crmLead.id}/toggle-crm-pause`, {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({}),
+    });
+    assert.equal(resPause.status, 200);
+    const bodyPause = await resPause.json();
+    assert.equal(bodyPause.paused, true);
+    assert.equal(bodyPause.contact.crm_enabled, 0);
+
+    const resResume = await fetch(`${baseUrl}/api/leads/${crmLead.id}/toggle-crm-pause`, {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({}),
+    });
+    assert.equal(resResume.status, 200);
+    const bodyResume = await resResume.json();
+    assert.equal(bodyResume.paused, false);
+    assert.equal(bodyResume.contact.crm_enabled, 1);
+  });
 });

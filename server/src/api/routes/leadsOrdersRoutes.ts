@@ -1475,6 +1475,50 @@ export function registerLeadsOrdersRoutes(apiRouter: Router, io: SocketIOServer)
     res.json({ lead: updated });
   });
 
+  apiRouter.post("/leads/:id/toggle-crm-pause", (req, res) => {
+    const leadId = Number(req.params.id);
+    const lead = leadRepo.findById(leadId);
+    if (!lead) {
+      res.status(404).json({ error: "Lead tidak ditemukan" });
+      return;
+    }
+    const accountId = lead.account_id ?? 1;
+    const existingCrm = crmRepo.findForLead(lead.id, lead.phone, accountId);
+    if (!existingCrm) {
+      res.status(404).json({ error: "Kontak ini belum terdaftar di daftar CRM" });
+      return;
+    }
+    const bodyPaused = (req.body as { paused?: unknown })?.paused;
+    const nextPaused =
+      typeof bodyPaused === "boolean" ? bodyPaused : Boolean(existingCrm.crm_enabled);
+    const updated = crmRepo.update(existingCrm.id, { crm_enabled: !nextPaused });
+    if (updated) {
+      io.emit("crm:updated", { accountId, contact: updated });
+      logActivity({
+        accountId,
+        actor: "admin",
+        category: "crm",
+        action: nextPaused ? "pause_crm" : "resume_crm",
+        summary: `Admin ${nextPaused ? "menjeda" : "mengaktifkan"} CRM untuk ${lead.custom_name || lead.push_name || lead.phone}`,
+        target: lead.phone,
+      });
+    }
+    const enrichedLead = {
+      ...lead,
+      labels: labelRepo.getForLead(lead.id),
+      crmInfo: updated
+        ? {
+            crm_step: updated.crm_step,
+            crm_enabled: updated.crm_enabled,
+            last_order_at: updated.last_order_at,
+            last_crm_at: updated.last_crm_at,
+            source: updated.source,
+          }
+        : undefined,
+    };
+    res.json({ contact: updated, paused: nextPaused, lead: enrichedLead });
+  });
+
   apiRouter.post("/leads/sync-recent-history", async (req, res) => {
     const accountId = parseAccountId(req);
     const rawHours = Number((req.body as { hours?: unknown })?.hours ?? 24);
@@ -1537,6 +1581,50 @@ export function registerLeadsOrdersRoutes(apiRouter: Router, io: SocketIOServer)
       return;
     }
     res.json({ lead: updated });
+  });
+
+  apiRouter.post("/leads/:id/toggle-crm-pause", (req, res) => {
+    const leadId = Number(req.params.id);
+    const lead = leadRepo.findById(leadId);
+    if (!lead) {
+      res.status(404).json({ error: "Lead tidak ditemukan" });
+      return;
+    }
+    const accountId = lead.account_id ?? 1;
+    const existingCrm = crmRepo.findForLead(lead.id, lead.phone, accountId);
+    if (!existingCrm) {
+      res.status(404).json({ error: "Kontak ini belum terdaftar di daftar CRM" });
+      return;
+    }
+    const bodyPaused = (req.body as { paused?: unknown })?.paused;
+    const nextPaused =
+      typeof bodyPaused === "boolean" ? bodyPaused : Boolean(existingCrm.crm_enabled);
+    const updated = crmRepo.update(existingCrm.id, { crm_enabled: !nextPaused });
+    if (updated) {
+      io.emit("crm:updated", { accountId, contact: updated });
+      logActivity({
+        accountId,
+        actor: "admin",
+        category: "crm",
+        action: nextPaused ? "pause_crm" : "resume_crm",
+        summary: `Admin ${nextPaused ? "menjeda" : "mengaktifkan"} CRM untuk ${lead.custom_name || lead.push_name || lead.phone}`,
+        target: lead.phone,
+      });
+    }
+    const enrichedLead = {
+      ...lead,
+      labels: labelRepo.getForLead(lead.id),
+      crmInfo: updated
+        ? {
+            crm_step: updated.crm_step,
+            crm_enabled: updated.crm_enabled,
+            last_order_at: updated.last_order_at,
+            last_crm_at: updated.last_crm_at,
+            source: updated.source,
+          }
+        : undefined,
+    };
+    res.json({ contact: updated, paused: nextPaused, lead: enrichedLead });
   });
 
   apiRouter.post("/leads/sync-recent-history", async (req, res) => {

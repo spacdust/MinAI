@@ -1232,6 +1232,26 @@ export function InboxPage({
     }
   };
 
+  const handleToggleCrmPause = async () => {
+    if (!selectedLead) return;
+    try {
+      const res = await api.toggleCrmPause(selectedLead.id);
+      if (res.lead) onLeadUpdated(res.lead);
+      toast({
+        type: "info",
+        title: res.paused
+          ? "CRM dijeda untuk kontak ini"
+          : "CRM diaktifkan kembali",
+      });
+    } catch (err) {
+      toast({
+        type: "error",
+        title: "Gagal mengubah status CRM",
+        description: err instanceof Error ? err.message : undefined,
+      });
+    }
+  };
+
   const handleStatusChange = async (status: LeadStatus) => {
     if (!selectedLead) return;
     try {
@@ -2260,7 +2280,7 @@ export function InboxPage({
                 </div>
               </div>
 
-              <div className="flex flex-wrap items-center gap-2">
+              <div className="flex flex-wrap items-center gap-1.5">
                 {/* Dropdown Label WA (mirip WA Web) */}
                 <div className="relative">
                   <Button
@@ -2268,7 +2288,7 @@ export function InboxPage({
                     variant="outline"
                     size="sm"
                     onClick={() => setLabelsDropdownOpen((v) => !v)}
-                    className="h-8 gap-1.5 text-xs"
+                    className="h-8 gap-1.5 px-2.5 text-xs"
                   >
                     <Tag className="h-3.5 w-3.5 text-primary" />
                     <span>Label</span>
@@ -2400,55 +2420,99 @@ export function InboxPage({
                   )}
                 </div>
                 {selectedLead.status !== "WHITELIST" && (
-                  <Button
-                    variant={selectedLead.is_paused ? "default" : "outline"}
-                    size="sm"
-                    onClick={() => {
-                      if (selectedLead.is_paused) {
-                        setConfirmResumeAi(true);
-                      } else {
-                        void handleTogglePause();
+                  <div className="inline-flex h-8 items-center gap-0.5 rounded-md border border-border bg-secondary/20 p-0.5">
+                    <Button
+                      type="button"
+                      variant={selectedLead.is_paused ? "default" : "ghost"}
+                      size="sm"
+                      title={
+                        selectedLead.is_paused
+                          ? "Lanjutkan balasan otomatis AI"
+                          : "Jeda AI sementara (ambil alih admin)"
                       }
-                    }}
-                  >
-                    {selectedLead.is_paused ? (
-                      <>
-                        <Play className="h-3.5 w-3.5" /> Lanjutkan AI
-                      </>
-                    ) : (
-                      <>
-                        <Pause className="h-3.5 w-3.5" /> Jeda AI (Ambil Alih)
-                      </>
-                    )}
-                  </Button>
-                )}
+                      className={cn(
+                        "h-7 gap-1 rounded-sm px-2 text-xs",
+                        !selectedLead.is_paused && "text-foreground hover:bg-accent"
+                      )}
+                      onClick={() => {
+                        if (selectedLead.is_paused) {
+                          setConfirmResumeAi(true);
+                        } else {
+                          void handleTogglePause();
+                        }
+                      }}
+                    >
+                      {selectedLead.is_paused ? (
+                        <>
+                          <Play className="h-3 w-3" /> Lanjut AI
+                        </>
+                      ) : (
+                        <>
+                          <Pause className="h-3 w-3" /> Jeda AI
+                        </>
+                      )}
+                    </Button>
 
-                {selectedLead.status !== "WHITELIST" && !selectedLead.jid.endsWith("@g.us") && (
-                  <Button
-                    variant={selectedLead.followup_paused ? "default" : "outline"}
-                    size="sm"
-                    title={
-                      selectedLead.followup_paused
-                        ? "Aktifkan kembali Follow-Up otomatis untuk nomor ini"
-                        : "Jeda Follow-Up otomatis untuk nomor ini (AI tetap aktif)"
-                    }
-                    className={
-                      selectedLead.followup_paused
-                        ? "bg-amber-600 text-white hover:bg-amber-700"
-                        : undefined
-                    }
-                    onClick={() => void handleToggleFollowUpPause()}
-                  >
-                    {selectedLead.followup_paused ? (
-                      <>
-                        <Play className="h-3.5 w-3.5" /> Lanjut FU
-                      </>
-                    ) : (
-                      <>
-                        <Pause className="h-3.5 w-3.5" /> Jeda FU
-                      </>
+                    {!selectedLead.jid.endsWith("@g.us") && (
+                      <Button
+                        type="button"
+                        variant={selectedLead.followup_paused ? "default" : "ghost"}
+                        size="sm"
+                        title={
+                          selectedLead.followup_paused
+                            ? "Aktifkan kembali Follow-Up otomatis untuk nomor ini"
+                            : "Jeda Follow-Up otomatis untuk nomor ini (AI tetap aktif)"
+                        }
+                        className={cn(
+                          "h-7 gap-1 rounded-sm px-2 text-xs",
+                          selectedLead.followup_paused
+                            ? "bg-amber-600 text-white hover:bg-amber-700"
+                            : "text-foreground hover:bg-accent"
+                        )}
+                        onClick={() => void handleToggleFollowUpPause()}
+                      >
+                        {selectedLead.followup_paused ? (
+                          <>
+                            <Play className="h-3 w-3" /> Lanjut FU
+                          </>
+                        ) : (
+                          <>
+                            <Pause className="h-3 w-3" /> Jeda FU
+                          </>
+                        )}
+                      </Button>
                     )}
-                  </Button>
+
+                    {!selectedLead.jid.endsWith("@g.us") && selectedCrmContact && (
+                      <Button
+                        type="button"
+                        variant={!selectedCrmContact.crm_enabled ? "default" : "ghost"}
+                        size="sm"
+                        title={
+                          !selectedCrmContact.crm_enabled
+                            ? "Aktifkan kembali jadwal CRM untuk kontak ini"
+                            : "Jeda jadwal CRM untuk kontak ini (AI tetap aktif)"
+                        }
+                        className={cn(
+                          "h-7 gap-1 rounded-sm px-2 text-xs",
+                          !selectedCrmContact.crm_enabled
+                            ? "bg-violet-600 text-white hover:bg-violet-700"
+                            : "text-foreground hover:bg-accent"
+                        )}
+                        onClick={() => void handleToggleCrmPause()}
+                      >
+                        {!selectedCrmContact.crm_enabled ? (
+                          <>
+                            <Play className="h-3 w-3" /> Lanjut CRM
+                          </>
+                        ) : (
+                          <>
+                            <Pause className="h-3 w-3" /> Jeda CRM
+                          </>
+                        )}
+                      </Button>
+                    )}
+                  </div>
                 )}
 
                 <Button
@@ -2547,34 +2611,6 @@ export function InboxPage({
                           type="button"
                           onClick={() => {
                             setMenuOpen(false);
-                            void api
-                              .syncLeadHistory(selectedLead.id)
-                              .then(() => {
-                                toast({
-                                  type: "success",
-                                  title: "Permintaan sinkronisasi chat dikirim ke HP Utama",
-                                  description:
-                                    "Pesan yang terlewat (jika tersedia di HP) akan masuk otomatis dalam beberapa detik.",
-                                });
-                              })
-                              .catch((err) => {
-                                toast({
-                                  type: "error",
-                                  title: "Gagal menarik chat dari HP",
-                                  description:
-                                    err instanceof Error ? err.message : undefined,
-                                });
-                              });
-                          }}
-                          className="flex w-full items-center gap-2 rounded-md px-2.5 py-1.5 text-left text-xs font-medium hover:bg-accent"
-                        >
-                          <RefreshCw className="h-3.5 w-3.5 text-muted-foreground" />
-                          Tarik Ulang Chat dari HP
-                        </button>
-                        <button
-                          type="button"
-                          onClick={() => {
-                            setMenuOpen(false);
                             void handleToggleUnread();
                           }}
                           className="flex w-full items-center gap-2 rounded-md px-2.5 py-1.5 text-left text-xs font-medium hover:bg-accent"
@@ -2597,6 +2633,23 @@ export function InboxPage({
                               <Pause className="h-3.5 w-3.5 text-amber-600" />
                             )}
                             {selectedLead.followup_paused ? "Aktifkan Follow-Up" : "Jeda Follow-Up"}
+                          </button>
+                        )}
+                        {selectedLead.status !== "WHITELIST" && selectedCrmContact && (
+                          <button
+                            type="button"
+                            onClick={() => {
+                              setMenuOpen(false);
+                              void handleToggleCrmPause();
+                            }}
+                            className="flex w-full items-center gap-2 rounded-md px-2.5 py-1.5 text-left text-xs font-medium hover:bg-accent"
+                          >
+                            {!selectedCrmContact.crm_enabled ? (
+                              <Play className="h-3.5 w-3.5 text-emerald-600" />
+                            ) : (
+                              <Pause className="h-3.5 w-3.5 text-violet-600" />
+                            )}
+                            {!selectedCrmContact.crm_enabled ? "Aktifkan CRM" : "Jeda CRM"}
                           </button>
                         )}
                         <button
