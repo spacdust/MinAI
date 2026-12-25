@@ -500,18 +500,32 @@ function DashboardShell() {
       source?: string;
     }) => {
       if ((payload.accountId ?? activeAccountId) !== activeAccountId) return;
-      if (deferredSyncTimer) clearTimeout(deferredSyncTimer);
-      if (historySyncTimer) clearTimeout(historySyncTimer);
-      historySyncTimer = setTimeout(() => {
-        void api.getLeads({ limit: 400 }).then((r) => setLeads(r.leads)).catch(() => {});
-        refreshStats();
-      }, 450);
+      const hasNewData =
+        (payload.messagesInserted ?? 0) > 0 || (payload.contactsSynced ?? 0) > 0;
+      if (hasNewData) {
+        if (deferredSyncTimer) clearTimeout(deferredSyncTimer);
+        if (historySyncTimer) clearTimeout(historySyncTimer);
+        historySyncTimer = setTimeout(() => {
+          void api.getLeads({ limit: 400 }).then((r) => setLeads(r.leads)).catch(() => {});
+          refreshStats();
+        }, 450);
+      }
 
       if (payload.source === "history") {
         const pct = payload.progress ?? (payload.isLatest ? 100 : 20);
         const finished = Boolean(payload.isLatest) || !payload.active || pct >= 100;
         const totalContacts = payload.totalContacts ?? payload.contactsSynced ?? 0;
         const totalMessages = payload.totalMessages ?? payload.messagesInserted ?? 0;
+        const syncTypeStr = String(payload.syncType ?? "HISTORY").toUpperCase();
+        const isOnDemandSingle = syncTypeStr === "6" || syncTypeStr === "ON_DEMAND";
+        const isTinyFinishedChunk =
+          finished &&
+          (isOnDemandSingle ||
+            ((payload.chunks ?? 1) <= 1 && totalMessages < 5 && totalContacts <= 10));
+
+        if (isTinyFinishedChunk) {
+          return;
+        }
 
         setHistorySync({
           active: !finished,

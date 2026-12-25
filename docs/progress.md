@@ -53,6 +53,7 @@ Dokumen ini mencatat status pengerjaan aktual dari proyek **MinAI (Admin AI)**.
 ---
 
 ## Catatan Update
+- **2026-12-25 (Hentikan Spam Banner `"Semua Data Sudah Sinkron"` untuk Chunk Kecil / On-Demand)**: Memperbarui listener `history:synced` di `client/src/App.tsx` agar hanya menampilkan banner progres & toast `"Semua Data Sudah Sinkron"` untuk sinkronisasi massal yang nyata (bukan chunk latar belakang kecil seperti `2 kontak · 0 pesan` atau `syncType: 6 / ON_DEMAND` per-chat), serta hanya me-refresh `leads`/`stats` bila ada data baru yang masuk.
 - **2026-12-25 (Fitur `Jeda CRM` & Perapian Tombol Header Kotak Masuk)**: Menambahkan endpoint `POST /api/leads/:id/toggle-crm-pause` (`leadsOrdersRoutes.ts`) & `api.toggleCrmPause()` (`api.ts`), menambahkan tombol `Jeda CRM` / `Lanjut CRM` (beserta opsi di menu `⋮`), mengelompokkan kontrol otomasi (`Jeda AI | Jeda FU | Jeda CRM`) dalam satu bar `h-8` yang sejajar dengan tombol `Label`, `Status`, `Cari`, dan `⋮`, serta menghapus menu duplikat di `InboxPage.tsx`.
 - **2026-12-25 (Fix `Failed to fetch` Keep-Alive Race & Auto-Retry `GET`)**: Menyetel `server.keepAliveTimeout = 65_000` dan `server.headersTimeout = 66_000` di `server/src/index.ts` agar tidak kalah cepat dengan pool idle browser (60 detik), serta menambahkan retry otomatis (maks 2x dengan jeda 150ms/400ms) pada `requestJson()` di `client/src/services/api.ts` untuk request `GET` yang mengalami gangguan jaringan sementara.
 - **2026-12-25 (Gabung Pesan Sibling `@lid` + `@s.whatsapp.net` & Percepat Loading Awal Percakapan)**:
