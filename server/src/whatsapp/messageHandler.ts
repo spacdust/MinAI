@@ -11,6 +11,7 @@ import { logger } from "../utils/logger.js";
 import { isGroupJid, isPrivateUserJid } from "../utils/phone.js";
 import {
   fetchProfilePictureUrl,
+  maybeRefreshLeadAvatar,
   getWaSocket,
   getWaState,
   normalizeDeviceJid,
@@ -792,15 +793,7 @@ export async function handleIncomingMessages(
     io.emit("chat:message", { accountId, leadId: lead.id, message: savedMsg });
     io.emit("lead:updated", { accountId, lead: freshLead });
 
-    if (!lead.avatar_url) {
-      void fetchProfilePictureUrl(jid, accountId).then((url) => {
-        if (!url) return;
-        const withAvatar = leadRepo.updateAvatarUrl(lead.id, url);
-        if (withAvatar) {
-          io.emit("lead:updated", { accountId, lead: withAvatar });
-        }
-      });
-    }
+    void maybeRefreshLeadAvatar(accountId, freshLead, jid, io);
 
     const policy = evaluateLeadPolicy(accountId, lead);
 

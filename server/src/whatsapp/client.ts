@@ -154,6 +154,10 @@ export async function resolvePhoneNumber(
   return extractPhoneFromJid(jid);
 }
 
+const avatarRefreshCooldown = new Map<string, number>();
+const AVATAR_REFRESH_TTL_MS = 6 * 60 * 60 * 1000; // 6 jam untuk kontak yang sudah punya avatar
+const AVATAR_MISSING_TTL_MS = 5 * 60 * 1000; // 5 menit untuk kontak tanpa avatar
+
 export async function fetchProfilePictureUrl(jid: string, accountId = 1): Promise<string | null> {
   const rt = getRuntime(accountId);
   if (!rt.sock || rt.state.status !== "connected") return null;
@@ -162,6 +166,51 @@ export async function fetchProfilePictureUrl(jid: string, accountId = 1): Promis
     return url ?? null;
   } catch {
     return null;
+  }
+}
+
+export async function maybeRefreshLeadAvatar(
+  accountId: number,
+  lead: { id: number; avatar_url: string | null },
+  jid: string,
+  io?: SocketIOServer | null
+): Promise<void> {
+  const rt = getRuntime(accountId);
+  if (!rt.sock || rt.state.status !== "connected") return;
+
+  const key = `${accountId}:${lead.id}`;
+  const now = Date.now();
+  const ttl = lead.avatar_url ? AVATAR_REFRESH_TTL_MS : AVATAR_MISSING_TTL_MS;
+  const lastChecked = avatarRefreshCooldown.get(key) ?? 0;
+  if (now - lastChecked < ttl) return;
+  avatarRefreshCooldown.set(key, now);
+
+  try {
+    const url = await rt.sock.profilePictureUrl(normalizeDeviceJid(jid), "preview");
+    const nextUrl = url ?? null;
+    if (nextUrl && nextUrl !== lead.avatar_url) {
+      const updated = leadRepo.updateAvatarUrl(lead.id, nextUrl);
+      if (updated) {
+        const targetIo = io ?? ioRef;
+        targetIo?.emit("lead:updated", {
+          accountId,
+          lead: { ...updated, labels: labelRepo.getForLead(lead.id) },
+        });
+      }
+    }
+  } catch (err) {
+    const statusCode = (err as { output?: { statusCode?: number }; data?: number })?.output?.statusCode
+      ?? (err as { data?: number })?.data;
+    if ((statusCode === 404 || statusCode === 401) && lead.avatar_url) {
+      const updated = leadRepo.updateAvatarUrl(lead.id, null);
+      if (updated) {
+        const targetIo = io ?? ioRef;
+        targetIo?.emit("lead:updated", {
+          accountId,
+          lead: { ...updated, labels: labelRepo.getForLead(lead.id) },
+        });
+      }
+    }
   }
 }
 
