@@ -1556,6 +1556,22 @@ async function resolveCandidateHistoryJids(
   return Array.from(candidates).slice(0, 3);
 }
 
+function selectOldestHistoryAnchorMessages(
+  leadId: number
+): Array<{ wa_message_id: string; sender_type: string; created_at: string }> {
+  const oldestList = messageRepo.listOldestAnchorsByLeadId(leadId, 20);
+  if (oldestList.length === 0) return [];
+  const oldestOverall = oldestList[0];
+  const oldestNonBot = oldestList.find((m) => m.sender_type !== "bot");
+  const anchors: Array<{ wa_message_id: string; sender_type: string; created_at: string }> = [
+    oldestOverall,
+  ];
+  if (oldestNonBot && oldestNonBot.wa_message_id !== oldestOverall.wa_message_id) {
+    anchors.push(oldestNonBot);
+  }
+  return anchors;
+}
+
 function selectHistoryAnchorMessages(
   leadId: number,
   includeSecondaryNewest: boolean
@@ -1616,7 +1632,7 @@ export async function syncLeadHistoryFromWa(
     throw new Error("Kontak tidak ditemukan");
   }
   const candidateJids = await resolveCandidateHistoryJids(accountId, rt.sock, lead);
-  const anchors = selectHistoryAnchorMessages(lead.id, true);
+  const anchors = selectOldestHistoryAnchorMessages(lead.id);
   const safeCount = Math.min(50, Math.max(5, Math.floor(count)));
 
   let requested = false;

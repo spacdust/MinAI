@@ -4132,4 +4132,30 @@ describe("MinAI Boundary & Invariant Test Suite (BUG-001 to BUG-056)", () => {
     assert.equal(normalFound?.automation_channel ?? null, null);
     assert.equal(normalFound?.automation_layer ?? null, null);
   });
+
+  it("listOldestAnchorsByLeadId returns earliest WA message IDs even when >30 messages exist", async () => {
+    const acc = accountRepo.create("Oldest Anchor Test");
+    const lead = leadRepo.upsertFromIncoming({
+      accountId: acc.id,
+      jid: "628111333444@s.whatsapp.net",
+      phone: "628111333444",
+      pushName: "Anchor User",
+    });
+
+    for (let i = 1; i <= 35; i++) {
+      messageRepo.create({
+        accountId: acc.id,
+        leadId: lead.id,
+        waMessageId: `ANCHOR-MSG-${i}`,
+        senderType: i === 1 ? "bot" : "customer",
+        messageType: "text",
+        content: `Msg ${i}`,
+      });
+    }
+
+    const anchors = messageRepo.listOldestAnchorsByLeadId(lead.id, 20);
+    assert.equal(anchors.length, 20);
+    assert.equal(anchors[0].wa_message_id, "ANCHOR-MSG-1");
+    assert.equal(anchors[1].wa_message_id, "ANCHOR-MSG-2");
+  });
 });

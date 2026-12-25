@@ -267,7 +267,7 @@ export function InboxPage({
   const handleSyncLeadHistory = async (leadId: number) => {
     setSyncingLeadHistory(true);
     try {
-      await api.syncLeadHistory(leadId, 30);
+      await api.syncLeadHistory(leadId, 50);
       const res = await api.getLeadMessages(leadId);
       messagesCacheRef.current.set(leadId, res.messages);
       if (leadId === selectedLeadId) {
@@ -629,14 +629,24 @@ export function InboxPage({
         messagesCacheRef.current.set(selectedLeadId, res.messages);
         setMessages(res.messages);
         setMessagesLeadId(selectedLeadId);
-        // Auto-request older WA history once per session when a chat only has 1-2 messages
+        // Auto-request older WA history once per session when a chat only has <= 5 messages
         if (
           res.messages.length > 0 &&
-          res.messages.length <= 2 &&
+          res.messages.length <= 5 &&
           !historyAutoRequestedRef.current.has(selectedLeadId)
         ) {
-          historyAutoRequestedRef.current.add(selectedLeadId);
-          void api.syncLeadHistory(selectedLeadId, 30).catch(() => {});
+          setSyncingLeadHistory(true);
+          void api
+            .syncLeadHistory(selectedLeadId, 50)
+            .then(() => {
+              historyAutoRequestedRef.current.add(selectedLeadId);
+            })
+            .catch(() => {
+              // Keep un-marked so transient WA reconnects can retry on next open
+            })
+            .finally(() => {
+              if (!cancelled) setSyncingLeadHistory(false);
+            });
         }
       })
       .catch((err) => {
@@ -710,7 +720,9 @@ export function InboxPage({
     };
     const onHistorySynced = (payload: { accountId?: number; messagesInserted?: number }) => {
       if (payload.accountId !== undefined && payload.accountId !== getActiveAccountId()) return;
-      if (!selectedLeadId || !(payload.messagesInserted && payload.messagesInserted > 0)) return;
+      if (!(payload.messagesInserted && payload.messagesInserted > 0)) return;
+      messagesCacheRef.current.clear();
+      if (!selectedLeadId) return;
       void api
         .getLeadMessages(selectedLeadId)
         .then((res) => {

@@ -111,6 +111,21 @@ export const messageRepo = {
     return rows.reverse();
   },
 
+  listOldestAnchorsByLeadId(
+    leadId: number,
+    limit = 20
+  ): Array<{ wa_message_id: string; sender_type: string; created_at: string }> {
+    return getDb()
+      .prepare(
+        `SELECT wa_message_id, sender_type, created_at
+         FROM messages
+         WHERE lead_id = ? AND wa_message_id IS NOT NULL AND wa_message_id != ''
+         ORDER BY created_at ASC, id ASC
+         LIMIT ?`
+      )
+      .all(leadId, limit) as Array<{ wa_message_id: string; sender_type: string; created_at: string }>;
+  },
+
   hasBotMessageId(waMessageId: string, accountId?: number): boolean {
     const row =
       accountId !== undefined
