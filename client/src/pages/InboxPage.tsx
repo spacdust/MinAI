@@ -3156,7 +3156,7 @@ export function InboxPage({
                 const actionButtons = !isEditingThis ? (
                   <div
                     className={cn(
-                      "relative flex shrink-0 items-center gap-0.5 rounded-full border border-border/60 bg-card/95 px-1 py-0.5 shadow-xs backdrop-blur-xs transition-opacity",
+                      "relative flex shrink-0 items-center gap-0.5 rounded-full border border-border bg-white px-1 py-0.5 shadow-sm transition-opacity dark:bg-zinc-900",
                       isMsgMenuOpen
                         ? "opacity-100"
                         : "opacity-0 group-hover:opacity-100 focus-within:opacity-100"
@@ -3208,7 +3208,7 @@ export function InboxPage({
                       <div
                         onClick={(e) => e.stopPropagation()}
                         className={cn(
-                          "absolute bottom-8 z-50 w-52 rounded-xl border border-border bg-popover p-1 text-xs text-popover-foreground shadow-xl",
+                          "absolute bottom-8 z-50 w-52 rounded-xl border border-border bg-white p-1 text-xs text-foreground shadow-2xl dark:bg-zinc-900",
                           isCustomer ? "left-0" : "right-0"
                         )}
                       >
