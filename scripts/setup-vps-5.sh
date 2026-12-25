@@ -10,7 +10,7 @@ START_PUBLIC_PORT="${MINAI_PUBLIC_PORT:-8081}"
 echo "=== [1/3] Memastikan paket dasar, firewall, & PM2 startup ==="
 apt update
 apt install -y git nginx apache2-utils ufw
-ufw allow OpenSSH
+ufw allow 22/tcp
 ufw allow "${START_PUBLIC_PORT}:$((START_PUBLIC_PORT + ${#NAMES[@]} - 1))/tcp"
 ufw --force enable
 pm2 startup systemd -u root --hp /root || true
