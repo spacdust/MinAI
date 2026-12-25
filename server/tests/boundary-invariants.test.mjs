@@ -4035,6 +4035,11 @@ describe("MinAI Boundary & Invariant Test Suite (BUG-001 to BUG-056)", () => {
     assert.equal(formatCustomerCallName("Bu Sari Wijaya", "first"), "Bu Sari");
     assert.equal(formatCustomerCallName("Pak H. Ahmad Fauzi", "first"), "Pak H. Ahmad");
     assert.equal(formatCustomerCallName("~Oma Lisawati Kusuma", "first"), "Oma Lisawati");
+    assert.equal(formatCustomerCallName("CS - Annie Fang", "first"), "Annie");
+    assert.equal(formatCustomerCallName("CS - Annie Fang", "full"), "Annie Fang");
+    assert.equal(formatCustomerCallName("CS - Bu Sari Wijaya", "first"), "Bu Sari");
+    assert.equal(formatCustomerCallName("Admin - Oma Lisawati", "first"), "Oma Lisawati");
+    assert.equal(extractHonorificPrefix("CS - Bu Sari Wijaya"), "Bu");
     assert.equal(formatCustomerCallName("Ibu", "first"), "Ibu");
     assert.equal(extractHonorificPrefix("Oma Lisawati"), "Oma");
     assert.equal(extractHonorificPrefix("Budi Santoso"), null);
