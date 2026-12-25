@@ -598,6 +598,7 @@ export function initDatabase(): DatabaseSync {
     CREATE INDEX IF NOT EXISTS idx_leads_account_status ON leads(account_id, status);
     CREATE INDEX IF NOT EXISTS idx_leads_account_status_msg ON leads(account_id, status, last_message_at DESC);
     CREATE INDEX IF NOT EXISTS idx_messages_lead_created ON messages(lead_id, created_at ASC, id ASC);
+    CREATE INDEX IF NOT EXISTS idx_messages_account_created ON messages(account_id, created_at);
     CREATE INDEX IF NOT EXISTS idx_orders_account_created ON orders(account_id, id DESC);
     CREATE INDEX IF NOT EXISTS idx_orders_lead_id ON orders(lead_id);
     CREATE INDEX IF NOT EXISTS idx_orders_lead_status ON orders(lead_id, status);

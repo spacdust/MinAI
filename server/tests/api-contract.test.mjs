@@ -874,4 +874,62 @@ describe("MinAI HTTP API & Socket.IO Contract Suite", () => {
     assert.ok(String(bodyExpired.error || "").includes("15 menit"));
     assert.equal(messageRepo.findById(oldMsg.id)?.content, "Pesan lama");
   });
+
+  it("GET /api/stats returns aiUsage token & reply totals per account", async () => {
+    const { accountRepo, leadRepo, messageRepo } = await import("../dist/database/repositories.js");
+
+    const accA = accountRepo.create("AI Usage A");
+    const accB = accountRepo.create("AI Usage B");
+
+    const leadA = leadRepo.upsertFromIncoming({
+      accountId: accA.id,
+      jid: "628111888991@s.whatsapp.net",
+      phone: "628111888991",
+      pushName: "User A",
+    });
+    const leadB = leadRepo.upsertFromIncoming({
+      accountId: accB.id,
+      jid: "628111888992@s.whatsapp.net",
+      phone: "628111888992",
+      pushName: "User B",
+    });
+
+    messageRepo.create({
+      accountId: accA.id,
+      leadId: leadA.id,
+      waMessageId: "AI-TOK-1",
+      senderType: "bot",
+      messageType: "text",
+      content: "Halo kak",
+      tokensUsed: 120,
+    });
+    messageRepo.create({
+      accountId: accA.id,
+      leadId: leadA.id,
+      waMessageId: "AI-TOK-2",
+      senderType: "bot",
+      messageType: "text",
+      content: "Silakan dipesan",
+      tokensUsed: 80,
+    });
+    messageRepo.create({
+      accountId: accB.id,
+      leadId: leadB.id,
+      waMessageId: "AI-TOK-B1",
+      senderType: "bot",
+      messageType: "text",
+      content: "Halo akun B",
+      tokensUsed: 500,
+    });
+
+    const resA = await fetch(`${baseUrl}/api/stats?accountId=${accA.id}&dateRange=today`);
+    assert.equal(resA.status, 200);
+    const bodyA = await resA.json();
+    assert.ok(bodyA.aiUsage, "aiUsage should exist in /api/stats");
+    assert.equal(bodyA.aiUsage.tokensToday, 200);
+    assert.equal(bodyA.aiUsage.tokensInRange, 200);
+    assert.equal(bodyA.aiUsage.repliesToday, 2);
+    assert.equal(bodyA.aiUsage.repliesInRange, 2);
+    assert.ok(typeof bodyA.aiUsage.model === "string" && bodyA.aiUsage.model.length > 0);
+  });
 });

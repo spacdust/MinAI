@@ -8,11 +8,13 @@ import {
   Flame,
   Megaphone,
   PauseCircle,
+  RefreshCw,
   Repeat,
   ShoppingBag,
   Sparkles,
   TrendingUp,
   Users,
+  Wallet,
 } from "lucide-react";
 import { DonutStatusChartCard } from "@/components/ui/analytics-charts";
 import { Badge } from "@/components/ui/badge";
@@ -53,6 +55,53 @@ export function OverviewPage({
   const [dateRange, setDateRange] = useState<MetricsDateRange>("today");
   const [customRange, setCustomRange] = useState(defaultCustomDateRange);
   const [filteredStats, setFilteredStats] = useState<DashboardStats | null>(null);
+  const [llmBalance, setLlmBalance] = useState<{
+    supported: boolean;
+    provider: string;
+    isAvailable?: boolean;
+    currency?: string;
+    totalBalance?: string;
+    grantedBalance?: string;
+    toppedUpBalance?: string;
+    message?: string;
+  } | null>(null);
+  const [balanceLoading, setBalanceLoading] = useState(false);
+  const [balanceError, setBalanceError] = useState<string | null>(null);
+
+  const loadLlmBalance = async () => {
+    setBalanceLoading(true);
+    setBalanceError(null);
+    try {
+      const res = await api.checkLlmBalance();
+      setLlmBalance(res);
+    } catch (err) {
+      setBalanceError(err instanceof Error ? err.message : "Gagal memeriksa saldo AI");
+    } finally {
+      setBalanceLoading(false);
+    }
+  };
+
+  useEffect(() => {
+    let cancelled = false;
+    setBalanceLoading(true);
+    setBalanceError(null);
+    void api
+      .checkLlmBalance()
+      .then((res) => {
+        if (!cancelled) setLlmBalance(res);
+      })
+      .catch((err) => {
+        if (!cancelled) {
+          setBalanceError(err instanceof Error ? err.message : "Gagal memeriksa saldo AI");
+        }
+      })
+      .finally(() => {
+        if (!cancelled) setBalanceLoading(false);
+      });
+    return () => {
+      cancelled = true;
+    };
+  }, []);
 
   useEffect(() => {
     if (dateRange === "all") {
@@ -467,6 +516,84 @@ export function OverviewPage({
                   className="h-full rounded-full bg-emerald-500 transition-all duration-500"
                   style={{ width: `${Math.min(100, crmConvRate)}%` }}
                 />
+              </div>
+            </CardContent>
+          </Card>
+
+          <Card className="transition-all hover:border-violet-400/50 hover:shadow-sm sm:col-span-2 lg:col-span-1">
+            <CardContent className="space-y-2.5 pt-4">
+              <div className="flex items-start justify-between gap-2">
+                <div className="flex items-center gap-2">
+                  <div className="rounded-lg bg-violet-500/10 p-2 text-violet-600 dark:text-violet-400">
+                    <Wallet className="h-4 w-4" />
+                  </div>
+                  <div>
+                    <p className="text-sm font-semibold">Saldo &amp; Penggunaan AI</p>
+                    <p className="text-[11px] text-muted-foreground tabular-nums">
+                      Model: <span className="font-mono font-medium text-foreground">{activeStats?.aiUsage?.model || "deepseek-chat"}</span>
+                      {llmBalance?.provider ? ` • ${llmBalance.provider}` : ""}
+                    </p>
+                  </div>
+                </div>
+                <Button
+                  type="button"
+                  size="sm"
+                  variant="ghost"
+                  disabled={balanceLoading}
+                  onClick={() => void loadLlmBalance()}
+                  title="Perbarui sisa saldo API Key AI"
+                  className="h-7 gap-1 px-2 text-xs"
+                >
+                  <RefreshCw className={`h-3.5 w-3.5 ${balanceLoading ? "animate-spin" : ""}`} />
+                  Cek
+                </Button>
+              </div>
+
+              <div className="grid grid-cols-2 gap-2 rounded-lg border border-border/70 bg-secondary/20 px-3 py-2">
+                <div className="min-w-0">
+                  <p className="text-[10px] font-medium text-muted-foreground">Sisa Saldo API</p>
+                  {balanceLoading && !llmBalance ? (
+                    <p className="text-xs text-muted-foreground">Memeriksa...</p>
+                  ) : balanceError ? (
+                    <p className="truncate text-[11px] text-destructive" title={balanceError}>
+                      {balanceError}
+                    </p>
+                  ) : llmBalance ? (
+                    llmBalance.supported ? (
+                      <p className="text-sm font-bold text-emerald-600 tabular-nums dark:text-emerald-400">
+                        {llmBalance.currency ?? "USD"} {llmBalance.totalBalance ?? "0.00"}
+                        {llmBalance.grantedBalance && Number(llmBalance.grantedBalance) > 0 && (
+                          <span className="ml-1 text-[10px] font-normal text-muted-foreground">
+                            (+{llmBalance.grantedBalance})
+                          </span>
+                        )}
+                      </p>
+                    ) : (
+                      <p className="truncate text-[11px] text-muted-foreground" title={llmBalance.message}>
+                        {llmBalance.message || "Tidak didukung"}
+                      </p>
+                    )
+                  ) : (
+                    <p className="text-xs text-muted-foreground">—</p>
+                  )}
+                </div>
+
+                <div className="min-w-0 border-l border-border/60 pl-2.5">
+                  <p className="text-[10px] font-medium text-muted-foreground">
+                    Token AI ({dateRange === "today" ? "Hari Ini" : dateRange === "all" ? "Total" : dateRange === "7d" ? "7 Hari" : dateRange === "30d" ? "30 Hari" : "Custom"})
+                  </p>
+                  <p className="text-sm font-bold text-violet-600 tabular-nums dark:text-violet-400">
+                    {(activeStats?.aiUsage?.tokensInRange ?? 0).toLocaleString("id-ID")}
+                    <span className="ml-1 text-[10px] font-normal text-muted-foreground">
+                      ({activeStats?.aiUsage?.repliesInRange ?? 0}x)
+                    </span>
+                  </p>
+                  {dateRange !== "today" && (
+                    <p className="text-[10px] text-muted-foreground tabular-nums">
+                      Hari ini: {(activeStats?.aiUsage?.tokensToday ?? 0).toLocaleString("id-ID")} token
+                    </p>
+                  )}
+                </div>
               </div>
             </CardContent>
           </Card>

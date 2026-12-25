@@ -202,6 +202,13 @@ export interface DashboardStats {
     leads: number;
     orders: number;
   }>;
+  aiUsage?: {
+    tokensToday: number;
+    tokensInRange: number;
+    repliesToday: number;
+    repliesInRange: number;
+    model: string;
+  };
 }
 
 export interface EnrichedExportLead extends LeadWithMeta {

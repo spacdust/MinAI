@@ -1,3 +1,4 @@
+import { env } from "../../config/env.js";
 import { getDb } from "../db.js";
 import { crmRepo } from "./crmRepo.js";
 import { leadExportHelpers } from "./leadExport.js";
@@ -619,6 +620,35 @@ export const leadRepo = {
     const followUpStats = this.getPillarFollowUpSummary(accountId);
     const crmStats = this.getPillarCrmSummary(accountId);
 
+    const msgDateSql = buildDateClause("created_at", dateRange, startDate, endDate, tzOffset);
+    const msgDateAnd = msgDateSql ? `AND ${msgDateSql}` : "";
+    const aiRangeAgg = db
+      .prepare(
+        `SELECT
+           COALESCE(SUM(tokens_used), 0) as tokensInRange,
+           COUNT(*) as repliesInRange
+         FROM messages
+         WHERE account_id = ?
+           AND tokens_used > 0
+           ${msgDateAnd}`
+      )
+      .get(accountId) as { tokensInRange?: number | null; repliesInRange?: number | null };
+
+    const aiTodayAgg = db
+      .prepare(
+        `SELECT
+           COALESCE(SUM(tokens_used), 0) as tokensToday,
+           COUNT(*) as repliesToday
+         FROM messages
+         WHERE account_id = ?
+           AND tokens_used > 0
+           AND date(created_at, ?) = date('now', ?)`
+      )
+      .get(accountId, sqlTz, sqlTz) as { tokensToday?: number | null; repliesToday?: number | null };
+
+    const activeModel =
+      (settingsRepo.get("llm_model", accountId) ?? "").trim() || env.deepseekModel;
+
     const localNow = new Date(Date.now() + tzOffset * 3_600_000);
     const localMin = localNow.getUTCHours() * 60 + localNow.getUTCMinutes();
     const isSunday = localNow.getUTCDay() === 0;
@@ -687,6 +717,13 @@ export const leadRepo = {
               : "24 Jam",
       },
       dailyTrend,
+      aiUsage: {
+        tokensToday: Number(aiTodayAgg?.tokensToday ?? 0),
+        tokensInRange: Number(aiRangeAgg?.tokensInRange ?? 0),
+        repliesToday: Number(aiTodayAgg?.repliesToday ?? 0),
+        repliesInRange: Number(aiRangeAgg?.repliesInRange ?? 0),
+        model: activeModel,
+      },
     };
   },
 

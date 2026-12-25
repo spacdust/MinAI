@@ -601,7 +601,7 @@ export const api = {
       grantedBalance?: string;
       toppedUpBalance?: string;
       message?: string;
-    }>("/api/llm/balance", {
+    }>(withAccountQuery("/api/llm/balance"), {
       method: payload ? "POST" : "GET",
       ...(payload ? { body: JSON.stringify(payload) } : {}),
     }),
