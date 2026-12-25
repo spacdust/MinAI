@@ -1,4 +1,3 @@
-/// <reference types="vite/client" />
 import { useCallback, useEffect, useRef, useState } from "react";
 import { createPortal } from "react-dom";
 import { QRCodeSVG } from "qrcode.react";
@@ -34,7 +33,6 @@ import { Input } from "@/components/ui/input";
 import { SettingsAutoLabelTab, type AutoLabelRule, type AutoLabelTrigger } from "@/components/settings/SettingsAutoLabelTab";
 import { SettingsBackupTab } from "@/components/settings/SettingsBackupTab";
 import { SettingsCourierGroupCard } from "@/components/settings/SettingsCourierGroupCard";
-import { SettingsDevModeTab } from "@/components/settings/SettingsDevModeTab";
 import { SettingsUpdatesTab } from "@/components/settings/SettingsUpdatesTab";
 import { SegmentedControl } from "@/components/ui/segmented-control";
 import { Switch } from "@/components/ui/switch";
@@ -53,8 +51,7 @@ type SettingsTab =
   | "contacts"
   | "auto_labeling"
   | "backup"
-  | "updates"
-  | "cs_mode";
+  | "updates";
 
 interface SettingsPageProps {
   waState: WaStatusSnapshot;
@@ -611,7 +608,6 @@ export function SettingsPage({ waState, onConnectWa, onLogoutWa }: SettingsPageP
             { value: "auto_labeling", label: "Auto-Labeling" },
             { value: "backup", label: "Backup & Data" },
             { value: "updates", label: "Update & Changelog" },
-            { value: "cs_mode", label: import.meta.env.DEV ? "Mode CS (Dev)" : "Mode CS 🔒" },
           ]}
         />
       </div>
@@ -1718,9 +1714,7 @@ export function SettingsPage({ waState, onConnectWa, onLogoutWa }: SettingsPageP
 
         {activeSubTab === "updates" && <SettingsUpdatesTab />}
 
-        {activeSubTab === "cs_mode" && <SettingsDevModeTab />}
-
-        {activeSubTab !== "backup" && activeSubTab !== "updates" && activeSubTab !== "cs_mode" && (
+        {activeSubTab !== "backup" && activeSubTab !== "updates" && (
           <div>
             <Button type="submit" disabled={saving}>
               <Save className="h-4 w-4" />

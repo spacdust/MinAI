@@ -1,3 +1,4 @@
+/// <reference types="vite/client" />
 import { useState } from "react";
 import { createPortal } from "react-dom";
 import {
@@ -10,6 +11,7 @@ import {
   Contact,
   Copy,
   LayoutDashboard,
+  Megaphone,
   MessageSquare,
   Moon,
   Pencil,
@@ -74,6 +76,11 @@ const NAV_SECTIONS: Array<{
     items: [
       { id: "followup", label: "Follow-Up", icon: Clock },
       { id: "crm", label: "CRM", icon: Repeat },
+      {
+        id: "broadcast",
+        label: import.meta.env.DEV ? "Broadcasting" : "Broadcasting 🔒",
+        icon: Megaphone,
+      },
     ],
   },
   {

@@ -41,6 +41,10 @@ const TAB_TITLES: Record<NavTab, { title: string; subtitle: string }> = {
     title: "CRM Pelanggan",
     subtitle: "Dashboard metrik repeat order, daftar pelanggan, dan jadwal CRM (1–30 hari)",
   },
+  broadcast: {
+    title: "Broadcasting",
+    subtitle: "Kirim pesan massal terjadwal ke pelanggan dengan jeda aman",
+  },
   knowledge: {
     title: "Produk & Aturan",
     subtitle: "Atur katalog produk, aturan CS, FAQ, dan uji coba di simulator",

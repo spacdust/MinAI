@@ -276,6 +276,7 @@ export type NavTab =
   | "leads"
   | "followup"
   | "crm"
+  | "broadcast"
   | "knowledge"
   | "settings"
   | "logs";

@@ -53,8 +53,8 @@ Dokumen ini mencatat status pengerjaan aktual dari proyek **MinAI (Admin AI)**.
 ---
 
 ## Catatan Update
-- **2026-12-26 (Menu Pengaturan Dev-Only `Mode CS & Akses` dengan Lock Produksi)**:
-  - Menambahkan sub-tab `cs_mode` di `SettingsPage.tsx` dan komponen `SettingsDevModeTab.tsx` yang hanya terbuka saat `import.meta.env.DEV` (`npm run dev`), sedangkan pada hasil production `build` otomatis terkunci dan hanya menampilkan kartu **"Dalam Pengembangan"**.
+- **2026-12-26 (Menu Sidebar `Broadcasting` Dev-Only dengan Lock Produksi)**:
+  - Menambahkan tab navigasi `broadcast` (**Broadcasting**) di `Sidebar.tsx`, `TopBar.tsx`, `App.tsx`, dan `BroadcastPage.tsx` (di bawah grup **Otomatisasi**): hanya terbuka saat `import.meta.env.DEV` (`npm run dev`), sedangkan pada hasil production `build` otomatis terkunci dan menampilkan kartu **"Dalam Pengembangan"**. (Menghapus tab preview `Mode CS (Dev)` dari `SettingsPage.tsx`).
 - **2026-12-26 (Upgrade Dashboard `Ringkasan` Lengkap & Selaras dengan Fitur Terbaru)**:
   - **Backend**: Memperluas `leadRepo.getStats()` (`leadRepo.ts`, `types.ts`) agar menyertakan `unreadCount`, `scheduledCount`, dan `funnel.scheduled` (`Order Pending`).
   - **Frontend**: Memperbarui `OverviewPage.tsx` dan `App.tsx`: menambahkan kartu **Storage VPS & Sistem** (bar disk, status Aman/Perhatian/Kritis, status Auto-Cleanup, klik buka Pengaturan), segmen **Order Pending** di Donut Chart, metrik **Belum Dibaca** & **Order Pending** di kartu KPI, filter `Belum Dibaca` & `Order Pending` + label `AI Nyala`/`AI Dijeda` + preview catatan di **Chat Masuk Terbaru**, serta klik item langsung membuka chat terkait di Kotak Masuk (`onOpenLead`).

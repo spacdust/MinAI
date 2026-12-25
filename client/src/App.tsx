@@ -22,6 +22,9 @@ const FollowUpPage = lazy(() =>
 const CrmPage = lazy(() =>
   import("@/pages/CrmPage").then((m) => ({ default: m.CrmPage }))
 );
+const BroadcastPage = lazy(() =>
+  import("@/pages/BroadcastPage").then((m) => ({ default: m.BroadcastPage }))
+);
 const KnowledgePage = lazy(() =>
   import("@/pages/KnowledgePage").then((m) => ({ default: m.KnowledgePage }))
 );
@@ -964,6 +967,12 @@ function DashboardShell() {
                   setActiveTab("inbox");
                 }}
               />
+            </div>
+          )}
+
+          {visitedTabs.has("broadcast") && (
+            <div className={activeTab === "broadcast" ? "animate-page-enter" : "hidden"}>
+              <BroadcastPage leads={leads} waLabels={waLabels} />
             </div>
           )}
 
