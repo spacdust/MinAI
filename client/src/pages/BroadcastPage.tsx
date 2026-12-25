@@ -1,6 +1,8 @@
 /// <reference types="vite/client" />
 import { useEffect, useMemo, useState } from "react";
 import {
+  Bot,
+  CheckCheck,
   CheckCircle2,
   Clock,
   Construction,
@@ -13,11 +15,16 @@ import {
   Pause,
   Play,
   Send,
+  ShieldCheck,
+  Smartphone,
+  Sparkles,
   Square,
   Trash2,
+  UserCheck,
   Users,
   XCircle,
 } from "lucide-react";
+import { LeadAvatar } from "@/components/LeadAvatar";
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
 import { Card, CardContent, CardHeader, CardTitle } from "@/components/ui/card";
@@ -31,6 +38,7 @@ import {
   api,
   type BroadcastStatusSnapshot,
 } from "@/services/api";
+import { cn } from "@/lib/utils";
 import { LEAD_STATUS_LABELS } from "@/utils/labels";
 import type { Lead, LeadStatus, WaLabel } from "@/types";
 
@@ -89,11 +97,12 @@ export function BroadcastPage({ leads, waLabels }: BroadcastPageProps) {
     const validLeads = leads.filter(
       (l) => !l.jid.endsWith("@g.us") && l.status !== "WHITELIST" && l.status !== "HISTORY_CHAT"
     );
-    let list: Array<{ name: string; phone: string }> = [];
+    let list: Array<{ name: string; phone: string; avatarUrl?: string | null }> = [];
     if (targetType === "all") {
       list = validLeads.map((l) => ({
         name: l.custom_name || l.push_name || l.phone,
         phone: l.phone,
+        avatarUrl: l.avatar_url,
       }));
     } else if (targetType === "label") {
       list = selectedLabelId
@@ -102,6 +111,7 @@ export function BroadcastPage({ leads, waLabels }: BroadcastPageProps) {
             .map((l) => ({
               name: l.custom_name || l.push_name || l.phone,
               phone: l.phone,
+              avatarUrl: l.avatar_url,
             }))
         : [];
     } else if (targetType === "status") {
@@ -110,6 +120,7 @@ export function BroadcastPage({ leads, waLabels }: BroadcastPageProps) {
         .map((l) => ({
           name: l.custom_name || l.push_name || l.phone,
           phone: l.phone,
+          avatarUrl: l.avatar_url,
         }));
     } else {
       list = manualPhones
@@ -159,6 +170,16 @@ export function BroadcastPage({ leads, waLabels }: BroadcastPageProps) {
   const pending = Math.max(0, total - done);
   const percent = total > 0 ? Math.round((done / total) * 100) : 0;
 
+  const sampleRecipientName = resolvedRecipients[0]?.name || "Budi";
+  const previewMessage = (messageText || "").replace(
+    /\{\{\s*nama\s*\}\}|\{\s*nama\s*\}/gi,
+    sampleRecipientName
+  );
+  const estimatedMinutes = Math.max(
+    1,
+    Math.ceil((resolvedRecipients.length * (randomizeDelay ? delaySeconds + 0.5 : delaySeconds)) / 60)
+  );
+
   const handleStartBroadcast = async () => {
     if (resolvedRecipients.length === 0 || !messageText.trim() || busy) return;
     setBusy(true);
@@ -184,7 +205,7 @@ export function BroadcastPage({ leads, waLabels }: BroadcastPageProps) {
         targetType,
         targetStatus: targetType === "status" ? selectedStatus : undefined,
         targetLabelId: targetType === "label" ? selectedLabelId : undefined,
-        recipients: resolvedRecipients,
+        recipients: resolvedRecipients.map(({ name, phone }) => ({ name, phone })),
       });
       setSnapshot(res);
       setSubTab("queue");
@@ -222,7 +243,7 @@ export function BroadcastPage({ leads, waLabels }: BroadcastPageProps) {
   };
 
   return (
-    <div className="space-y-6">
+    <div className="space-y-5">
       <div className="flex flex-wrap items-center justify-between gap-3">
         <SegmentedControl
           value={subTab}
@@ -239,196 +260,339 @@ export function BroadcastPage({ leads, waLabels }: BroadcastPageProps) {
             },
           ]}
         />
-        <Badge variant="secondary" className="gap-1 bg-amber-500/15 text-amber-500 text-[11px]">
-          <FlaskConical className="h-3.5 w-3.5" />
-          DEV ONLY • Terkunci di Build
-        </Badge>
+        <div className="flex items-center gap-2">
+          {(runnerState === "running" || runnerState === "paused") && (
+            <button
+              type="button"
+              onClick={() => setSubTab("queue")}
+              className="inline-flex items-center gap-1.5 rounded-full border border-emerald-500/30 bg-emerald-500/10 px-3 py-1 text-[11px] font-medium text-emerald-500 hover:bg-emerald-500/20"
+            >
+              <span className="h-1.5 w-1.5 animate-pulse rounded-full bg-emerald-500" />
+              {runnerState === "running" ? `Mengirim ${done}/${total}` : `Dijeda (${done}/${total})`}
+            </button>
+          )}
+          <Badge variant="secondary" className="gap-1 bg-amber-500/15 text-amber-500 text-[11px]">
+            <FlaskConical className="h-3.5 w-3.5" />
+            DEV ONLY • Terkunci di Build
+          </Badge>
+        </div>
       </div>
 
       {subTab === "compose" && (
-        <Card className="max-w-3xl border-amber-500/30">
-          <CardHeader className="flex flex-row items-center gap-2.5">
-            <Megaphone className="h-5 w-5 text-primary" />
-            <div>
-              <CardTitle>Buat Kampanye Broadcast</CardTitle>
-              <p className="text-xs text-muted-foreground">
-                Pesan terkirim otomatis masuk ke filter <strong>Broadcast</strong> di Kotak Masuk sampai pelanggan membalas.
-              </p>
-            </div>
-          </CardHeader>
+        <div className="grid gap-5 lg:grid-cols-12">
+          {/* Left Column: Campaign Composer */}
+          <div className="space-y-5 lg:col-span-7">
+            <Card>
+              <CardHeader className="border-b border-border/60 pb-4">
+                <div className="flex items-center gap-3">
+                  <div className="flex h-9 w-9 items-center justify-center rounded-xl bg-primary/15 text-primary">
+                    <Megaphone className="h-4 w-4" />
+                  </div>
+                  <div>
+                    <CardTitle className="text-base">Pengaturan Kampanye</CardTitle>
+                    <p className="text-xs text-muted-foreground">
+                      Atur target pelanggan, isi pesan, serta aturan saat pelanggan membalas.
+                    </p>
+                  </div>
+                </div>
+              </CardHeader>
 
-          <CardContent className="space-y-4">
-            <div className="grid gap-3 sm:grid-cols-2">
-              <div className="space-y-1.5">
-                <label className="text-xs font-medium">Nama Kampanye (Opsional)</label>
-                <Input
-                  value={title}
-                  onChange={(e) => setTitle(e.target.value)}
-                  placeholder="Misal: Promo Akhir Pekan"
-                  className="h-9 text-xs"
-                />
-              </div>
+              <CardContent className="space-y-5 pt-5">
+                <div className="space-y-1.5">
+                  <label className="text-xs font-medium">Nama Kampanye (Opsional)</label>
+                  <Input
+                    value={title}
+                    onChange={(e) => setTitle(e.target.value)}
+                    placeholder="Misal: Promo Akhir Pekan / Info Restock Durian"
+                    className="h-9 text-xs"
+                  />
+                </div>
 
-              <div className="space-y-1.5">
-                <label className="text-xs font-medium">Penanganan Jika Pelanggan Membalas</label>
-                <select
-                  value={replyMode}
-                  onChange={(e) => setReplyMode(e.target.value as "ai" | "admin")}
-                  className="flex h-9 w-full rounded-md border border-input bg-background px-2.5 text-xs"
-                >
-                  <option value="ai">Dijawab AI Otomatis</option>
-                  <option value="admin">Teruskan ke Admin (Butuh Admin)</option>
-                </select>
-              </div>
-            </div>
+                {/* Target Audience Selector */}
+                <div className="space-y-2">
+                  <label className="text-xs font-medium">Target Penerima</label>
+                  <div className="grid grid-cols-2 gap-2 sm:grid-cols-4">
+                    {[
+                      { id: "all", label: "Semua Aktif", desc: "Lead aktif" },
+                      { id: "label", label: "Label WA", desc: "Filter label" },
+                      { id: "status", label: "Status Funnel", desc: "Tahap chat" },
+                      { id: "manual", label: "Manual", desc: "Input nomor" },
+                    ].map((opt) => {
+                      const active = targetType === opt.id;
+                      return (
+                        <button
+                          key={opt.id}
+                          type="button"
+                          onClick={() => setTargetType(opt.id as typeof targetType)}
+                          className={cn(
+                            "flex flex-col items-start rounded-lg border px-3 py-2 text-left transition-colors",
+                            active
+                              ? "border-primary bg-primary/10 text-foreground"
+                              : "border-border bg-card text-muted-foreground hover:bg-accent/50 hover:text-foreground"
+                          )}
+                        >
+                          <span className="text-xs font-semibold">{opt.label}</span>
+                          <span className="text-[10px] opacity-80">{opt.desc}</span>
+                        </button>
+                      );
+                    })}
+                  </div>
 
-            <div className="grid gap-3 sm:grid-cols-3">
-              <div className="space-y-1.5">
-                <label className="text-xs font-medium">Target Penerima</label>
-                <select
-                  value={targetType}
-                  onChange={(e) => setTargetType(e.target.value as typeof targetType)}
-                  className="flex h-9 w-full rounded-md border border-input bg-background px-2.5 text-xs"
-                >
-                  <option value="all">Semua Pelanggan Aktif</option>
-                  <option value="label">Berdasarkan Label WA</option>
-                  <option value="status">Berdasarkan Status Funnel</option>
-                  <option value="manual">Daftar Nomor Manual</option>
-                </select>
-              </div>
-
-              <div className="space-y-1.5">
-                <label className="text-xs font-medium">Jeda Kirim (detik)</label>
-                <Input
-                  type="number"
-                  min={1}
-                  max={120}
-                  value={delaySeconds}
-                  onChange={(e) => setDelaySeconds(Math.max(1, Number(e.target.value) || 5))}
-                  className="h-9 text-xs"
-                />
-              </div>
-
-              <div className="space-y-1.5">
-                <label className="text-xs font-medium">Maks. Penerima / Sesi</label>
-                <Input
-                  type="number"
-                  min={1}
-                  max={1000}
-                  value={maxBatch}
-                  onChange={(e) => setMaxBatch(Math.max(1, Number(e.target.value) || 100))}
-                  className="h-9 text-xs"
-                />
-              </div>
-            </div>
-
-            {targetType === "label" && (
-              <div className="space-y-1.5">
-                <label className="text-xs font-medium">Pilih Label WA</label>
-                <select
-                  value={selectedLabelId}
-                  onChange={(e) => setSelectedLabelId(e.target.value)}
-                  className="flex h-9 w-full rounded-md border border-input bg-background px-2.5 text-xs"
-                >
-                  {waLabels.length === 0 ? (
-                    <option value="">Belum ada label</option>
-                  ) : (
-                    waLabels.map((lb) => (
-                      <option key={lb.id} value={lb.id}>
-                        {lb.name}
-                      </option>
-                    ))
+                  {targetType === "label" && (
+                    <select
+                      value={selectedLabelId}
+                      onChange={(e) => setSelectedLabelId(e.target.value)}
+                      className="flex h-9 w-full rounded-md border border-input bg-background px-2.5 text-xs"
+                    >
+                      {waLabels.length === 0 ? (
+                        <option value="">Belum ada label WA</option>
+                      ) : (
+                        waLabels.map((lb) => (
+                          <option key={lb.id} value={lb.id}>
+                            {lb.name}
+                          </option>
+                        ))
+                      )}
+                    </select>
                   )}
-                </select>
-              </div>
-            )}
 
-            {targetType === "status" && (
-              <div className="space-y-1.5">
-                <label className="text-xs font-medium">Pilih Status Pelanggan</label>
-                <select
-                  value={selectedStatus}
-                  onChange={(e) => setSelectedStatus(e.target.value as LeadStatus)}
-                  className="flex h-9 w-full rounded-md border border-input bg-background px-2.5 text-xs"
-                >
-                  {(Object.keys(LEAD_STATUS_LABELS) as LeadStatus[]).map((st) => (
-                    <option key={st} value={st}>
-                      {LEAD_STATUS_LABELS[st]}
-                    </option>
-                  ))}
-                </select>
-              </div>
-            )}
+                  {targetType === "status" && (
+                    <select
+                      value={selectedStatus}
+                      onChange={(e) => setSelectedStatus(e.target.value as LeadStatus)}
+                      className="flex h-9 w-full rounded-md border border-input bg-background px-2.5 text-xs"
+                    >
+                      {(Object.keys(LEAD_STATUS_LABELS) as LeadStatus[]).map((st) => (
+                        <option key={st} value={st}>
+                          {LEAD_STATUS_LABELS[st]}
+                        </option>
+                      ))}
+                    </select>
+                  )}
 
-            {targetType === "manual" && (
-              <div className="space-y-1.5">
-                <label className="text-xs font-medium">Daftar Nomor WA (pisahkan baris/koma)</label>
-                <Textarea
-                  rows={3}
-                  value={manualPhones}
-                  onChange={(e) => setManualPhones(e.target.value)}
-                  placeholder={"6281234567890\n6289876543210"}
-                  className="text-xs"
-                />
-              </div>
-            )}
+                  {targetType === "manual" && (
+                    <Textarea
+                      rows={3}
+                      value={manualPhones}
+                      onChange={(e) => setManualPhones(e.target.value)}
+                      placeholder={"Masukkan nomor WA (pisahkan baris/koma):\n081234567890\n6289876543210"}
+                      className="font-mono text-xs"
+                    />
+                  )}
+                </div>
 
-            <div className="flex items-center justify-between rounded-lg border border-border px-3 py-2">
-              <div>
-                <p className="text-xs font-medium">Acak Jeda Pengiriman (Jitter Anti-Ban)</p>
-                <p className="text-[11px] text-muted-foreground">
-                  Membuat pola kirim lebih natural agar aman dari deteksi spam WhatsApp.
-                </p>
-              </div>
-              <Switch checked={randomizeDelay} onCheckedChange={setRandomizeDelay} />
-            </div>
+                {/* Message Composer */}
+                <div className="space-y-2">
+                  <div className="flex items-center justify-between">
+                    <label className="text-xs font-medium">Isi Pesan Broadcast</label>
+                    <div className="flex items-center gap-2">
+                      <span className="text-[11px] text-muted-foreground tabular-nums">
+                        {messageText.length} karakter
+                      </span>
+                      <button
+                        type="button"
+                        onClick={() => setMessageText((prev) => `${prev} {nama}`)}
+                        className="inline-flex items-center gap-1 rounded-md border border-border bg-secondary/40 px-2 py-0.5 text-[11px] font-medium hover:bg-accent"
+                      >
+                        <Sparkles className="h-3 w-3 text-primary" />
+                        Sisipkan {"{nama}"}
+                      </button>
+                    </div>
+                  </div>
+                  <Textarea
+                    rows={5}
+                    value={messageText}
+                    onChange={(e) => setMessageText(e.target.value)}
+                    placeholder="Gunakan {nama} untuk menyapa nama pelanggan secara otomatis..."
+                    className="text-xs leading-relaxed"
+                  />
+                </div>
 
-            <div className="space-y-1.5">
-              <div className="flex items-center justify-between">
-                <label className="text-xs font-medium">Isi Pesan Broadcast</label>
-                <button
+                {/* Reply Handling Mode */}
+                <div className="space-y-2">
+                  <label className="text-xs font-medium">Jika Pelanggan Membalas Broadcast</label>
+                  <div className="grid gap-2.5 sm:grid-cols-2">
+                    <button
+                      type="button"
+                      onClick={() => setReplyMode("ai")}
+                      className={cn(
+                        "flex items-start gap-2.5 rounded-lg border p-3 text-left transition-colors",
+                        replyMode === "ai"
+                          ? "border-primary bg-primary/10"
+                          : "border-border bg-card hover:bg-accent/40"
+                      )}
+                    >
+                      <Bot className={cn("mt-0.5 h-4 w-4 shrink-0", replyMode === "ai" ? "text-primary" : "text-muted-foreground")} />
+                      <div>
+                        <p className="text-xs font-semibold">Dijawab AI Otomatis</p>
+                        <p className="text-[11px] text-muted-foreground">
+                          Saat dibalas, chat masuk ke Kotak Masuk dan langsung ditangani AI.
+                        </p>
+                      </div>
+                    </button>
+
+                    <button
+                      type="button"
+                      onClick={() => setReplyMode("admin")}
+                      className={cn(
+                        "flex items-start gap-2.5 rounded-lg border p-3 text-left transition-colors",
+                        replyMode === "admin"
+                          ? "border-primary bg-primary/10"
+                          : "border-border bg-card hover:bg-accent/40"
+                      )}
+                    >
+                      <UserCheck className={cn("mt-0.5 h-4 w-4 shrink-0", replyMode === "admin" ? "text-primary" : "text-muted-foreground")} />
+                      <div>
+                        <p className="text-xs font-semibold">Teruskan ke Admin</p>
+                        <p className="text-[11px] text-muted-foreground">
+                          Saat dibalas, AI dijeda &amp; chat langsung masuk tab Butuh Admin.
+                        </p>
+                      </div>
+                    </button>
+                  </div>
+                </div>
+
+                {/* Anti-Ban Safety Settings */}
+                <div className="rounded-xl border border-border bg-secondary/20 p-3.5 space-y-3">
+                  <div className="flex items-center gap-2 text-xs font-semibold">
+                    <ShieldCheck className="h-4 w-4 text-emerald-500" />
+                    <span>Pengaturan Keamanan Anti-Banned</span>
+                  </div>
+                  <div className="grid gap-3 sm:grid-cols-2">
+                    <div className="space-y-1">
+                      <label className="text-[11px] text-muted-foreground">Jeda Antar Pesan (detik)</label>
+                      <Input
+                        type="number"
+                        min={1}
+                        max={120}
+                        value={delaySeconds}
+                        onChange={(e) => setDelaySeconds(Math.max(1, Number(e.target.value) || 5))}
+                        className="h-8 bg-background text-xs"
+                      />
+                    </div>
+                    <div className="space-y-1">
+                      <label className="text-[11px] text-muted-foreground">Maks. Penerima / Sesi</label>
+                      <Input
+                        type="number"
+                        min={1}
+                        max={1000}
+                        value={maxBatch}
+                        onChange={(e) => setMaxBatch(Math.max(1, Number(e.target.value) || 100))}
+                        className="h-8 bg-background text-xs"
+                      />
+                    </div>
+                  </div>
+                  <div className="flex items-center justify-between pt-1">
+                    <div>
+                      <p className="text-xs font-medium">Acak Jeda Pengiriman (Jitter)</p>
+                      <p className="text-[11px] text-muted-foreground">
+                        Variasi jeda otomatis ({Math.max(1, delaySeconds - 1)}–{delaySeconds + 2} detik) agar terlihat natural.
+                      </p>
+                    </div>
+                    <Switch checked={randomizeDelay} onCheckedChange={setRandomizeDelay} />
+                  </div>
+                </div>
+              </CardContent>
+            </Card>
+          </div>
+
+          {/* Right Column: Live WhatsApp Preview & Target Summary */}
+          <div className="space-y-5 lg:col-span-5">
+            {/* Live WA Preview */}
+            <Card className="overflow-hidden">
+              <CardHeader className="border-b border-border/60 pb-3">
+                <div className="flex items-center justify-between">
+                  <div className="flex items-center gap-2">
+                    <Smartphone className="h-4 w-4 text-emerald-500" />
+                    <CardTitle className="text-sm">Pratinjau Pesan WhatsApp</CardTitle>
+                  </div>
+                  <Badge variant="outline" className="text-[10px]">
+                    Contoh: {sampleRecipientName}
+                  </Badge>
+                </div>
+              </CardHeader>
+              <CardContent className="bg-[#0b141a] p-4">
+                <div className="mx-auto max-w-sm space-y-2">
+                  <div className="ml-auto max-w-[88%] rounded-xl rounded-tr-xs bg-[#005c4b] px-3 py-2 text-xs text-white shadow-sm">
+                    <p className="whitespace-pre-wrap break-words leading-relaxed">
+                      {previewMessage || "Ketik isi pesan broadcast untuk melihat pratinjau..."}
+                    </p>
+                    <div className="mt-1 flex items-center justify-end gap-1 text-[10px] text-white/70">
+                      <span>{new Date().toLocaleTimeString("id-ID", { hour: "2-digit", minute: "2-digit" })}</span>
+                      <CheckCheck className="h-3.5 w-3.5 text-sky-300" />
+                    </div>
+                  </div>
+                  <p className="text-center text-[10px] text-zinc-400">
+                    Masuk ke filter <strong>Broadcast</strong> di Kotak Masuk hingga dibalas pelanggan
+                  </p>
+                </div>
+              </CardContent>
+            </Card>
+
+            {/* Target Recipients Preview & Launch CTA */}
+            <Card>
+              <CardHeader className="border-b border-border/60 pb-3">
+                <div className="flex items-center justify-between">
+                  <div className="flex items-center gap-2">
+                    <Users className="h-4 w-4 text-primary" />
+                    <CardTitle className="text-sm">Ringkasan Target ({resolvedRecipients.length})</CardTitle>
+                  </div>
+                  <span className="text-[11px] text-muted-foreground tabular-nums">
+                    Estimasi ~{estimatedMinutes} menit
+                  </span>
+                </div>
+              </CardHeader>
+              <CardContent className="space-y-4 pt-4">
+                {resolvedRecipients.length === 0 ? (
+                  <div className="rounded-lg border border-dashed border-border py-6 text-center text-xs text-muted-foreground">
+                    Belum ada kontak yang cocok dengan filter target ini.
+                  </div>
+                ) : (
+                  <div className="max-h-52 space-y-2 overflow-y-auto pr-1">
+                    {resolvedRecipients.slice(0, 8).map((r, idx) => (
+                      <div
+                        key={`${r.phone}-${idx}`}
+                        className="flex items-center justify-between gap-2 rounded-lg border border-border/60 bg-secondary/20 px-2.5 py-1.5"
+                      >
+                        <div className="flex min-w-0 items-center gap-2">
+                          <LeadAvatar name={r.name || r.phone} avatarUrl={r.avatarUrl} size="sm" />
+                          <div className="min-w-0">
+                            <p className="truncate text-xs font-medium">{r.name || "Tanpa Nama"}</p>
+                            <p className="font-mono text-[10px] text-muted-foreground">+{r.phone}</p>
+                          </div>
+                        </div>
+                        <Badge variant="outline" className="shrink-0 text-[10px]">
+                          Siap
+                        </Badge>
+                      </div>
+                    ))}
+                    {resolvedRecipients.length > 8 && (
+                      <p className="pt-1 text-center text-[11px] text-muted-foreground">
+                        +{resolvedRecipients.length - 8} kontak lainnya siap dikirim
+                      </p>
+                    )}
+                  </div>
+                )}
+
+                <Button
                   type="button"
-                  onClick={() => setMessageText((prev) => `${prev} {nama}`)}
-                  className="rounded border border-border px-2 py-0.5 text-[11px] font-medium hover:bg-accent"
+                  className="w-full gap-2"
+                  disabled={
+                    resolvedRecipients.length === 0 ||
+                    !messageText.trim() ||
+                    runnerState === "running" ||
+                    runnerState === "paused" ||
+                    busy
+                  }
+                  onClick={() => void handleStartBroadcast()}
                 >
-                  + Sisipkan {"{nama}"}
-                </button>
-              </div>
-              <Textarea
-                rows={4}
-                value={messageText}
-                onChange={(e) => setMessageText(e.target.value)}
-                placeholder="Gunakan {nama} untuk memanggil nama pelanggan..."
-                className="text-xs"
-              />
-            </div>
-
-            <div className="flex flex-wrap items-center justify-between gap-3 rounded-lg border border-border bg-secondary/20 px-3 py-2.5">
-              <div className="flex items-center gap-2 text-xs">
-                <Users className="h-4 w-4 text-primary" />
-                <span>
-                  Target: <strong>{resolvedRecipients.length}</strong> kontak &bull; Estimasi durasi:{" "}
-                  <strong>~{Math.max(1, Math.ceil((resolvedRecipients.length * delaySeconds) / 60))} menit</strong>
-                </span>
-              </div>
-              <Button
-                type="button"
-                size="sm"
-                disabled={
-                  resolvedRecipients.length === 0 ||
-                  !messageText.trim() ||
-                  runnerState === "running" ||
-                  runnerState === "paused" ||
-                  busy
-                }
-                onClick={() => void handleStartBroadcast()}
-              >
-                {busy ? <Loader2 className="h-3.5 w-3.5 animate-spin" /> : <Send className="h-3.5 w-3.5" />}
-                Masukkan Antrian &amp; Mulai
-              </Button>
-            </div>
-          </CardContent>
-        </Card>
+                  {busy ? <Loader2 className="h-4 w-4 animate-spin" /> : <Send className="h-4 w-4" />}
+                  Mulai Broadcast ke {resolvedRecipients.length} Kontak
+                </Button>
+              </CardContent>
+            </Card>
+          </div>
+        </div>
       )}
 
       {subTab === "queue" && (
