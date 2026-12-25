@@ -1265,4 +1265,72 @@ describe("MinAI HTTP API & Socket.IO Contract Suite", () => {
     assert.equal(imported.notes, "VIP");
     assert.equal(leadRepo.findByPhone("6281234500111", 2), undefined);
   });
+
+  it("GET /api/leads/export-txt respects active status filter and formats contacts", async () => {
+    const res = await fetch(`${baseUrl}/api/leads/export-txt?accountId=1&status=ORDERED`);
+    assert.equal(res.status, 200);
+    const text = await res.text();
+    assert.ok(!text.includes("6281234500111"), "Non-ORDERED imported lead must be excluded by status=ORDERED");
+  });
+
+  it("Broadcast API endpoints validate input, manage queue state, and preserve broadcast channel tag", async () => {
+    const statusRes = await fetch(`${baseUrl}/api/broadcast/status?accountId=1`);
+    assert.equal(statusRes.status, 200);
+    const initial = await statusRes.json();
+    assert.equal(initial.status, "idle");
+
+    const badStart = await fetch(`${baseUrl}/api/broadcast/start?accountId=1`, {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ title: "Empty", message: "", recipients: [] }),
+    });
+    assert.equal(badStart.status, 400);
+
+    const startRes = await fetch(`${baseUrl}/api/broadcast/start?accountId=1`, {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({
+        title: "Promo Tes",
+        message: "Halo {nama}",
+        replyMode: "admin",
+        delayMinSec: 10,
+        delayMaxSec: 12,
+        recipients: [
+          { name: "Budi", phone: "0812345998877" },
+          { name: "Ani", phone: "0812345998878" },
+        ],
+      }),
+    });
+    const startedText = await startRes.text();
+    assert.equal(startRes.status, 200, `startRes failed: ${startedText}`);
+    const started = JSON.parse(startedText);
+    assert.equal(started.total, 2);
+    assert.equal(started.replyMode, "admin");
+
+    const stopRes = await fetch(`${baseUrl}/api/broadcast/stop?accountId=1`, { method: "POST" });
+    assert.equal(stopRes.status, 200);
+    const stopped = await stopRes.json();
+    assert.equal(stopped.status, "stopped");
+
+    const clearRes = await fetch(`${baseUrl}/api/broadcast/clear?accountId=1`, { method: "POST" });
+    assert.equal(clearRes.status, 200);
+    const cleared = await clearRes.json();
+    assert.equal(cleared.status, "idle");
+
+    const lead = leadRepo.findByPhone("6281234500111", 1);
+    assert.ok(lead);
+    const msg = messageRepo.create({
+      accountId: 1,
+      leadId: lead.id,
+      senderType: "admin",
+      content: "Pesan broadcast test",
+      automationChannel: "broadcast",
+    });
+    const listRes = await fetch(`${baseUrl}/api/leads/${lead.id}/messages`);
+    assert.equal(listRes.status, 200);
+    const msgsBody = await listRes.json();
+    const found = msgsBody.messages.find((m) => m.id === msg.id);
+    assert.ok(found);
+    assert.equal(found.automation_channel, "broadcast");
+  });
 });

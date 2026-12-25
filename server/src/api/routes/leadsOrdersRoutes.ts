@@ -161,6 +161,26 @@ export function registerLeadsOrdersRoutes(apiRouter: Router, io: SocketIOServer)
     res.send(vcards);
   });
 
+  apiRouter.get("/leads/export-txt", (req, res) => {
+    const result = leadRepo.query({
+      ...parseLeadExportOpts(req),
+      forExport: true,
+      page: 1,
+      limit: 50000,
+    });
+    const lines = result.leads
+      .filter((l) => Boolean(l.phone))
+      .map((l) => {
+        const displayName = (l.custom_name || l.push_name || "").replace(/[\r\n]/g, " ").trim();
+        const phone = l.phone.replace(/^\+/, "");
+        return displayName ? `${displayName}, ${phone}` : phone;
+      });
+    const dateStr = new Date().toISOString().slice(0, 10);
+    res.setHeader("Content-Type", "text/plain; charset=utf-8");
+    res.setHeader("Content-Disposition", `attachment; filename="contacts-${dateStr}.txt"`);
+    res.send(lines.join("\n"));
+  });
+
   const ALLOWED_LEAD_STATUSES: LeadStatus[] = [
     "HISTORY_CHAT",
     "NEW_LEAD",

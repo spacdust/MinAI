@@ -57,6 +57,8 @@ export interface Lead {
   last_followup_at: string | null;
   is_pinned?: number;
   is_unread?: number;
+  broadcast_pending_reply?: number;
+  broadcast_reply_mode?: string | null;
   last_message_at: string;
   created_at: string;
 }

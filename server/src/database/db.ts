@@ -412,6 +412,12 @@ export function initDatabase(): DatabaseSync {
   if (!leadCols.some((c) => c.name === "is_unread")) {
     db.exec(`ALTER TABLE leads ADD COLUMN is_unread INTEGER NOT NULL DEFAULT 0`);
   }
+  if (!leadCols.some((c) => c.name === "broadcast_pending_reply")) {
+    db.exec(`ALTER TABLE leads ADD COLUMN broadcast_pending_reply INTEGER NOT NULL DEFAULT 0`);
+  }
+  if (!leadCols.some((c) => c.name === "broadcast_reply_mode")) {
+    db.exec(`ALTER TABLE leads ADD COLUMN broadcast_reply_mode TEXT DEFAULT 'ai'`);
+  }
 
   const logCols = db.prepare(`PRAGMA table_info(automation_logs)`).all() as Array<{ name: string }>;
   if (!logCols.some((c) => c.name === "mode")) {
@@ -463,6 +469,9 @@ export function initDatabase(): DatabaseSync {
   }
   if (!msgCols.some((c) => c.name === "media_name")) {
     db.exec(`ALTER TABLE messages ADD COLUMN media_name TEXT`);
+  }
+  if (!msgCols.some((c) => c.name === "automation_channel")) {
+    db.exec(`ALTER TABLE messages ADD COLUMN automation_channel TEXT`);
   }
 
   const defaults: Record<string, string> = {

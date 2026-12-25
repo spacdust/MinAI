@@ -848,6 +848,23 @@ export const leadRepo = {
     return this.findById(id);
   },
 
+  setBroadcastState(
+    id: number,
+    pendingReply: boolean,
+    replyMode?: "ai" | "admin"
+  ): Lead | undefined {
+    if (replyMode !== undefined) {
+      getDb()
+        .prepare(`UPDATE leads SET broadcast_pending_reply = ?, broadcast_reply_mode = ? WHERE id = ?`)
+        .run(pendingReply ? 1 : 0, replyMode, id);
+    } else {
+      getDb()
+        .prepare(`UPDATE leads SET broadcast_pending_reply = ? WHERE id = ?`)
+        .run(pendingReply ? 1 : 0, id);
+    }
+    return this.findById(id);
+  },
+
   isCurrentlyPaused(lead: Lead): boolean {
     if (!lead.is_paused) return false;
     if (!lead.paused_until) return true;

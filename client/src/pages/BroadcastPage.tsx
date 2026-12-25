@@ -1,5 +1,5 @@
 /// <reference types="vite/client" />
-import { useEffect, useMemo, useRef, useState } from "react";
+import { useEffect, useMemo, useState } from "react";
 import {
   CheckCircle2,
   Clock,
@@ -7,6 +7,7 @@ import {
   FlaskConical,
   History,
   ListChecks,
+  Loader2,
   Lock,
   Megaphone,
   Pause,
@@ -25,6 +26,11 @@ import { SegmentedControl } from "@/components/ui/segmented-control";
 import { Switch } from "@/components/ui/switch";
 import { Textarea } from "@/components/ui/textarea";
 import { useToast } from "@/components/ui/toast";
+import { getSocket } from "@/lib/socket";
+import {
+  api,
+  type BroadcastStatusSnapshot,
+} from "@/services/api";
 import { LEAD_STATUS_LABELS } from "@/utils/labels";
 import type { Lead, LeadStatus, WaLabel } from "@/types";
 
@@ -34,57 +40,13 @@ interface BroadcastPageProps {
 }
 
 type BroadcastSubTab = "compose" | "queue" | "history";
-type QueueItemStatus = "pending" | "sending" | "sent" | "failed";
-
-interface BroadcastQueueItem {
-  id: string;
-  name: string;
-  phone: string;
-  renderedMessage: string;
-  status: QueueItemStatus;
-  detail: string;
-  processedAt?: string;
-}
-
-interface BroadcastHistoryEntry {
-  id: string;
-  createdAt: string;
-  targetLabel: string;
-  total: number;
-  sent: number;
-  failed: number;
-  delaySeconds: number;
-  messagePreview: string;
-}
-
-const BROADCAST_HISTORY_KEY = "minai_dev_broadcast_history_v1";
-
-function loadBroadcastHistory(): BroadcastHistoryEntry[] {
-  if (typeof window === "undefined") return [];
-  try {
-    const raw = window.localStorage.getItem(BROADCAST_HISTORY_KEY);
-    if (!raw) return [];
-    const parsed = JSON.parse(raw) as unknown;
-    return Array.isArray(parsed) ? (parsed as BroadcastHistoryEntry[]) : [];
-  } catch {
-    return [];
-  }
-}
-
-function saveBroadcastHistory(items: BroadcastHistoryEntry[]): void {
-  if (typeof window === "undefined") return;
-  try {
-    window.localStorage.setItem(BROADCAST_HISTORY_KEY, JSON.stringify(items.slice(0, 30)));
-  } catch {
-    // ignore
-  }
-}
 
 export function BroadcastPage({ leads, waLabels }: BroadcastPageProps) {
   const isDev = import.meta.env.DEV;
   const { toast } = useToast();
 
   const [subTab, setSubTab] = useState<BroadcastSubTab>("compose");
+  const [title, setTitle] = useState("");
   const [targetType, setTargetType] = useState<"all" | "label" | "status" | "manual">("all");
   const [selectedLabelId, setSelectedLabelId] = useState<string>(waLabels[0]?.id ?? "");
   const [selectedStatus, setSelectedStatus] = useState<LeadStatus>("ORDERED");
@@ -92,26 +54,44 @@ export function BroadcastPage({ leads, waLabels }: BroadcastPageProps) {
   const [messageText, setMessageText] = useState(
     "Halo Kak {nama} 😊 Ada promo spesial hari ini, yuk cek katalog kami!"
   );
+  const [replyMode, setReplyMode] = useState<"ai" | "admin">("ai");
   const [delaySeconds, setDelaySeconds] = useState(5);
   const [randomizeDelay, setRandomizeDelay] = useState(true);
   const [maxBatch, setMaxBatch] = useState(100);
+  const [busy, setBusy] = useState(false);
 
-  // Live queue state (Dev preview simulator)
-  const [queue, setQueue] = useState<BroadcastQueueItem[]>([]);
-  const [runnerState, setRunnerState] = useState<"idle" | "running" | "paused" | "completed">("idle");
-  const [countdownSec, setCountdownSec] = useState(0);
-  const [activeLogLines, setActiveLogLines] = useState<string[]>([]);
-  const [history, setHistory] = useState<BroadcastHistoryEntry[]>(() => loadBroadcastHistory());
-  const currentTargetLabelRef = useRef("Semua Pelanggan");
+  const [snapshot, setSnapshot] = useState<BroadcastStatusSnapshot | null>(null);
+
+  useEffect(() => {
+    if (!isDev) return;
+    let active = true;
+    void api
+      .getBroadcastStatus()
+      .then((res) => {
+        if (active) setSnapshot(res);
+      })
+      .catch(() => {
+        // ignore initial fetch errors
+      });
+
+    const socket = getSocket();
+    const onProgress = (data: BroadcastStatusSnapshot) => {
+      setSnapshot(data);
+    };
+    socket.on("broadcast:progress", onProgress);
+    return () => {
+      active = false;
+      socket.off("broadcast:progress", onProgress);
+    };
+  }, [isDev]);
 
   const resolvedRecipients = useMemo(() => {
     const validLeads = leads.filter(
       (l) => !l.jid.endsWith("@g.us") && l.status !== "WHITELIST" && l.status !== "HISTORY_CHAT"
     );
-    let list: Array<{ id: string; name: string; phone: string }> = [];
+    let list: Array<{ name: string; phone: string }> = [];
     if (targetType === "all") {
       list = validLeads.map((l) => ({
-        id: `lead-${l.id}`,
         name: l.custom_name || l.push_name || l.phone,
         phone: l.phone,
       }));
@@ -120,7 +100,6 @@ export function BroadcastPage({ leads, waLabels }: BroadcastPageProps) {
         ? validLeads
             .filter((l) => (l.labels ?? []).some((lb) => lb.id === selectedLabelId))
             .map((l) => ({
-              id: `lead-${l.id}`,
               name: l.custom_name || l.push_name || l.phone,
               phone: l.phone,
             }))
@@ -129,7 +108,6 @@ export function BroadcastPage({ leads, waLabels }: BroadcastPageProps) {
       list = validLeads
         .filter((l) => l.status === selectedStatus)
         .map((l) => ({
-          id: `lead-${l.id}`,
           name: l.custom_name || l.push_name || l.phone,
           phone: l.phone,
         }));
@@ -138,86 +116,13 @@ export function BroadcastPage({ leads, waLabels }: BroadcastPageProps) {
         .split(/[\n,;]+/)
         .map((s) => s.trim())
         .filter(Boolean)
-        .map((phone, idx) => ({
-          id: `manual-${idx}-${phone}`,
-          name: phone,
+        .map((phone) => ({
+          name: "",
           phone,
         }));
     }
     return list.slice(0, Math.max(1, maxBatch));
   }, [leads, targetType, selectedLabelId, selectedStatus, manualPhones, maxBatch]);
-
-  const queueStats = useMemo(() => {
-    const total = queue.length;
-    const sent = queue.filter((q) => q.status === "sent").length;
-    const failed = queue.filter((q) => q.status === "failed").length;
-    const pending = queue.filter((q) => q.status === "pending" || q.status === "sending").length;
-    const done = sent + failed;
-    const percent = total > 0 ? Math.round((done / total) * 100) : 0;
-    return { total, sent, failed, pending, done, percent };
-  }, [queue]);
-
-  // Simulated queue worker in Dev Mode
-  useEffect(() => {
-    if (!isDev || runnerState !== "running") return;
-
-    const timer = window.setInterval(() => {
-      setCountdownSec((prev) => {
-        if (prev > 1) return prev - 1;
-
-        setQueue((curQueue) => {
-          const nextIdx = curQueue.findIndex((item) => item.status === "pending");
-          if (nextIdx === -1) {
-            setRunnerState("completed");
-            const sentCount = curQueue.filter((i) => i.status === "sent").length;
-            const failedCount = curQueue.filter((i) => i.status === "failed").length;
-            const entry: BroadcastHistoryEntry = {
-              id: `bc-${Date.now()}`,
-              createdAt: new Date().toISOString(),
-              targetLabel: currentTargetLabelRef.current,
-              total: curQueue.length,
-              sent: sentCount,
-              failed: failedCount,
-              delaySeconds,
-              messagePreview: messageText.trim().slice(0, 120),
-            };
-            setHistory((prevHist) => {
-              const nextHist = [entry, ...prevHist].slice(0, 30);
-              saveBroadcastHistory(nextHist);
-              return nextHist;
-            });
-            setActiveLogLines((logs) => [
-              `[${new Date().toLocaleTimeString("id-ID")}] Broadcast selesai: ${sentCount} terkirim, ${failedCount} gagal.`,
-              ...logs.slice(0, 29),
-            ]);
-            return curQueue;
-          }
-
-          const targetItem = curQueue[nextIdx];
-          const updated = curQueue.map((item, idx) =>
-            idx === nextIdx
-              ? {
-                  ...item,
-                  status: "sent" as const,
-                  detail: "Terkirim (Simulasi Dev)",
-                  processedAt: new Date().toLocaleTimeString("id-ID"),
-                }
-              : item
-          );
-          setActiveLogLines((logs) => [
-            `[${new Date().toLocaleTimeString("id-ID")}] Terkirim ke ${targetItem.name} (${targetItem.phone})`,
-            ...logs.slice(0, 29),
-          ]);
-          return updated;
-        });
-
-        const jitter = randomizeDelay ? Math.floor(Math.random() * 3) - 1 : 0;
-        return Math.max(1, delaySeconds + jitter);
-      });
-    }, 1000);
-
-    return () => window.clearInterval(timer);
-  }, [isDev, runnerState, delaySeconds, randomizeDelay, messageText]);
 
   if (!isDev) {
     return (
@@ -242,38 +147,78 @@ export function BroadcastPage({ leads, waLabels }: BroadcastPageProps) {
     );
   }
 
-  const handleStartBroadcast = () => {
-    if (resolvedRecipients.length === 0 || !messageText.trim()) return;
-    const labelName =
-      targetType === "all"
-        ? "Semua Pelanggan"
-        : targetType === "label"
-          ? `Label: ${waLabels.find((l) => l.id === selectedLabelId)?.name ?? "-"}`
-          : targetType === "status"
-            ? `Status: ${LEAD_STATUS_LABELS[selectedStatus]}`
-            : "Nomor Manual";
-    currentTargetLabelRef.current = labelName;
+  const queue = snapshot?.queue ?? [];
+  const logs = snapshot?.logs ?? [];
+  const history = snapshot?.history ?? [];
+  const runnerState = snapshot?.status ?? "idle";
+  const total = snapshot?.total ?? 0;
+  const sent = snapshot?.sent ?? 0;
+  const failed = snapshot?.failed ?? 0;
+  const skipped = snapshot?.skipped ?? 0;
+  const done = sent + failed + skipped;
+  const pending = Math.max(0, total - done);
+  const percent = total > 0 ? Math.round((done / total) * 100) : 0;
 
-    const items: BroadcastQueueItem[] = resolvedRecipients.map((r) => ({
-      id: r.id,
-      name: r.name,
-      phone: r.phone,
-      renderedMessage: messageText.replace(/\{nama\}/gi, r.name),
-      status: "pending",
-      detail: "Menunggu giliran antrian",
-    }));
-    setQueue(items);
-    setCountdownSec(1);
-    setRunnerState("running");
-    setActiveLogLines([
-      `[${new Date().toLocaleTimeString("id-ID")}] Memulai broadcast (${labelName}) ke ${items.length} penerima...`,
-    ]);
-    setSubTab("queue");
-    toast({
-      type: "success",
-      title: "Antrian Broadcast Dimulai (Dev)",
-      description: `${items.length} pesan masuk antrian dengan jeda ${delaySeconds} detik.`,
-    });
+  const handleStartBroadcast = async () => {
+    if (resolvedRecipients.length === 0 || !messageText.trim() || busy) return;
+    setBusy(true);
+    try {
+      const delayMinSec = randomizeDelay ? Math.max(1, delaySeconds - 1) : delaySeconds;
+      const delayMaxSec = randomizeDelay ? delaySeconds + 2 : delaySeconds;
+      const campaignTitle =
+        title.trim() ||
+        (targetType === "all"
+          ? "Semua Pelanggan"
+          : targetType === "label"
+            ? `Label: ${waLabels.find((l) => l.id === selectedLabelId)?.name ?? "-"}`
+            : targetType === "status"
+              ? `Status: ${LEAD_STATUS_LABELS[selectedStatus]}`
+              : "Nomor Manual");
+
+      const res = await api.startBroadcast({
+        title: campaignTitle,
+        message: messageText.trim(),
+        replyMode,
+        delayMinSec,
+        delayMaxSec,
+        targetType,
+        targetStatus: targetType === "status" ? selectedStatus : undefined,
+        targetLabelId: targetType === "label" ? selectedLabelId : undefined,
+        recipients: resolvedRecipients,
+      });
+      setSnapshot(res);
+      setSubTab("queue");
+      toast({
+        type: "success",
+        title: "Antrian Broadcast Dimulai",
+        description: `${res.total} pesan masuk antrian dengan jeda ${delayMinSec}-${delayMaxSec} detik.`,
+      });
+    } catch (err) {
+      toast({
+        type: "error",
+        title: "Gagal memulai broadcast",
+        description: err instanceof Error ? err.message : undefined,
+      });
+    } finally {
+      setBusy(false);
+    }
+  };
+
+  const runAction = async (fn: () => Promise<BroadcastStatusSnapshot>, errorTitle: string) => {
+    if (busy) return;
+    setBusy(true);
+    try {
+      const res = await fn();
+      setSnapshot(res);
+    } catch (err) {
+      toast({
+        type: "error",
+        title: errorTitle,
+        description: err instanceof Error ? err.message : undefined,
+      });
+    } finally {
+      setBusy(false);
+    }
   };
 
   return (
@@ -286,10 +231,7 @@ export function BroadcastPage({ leads, waLabels }: BroadcastPageProps) {
             { value: "compose", label: "Buat Broadcast" },
             {
               value: "queue",
-              label:
-                queueStats.total > 0
-                  ? `Antrian & Progress (${queueStats.done}/${queueStats.total})`
-                  : "Antrian & Progress",
+              label: total > 0 ? `Antrian & Progress (${done}/${total})` : "Antrian & Progress",
             },
             {
               value: "history",
@@ -310,12 +252,36 @@ export function BroadcastPage({ leads, waLabels }: BroadcastPageProps) {
             <div>
               <CardTitle>Buat Kampanye Broadcast</CardTitle>
               <p className="text-xs text-muted-foreground">
-                Pilih target audiens, atur jeda aman anti-banned, lalu masukkan ke antrian pengiriman.
+                Pesan terkirim otomatis masuk ke filter <strong>Broadcast</strong> di Kotak Masuk sampai pelanggan membalas.
               </p>
             </div>
           </CardHeader>
 
           <CardContent className="space-y-4">
+            <div className="grid gap-3 sm:grid-cols-2">
+              <div className="space-y-1.5">
+                <label className="text-xs font-medium">Nama Kampanye (Opsional)</label>
+                <Input
+                  value={title}
+                  onChange={(e) => setTitle(e.target.value)}
+                  placeholder="Misal: Promo Akhir Pekan"
+                  className="h-9 text-xs"
+                />
+              </div>
+
+              <div className="space-y-1.5">
+                <label className="text-xs font-medium">Penanganan Jika Pelanggan Membalas</label>
+                <select
+                  value={replyMode}
+                  onChange={(e) => setReplyMode(e.target.value as "ai" | "admin")}
+                  className="flex h-9 w-full rounded-md border border-input bg-background px-2.5 text-xs"
+                >
+                  <option value="ai">Dijawab AI Otomatis</option>
+                  <option value="admin">Teruskan ke Admin (Butuh Admin)</option>
+                </select>
+              </div>
+            </div>
+
             <div className="grid gap-3 sm:grid-cols-3">
               <div className="space-y-1.5">
                 <label className="text-xs font-medium">Target Penerima</label>
@@ -409,7 +375,7 @@ export function BroadcastPage({ leads, waLabels }: BroadcastPageProps) {
 
             <div className="flex items-center justify-between rounded-lg border border-border px-3 py-2">
               <div>
-                <p className="text-xs font-medium">Acak Jeda Pengiriman (&plusmn;1 detik)</p>
+                <p className="text-xs font-medium">Acak Jeda Pengiriman (Jitter Anti-Ban)</p>
                 <p className="text-[11px] text-muted-foreground">
                   Membuat pola kirim lebih natural agar aman dari deteksi spam WhatsApp.
                 </p>
@@ -448,10 +414,16 @@ export function BroadcastPage({ leads, waLabels }: BroadcastPageProps) {
               <Button
                 type="button"
                 size="sm"
-                disabled={resolvedRecipients.length === 0 || !messageText.trim() || runnerState === "running"}
-                onClick={handleStartBroadcast}
+                disabled={
+                  resolvedRecipients.length === 0 ||
+                  !messageText.trim() ||
+                  runnerState === "running" ||
+                  runnerState === "paused" ||
+                  busy
+                }
+                onClick={() => void handleStartBroadcast()}
               >
-                <Send className="h-3.5 w-3.5" />
+                {busy ? <Loader2 className="h-3.5 w-3.5 animate-spin" /> : <Send className="h-3.5 w-3.5" />}
                 Masukkan Antrian &amp; Mulai
               </Button>
             </div>
@@ -461,14 +433,15 @@ export function BroadcastPage({ leads, waLabels }: BroadcastPageProps) {
 
       {subTab === "queue" && (
         <div className="space-y-4">
-          {/* Progress Bar & Process Controls */}
           <Card>
             <CardContent className="space-y-3 pt-4">
               <div className="flex flex-wrap items-center justify-between gap-3">
                 <div className="space-y-0.5">
                   <div className="flex items-center gap-2">
                     <ListChecks className="h-4 w-4 text-primary" />
-                    <span className="text-sm font-semibold">Progress Pengiriman Broadcast</span>
+                    <span className="text-sm font-semibold">
+                      {snapshot?.title ? `Progress: ${snapshot.title}` : "Progress Pengiriman Broadcast"}
+                    </span>
                     <Badge
                       variant={
                         runnerState === "running"
@@ -486,17 +459,19 @@ export function BroadcastPage({ leads, waLabels }: BroadcastPageProps) {
                       }
                     >
                       {runnerState === "running"
-                        ? `Berjalan • ${countdownSec}d`
+                        ? "Berjalan"
                         : runnerState === "paused"
                           ? "Dijeda"
                           : runnerState === "completed"
                             ? "Selesai"
-                            : "Siap"}
+                            : runnerState === "stopped"
+                              ? "Dihentikan"
+                              : "Siap"}
                     </Badge>
                   </div>
                   <p className="text-xs text-muted-foreground tabular-nums">
-                    {queueStats.sent} terkirim &bull; {queueStats.pending} menunggu &bull;{" "}
-                    {queueStats.failed} gagal (Total {queueStats.total} pesan)
+                    {sent} terkirim &bull; {pending} menunggu &bull; {failed} gagal
+                    {skipped > 0 ? ` • ${skipped} dilewati` : ""} (Total {total} pesan)
                   </p>
                 </div>
 
@@ -506,16 +481,18 @@ export function BroadcastPage({ leads, waLabels }: BroadcastPageProps) {
                       type="button"
                       size="sm"
                       variant="outline"
-                      onClick={() => setRunnerState("paused")}
+                      disabled={busy}
+                      onClick={() => void runAction(() => api.pauseBroadcast(), "Gagal menjeda broadcast")}
                     >
                       <Pause className="h-3.5 w-3.5" />
                       Jeda
                     </Button>
-                  ) : runnerState === "paused" && queueStats.pending > 0 ? (
+                  ) : runnerState === "paused" && pending > 0 ? (
                     <Button
                       type="button"
                       size="sm"
-                      onClick={() => setRunnerState("running")}
+                      disabled={busy}
+                      onClick={() => void runAction(() => api.resumeBroadcast(), "Gagal melanjutkan broadcast")}
                     >
                       <Play className="h-3.5 w-3.5" />
                       Lanjutkan
@@ -527,29 +504,21 @@ export function BroadcastPage({ leads, waLabels }: BroadcastPageProps) {
                       type="button"
                       size="sm"
                       variant="destructive"
-                      onClick={() => {
-                        setRunnerState("idle");
-                        setActiveLogLines((logs) => [
-                          `[${new Date().toLocaleTimeString("id-ID")}] Broadcast dihentikan manual.`,
-                          ...logs.slice(0, 29),
-                        ]);
-                      }}
+                      disabled={busy}
+                      onClick={() => void runAction(() => api.stopBroadcast(), "Gagal menghentikan broadcast")}
                     >
                       <Square className="h-3.5 w-3.5" />
                       Hentikan
                     </Button>
                   )}
 
-                  {queue.length > 0 && runnerState !== "running" && (
+                  {queue.length > 0 && runnerState !== "running" && runnerState !== "paused" && (
                     <Button
                       type="button"
                       size="sm"
                       variant="ghost"
-                      onClick={() => {
-                        setQueue([]);
-                        setRunnerState("idle");
-                        setActiveLogLines([]);
-                      }}
+                      disabled={busy}
+                      onClick={() => void runAction(() => api.clearBroadcast(), "Gagal membersihkan antrian")}
                     >
                       <Trash2 className="h-3.5 w-3.5" />
                       Bersihkan
@@ -562,19 +531,18 @@ export function BroadcastPage({ leads, waLabels }: BroadcastPageProps) {
                 <div className="h-2.5 w-full overflow-hidden rounded-full bg-secondary">
                   <div
                     className="h-full rounded-full bg-emerald-500 transition-all duration-300"
-                    style={{ width: `${queueStats.percent}%` }}
+                    style={{ width: `${percent}%` }}
                   />
                 </div>
                 <div className="flex justify-between text-[11px] text-muted-foreground tabular-nums">
-                  <span>{queueStats.done} dari {queueStats.total} diproses</span>
-                  <span className="font-semibold text-foreground">{queueStats.percent}%</span>
+                  <span>{done} dari {total} diproses</span>
+                  <span className="font-semibold text-foreground">{percent}%</span>
                 </div>
               </div>
             </CardContent>
           </Card>
 
           <div className="grid gap-4 lg:grid-cols-12">
-            {/* Queue Detail Table */}
             <Card className="lg:col-span-8">
               <CardHeader className="pb-2">
                 <CardTitle className="text-sm">Detail Antrian Penerima</CardTitle>
@@ -599,8 +567,8 @@ export function BroadcastPage({ leads, waLabels }: BroadcastPageProps) {
                         {queue.map((item) => (
                           <tr key={item.id}>
                             <td className="px-3 py-2">
-                              <p className="font-medium">{item.name}</p>
-                              <p className="text-[11px] text-muted-foreground">{item.phone}</p>
+                              <p className="font-medium">{item.name || `+${item.phone}`}</p>
+                              <p className="text-[11px] text-muted-foreground">+{item.phone}</p>
                             </td>
                             <td className="px-3 py-2">
                               {item.status === "sent" ? (
@@ -608,10 +576,19 @@ export function BroadcastPage({ leads, waLabels }: BroadcastPageProps) {
                                   <CheckCircle2 className="h-3 w-3" />
                                   Terkirim
                                 </Badge>
+                              ) : item.status === "sending" ? (
+                                <Badge variant="secondary" className="gap-1 bg-sky-500/15 text-sky-500 text-[10px]">
+                                  <Loader2 className="h-3 w-3 animate-spin" />
+                                  Mengirim
+                                </Badge>
                               ) : item.status === "failed" ? (
                                 <Badge variant="destructive" className="gap-1 text-[10px]">
                                   <XCircle className="h-3 w-3" />
                                   Gagal
+                                </Badge>
+                              ) : item.status === "skipped" ? (
+                                <Badge variant="outline" className="gap-1 text-[10px] text-amber-500">
+                                  Dilewati
                                 </Badge>
                               ) : (
                                 <Badge variant="outline" className="gap-1 text-[10px]">
@@ -620,11 +597,13 @@ export function BroadcastPage({ leads, waLabels }: BroadcastPageProps) {
                                 </Badge>
                               )}
                             </td>
-                            <td className="max-w-[240px] truncate px-3 py-2 text-muted-foreground" title={item.renderedMessage}>
-                              {item.detail}
+                            <td className="max-w-[240px] truncate px-3 py-2 text-muted-foreground" title={item.error || ""}>
+                              {item.error || (item.status === "sent" ? "Berhasil dikirim ke WhatsApp" : "Menunggu giliran")}
                             </td>
                             <td className="px-3 py-2 text-right text-[11px] text-muted-foreground tabular-nums">
-                              {item.processedAt ?? "—"}
+                              {item.sentAt
+                                ? new Date(item.sentAt).toLocaleTimeString("id-ID")
+                                : "—"}
                             </td>
                           </tr>
                         ))}
@@ -635,21 +614,31 @@ export function BroadcastPage({ leads, waLabels }: BroadcastPageProps) {
               </CardContent>
             </Card>
 
-            {/* Live Process Log */}
             <Card className="lg:col-span-4">
               <CardHeader className="pb-2">
                 <CardTitle className="text-sm">Log Proses Detail</CardTitle>
               </CardHeader>
               <CardContent>
-                {activeLogLines.length === 0 ? (
+                {logs.length === 0 ? (
                   <p className="py-8 text-center text-xs text-muted-foreground">
                     Log proses real-time akan muncul di sini saat broadcast berjalan.
                   </p>
                 ) : (
                   <div className="max-h-96 space-y-1.5 overflow-y-auto rounded-md border border-border bg-secondary/20 p-2.5 font-mono text-[11px]">
-                    {activeLogLines.map((line, i) => (
-                      <p key={i} className="leading-relaxed text-muted-foreground">
-                        {line}
+                    {logs.map((line) => (
+                      <p
+                        key={line.id}
+                        className={
+                          line.type === "error"
+                            ? "leading-relaxed text-rose-500"
+                            : line.type === "success"
+                              ? "leading-relaxed text-emerald-500"
+                              : line.type === "warn"
+                                ? "leading-relaxed text-amber-500"
+                                : "leading-relaxed text-muted-foreground"
+                        }
+                      >
+                        [{line.time}] {line.text}
                       </p>
                     ))}
                   </div>
@@ -667,20 +656,6 @@ export function BroadcastPage({ leads, waLabels }: BroadcastPageProps) {
               <History className="h-4 w-4 text-primary" />
               <CardTitle className="text-sm">Riwayat Broadcast</CardTitle>
             </div>
-            {history.length > 0 && (
-              <Button
-                type="button"
-                size="sm"
-                variant="ghost"
-                onClick={() => {
-                  setHistory([]);
-                  saveBroadcastHistory([]);
-                }}
-              >
-                <Trash2 className="h-3.5 w-3.5" />
-                Hapus Riwayat
-              </Button>
-            )}
           </CardHeader>
           <CardContent>
             {history.length === 0 ? (
@@ -692,10 +667,11 @@ export function BroadcastPage({ leads, waLabels }: BroadcastPageProps) {
                 {history.map((h) => (
                   <div key={h.id} className="flex flex-wrap items-center justify-between gap-3 py-3 text-xs">
                     <div className="min-w-0 flex-1 space-y-0.5">
-                      <p className="font-semibold">{h.targetLabel}</p>
+                      <p className="font-semibold">{h.title}</p>
                       <p className="truncate text-muted-foreground">{h.messagePreview}</p>
                       <p className="text-[11px] text-muted-foreground">
-                        {new Date(h.createdAt).toLocaleString("id-ID")} &bull; Jeda {h.delaySeconds} detik
+                        {new Date(h.startedAt).toLocaleString("id-ID")} &bull; Mode balasan:{" "}
+                        {h.replyMode === "admin" ? "Ke Admin" : "Dijawab AI"}
                       </p>
                     </div>
                     <div className="flex items-center gap-2 tabular-nums">

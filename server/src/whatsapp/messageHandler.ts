@@ -705,6 +705,14 @@ export async function handleIncomingMessages(
       markUnread: true,
     });
 
+    if (!isGroup && lead.broadcast_pending_reply === 1) {
+      lead = leadRepo.setBroadcastState(lead.id, false) ?? lead;
+      if (lead.broadcast_reply_mode === "admin" && lead.status !== "WHITELIST") {
+        lead = leadRepo.updateStatus(lead.id, "NEED_HUMAN") ?? lead;
+        lead = leadRepo.setPaused(lead.id, true) ?? lead;
+      }
+    }
+
     if (!isGroup) {
       if (jid.endsWith("@lid")) labelRepo.recordLeadLid(accountId, lead.id, jid);
       if (altPnJid && altPnJid.endsWith("@lid")) labelRepo.recordLeadLid(accountId, lead.id, altPnJid);

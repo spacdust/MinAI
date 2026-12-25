@@ -1186,4 +1186,95 @@ export const api = {
       `/api/activity-logs?accountId=${activeAccountId}`,
       { method: "DELETE" }
     ),
+
+  getBroadcastStatus: () =>
+    requestJson<BroadcastStatusSnapshot>(withAccountQuery("/api/broadcast/status")),
+
+  startBroadcast: (payload: {
+    title: string;
+    message: string;
+    replyMode: "ai" | "admin";
+    delayMinSec: number;
+    delayMaxSec: number;
+    targetType: "manual" | "all" | "status" | "label";
+    targetStatus?: LeadStatus;
+    targetLabelId?: string;
+    recipients?: Array<{ name?: string; phone: string }>;
+  }) =>
+    requestJson<BroadcastStatusSnapshot>(withAccountQuery("/api/broadcast/start"), {
+      method: "POST",
+      body: JSON.stringify(payload),
+    }),
+
+  pauseBroadcast: () =>
+    requestJson<BroadcastStatusSnapshot>(withAccountQuery("/api/broadcast/pause"), {
+      method: "POST",
+    }),
+
+  resumeBroadcast: () =>
+    requestJson<BroadcastStatusSnapshot>(withAccountQuery("/api/broadcast/resume"), {
+      method: "POST",
+    }),
+
+  stopBroadcast: () =>
+    requestJson<BroadcastStatusSnapshot>(withAccountQuery("/api/broadcast/stop"), {
+      method: "POST",
+    }),
+
+  clearBroadcast: () =>
+    requestJson<BroadcastStatusSnapshot>(withAccountQuery("/api/broadcast/clear"), {
+      method: "POST",
+    }),
 };
+
+export interface BroadcastQueueItem {
+  id: string;
+  name: string;
+  phone: string;
+  jid: string;
+  leadId?: number;
+  status: "pending" | "sending" | "sent" | "failed" | "skipped";
+  error?: string;
+  sentAt?: string;
+}
+
+export interface BroadcastLogEntry {
+  id: string;
+  time: string;
+  type: "info" | "success" | "warn" | "error";
+  text: string;
+}
+
+export interface BroadcastHistoryItem {
+  id: string;
+  title: string;
+  messagePreview: string;
+  replyMode: "ai" | "admin";
+  status: "completed" | "stopped";
+  total: number;
+  sent: number;
+  failed: number;
+  skipped: number;
+  startedAt: string;
+  finishedAt: string;
+}
+
+export interface BroadcastStatusSnapshot {
+  jobId: string | null;
+  accountId: number;
+  title: string;
+  messageTemplate: string;
+  replyMode: "ai" | "admin";
+  delayMinSec: number;
+  delayMaxSec: number;
+  status: "idle" | "running" | "paused" | "completed" | "stopped";
+  startedAt: string | null;
+  finishedAt: string | null;
+  total: number;
+  sent: number;
+  failed: number;
+  skipped: number;
+  queue: BroadcastQueueItem[];
+  logs: BroadcastLogEntry[];
+  history: BroadcastHistoryItem[];
+}

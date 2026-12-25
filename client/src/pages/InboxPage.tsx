@@ -22,6 +22,7 @@ import {
   Inbox,
   Loader2,
   MailOpen,
+  Megaphone,
   MessageSquare,
   Mic,
   MoreVertical,
@@ -161,6 +162,7 @@ type InboxFilter =
   | "followup"
   | "crm"
   | "non_fb_ads"
+  | "broadcast"
   | "groups"
   | "whitelist";
 
@@ -720,6 +722,11 @@ export function InboxPage({
         return false;
       }
       if (filter === "unread" && !l.is_unread) return false;
+      if (filter === "broadcast") {
+        if (!l.broadcast_pending_reply) return false;
+      } else if (l.broadcast_pending_reply && (filter === "all" || filter === "unread")) {
+        return false;
+      }
       if (filter === "need_human" && l.status !== "NEED_HUMAN") {
         return false;
       }
@@ -794,6 +801,10 @@ export function InboxPage({
       }
       if (l.status === "WHITELIST") {
         bump("whitelist", hasUnread, isNeedHuman);
+        continue;
+      }
+      if (l.broadcast_pending_reply) {
+        bump("broadcast", hasUnread, isNeedHuman);
         continue;
       }
       bump("all", hasUnread, isNeedHuman);
@@ -2384,6 +2395,7 @@ export function InboxPage({
               { id: "followup", label: "Follow-Up", icon: Clock },
               { id: "crm", label: "CRM", icon: Repeat },
               { id: "non_fb_ads", label: "Non FB Ads", icon: MessageSquare },
+              { id: "broadcast", label: "Broadcast", icon: Megaphone },
               { id: "groups", label: "Grup", icon: Users },
               { id: "whitelist", label: "Whitelist", icon: ShieldCheck },
             ] as const;

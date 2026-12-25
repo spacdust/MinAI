@@ -10,6 +10,7 @@ export type OutboundAutomationChannel =
   | "followup_manual"
   | "crm_scheduled"
   | "crm_manual"
+  | "broadcast"
   | "manual_admin"
   | "system_notify";
 
@@ -272,7 +273,7 @@ export function assertOutboundAutomationAllowed(
     return;
   }
 
-  if (channel === "crm_manual") {
+  if (channel === "crm_manual" || channel === "broadcast") {
     if (targetLead?.status === "WHITELIST") reject("status_whitelist");
   }
 }

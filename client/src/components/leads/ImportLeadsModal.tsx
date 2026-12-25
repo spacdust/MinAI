@@ -21,7 +21,59 @@ function normalizePhoneDigits(raw: string): string {
   return digits;
 }
 
+function parseVcfText(text: string): ParsedLeadRow[] {
+  const results: ParsedLeadRow[] = [];
+  const seenPhones = new Set<string>();
+  const cards = text.split(/BEGIN:VCARD/i).slice(1);
+
+  for (const card of cards) {
+    // Unfold folded vCard lines (CRLF/LF followed by space or tab)
+    const unfolded = card.replace(/\r?\n[ \t]/g, "");
+    const lines = unfolded.split(/\r?\n/).map((l) => l.trim()).filter(Boolean);
+
+    let fullName = "";
+    let structuredName = "";
+    let notes = "";
+    const phones: string[] = [];
+
+    for (const line of lines) {
+      if (/^END:VCARD/i.test(line)) break;
+      const colonIdx = line.indexOf(":");
+      if (colonIdx === -1) continue;
+      const rawKey = line.slice(0, colonIdx).toUpperCase();
+      const rawVal = line.slice(colonIdx + 1).trim();
+      if (!rawVal) continue;
+
+      if (rawKey === "FN" || rawKey.startsWith("FN;")) {
+        fullName = rawVal.replace(/\\n/g, " ").replace(/\\,/g, ",").trim();
+      } else if (rawKey === "N" || rawKey.startsWith("N;")) {
+        const parts = rawVal.split(";").map((p) => p.trim()).filter(Boolean);
+        structuredName = parts.reverse().join(" ").trim();
+      } else if (rawKey === "NOTE" || rawKey.startsWith("NOTE;")) {
+        notes = rawVal.replace(/\\n/g, " ").replace(/\\,/g, ",").trim();
+      } else if (rawKey === "TEL" || rawKey.startsWith("TEL;")) {
+        const normalized = normalizePhoneDigits(rawVal);
+        if (normalized && normalized.length >= 8 && normalized.length <= 16) {
+          phones.push(normalized);
+        }
+      }
+    }
+
+    const name = fullName || structuredName;
+    for (const phone of phones) {
+      if (seenPhones.has(phone)) continue;
+      seenPhones.add(phone);
+      results.push({ name, phone, ...(notes ? { notes } : {}) });
+    }
+  }
+
+  return results;
+}
+
 function parseImportText(text: string): ParsedLeadRow[] {
+  if (/BEGIN:VCARD/i.test(text)) {
+    return parseVcfText(text);
+  }
   const lines = text
     .split(/\r?\n/)
     .map((l) => l.trim())
@@ -134,7 +186,7 @@ export function ImportLeadsModal({
             <div>
               <h3 className="text-sm font-semibold">Import Kontak Pelanggan</h3>
               <p className="text-[11px] text-muted-foreground">
-                Unggah file CSV/TXT atau tempel daftar nomor WA (otomatis format 628...).
+                Unggah file CSV, TXT, atau VCF (vCard) atau tempel daftar nomor WA (otomatis format 628...).
               </p>
             </div>
           </div>
@@ -154,7 +206,7 @@ export function ImportLeadsModal({
           <input
             ref={fileRef}
             type="file"
-            accept=".csv,.txt"
+            accept=".csv,.txt,.vcf"
             className="hidden"
             onChange={(e) => {
               void handleFileChange(e.target.files?.[0]);
@@ -174,7 +226,7 @@ export function ImportLeadsModal({
               onClick={() => fileRef.current?.click()}
             >
               <Upload className="h-3.5 w-3.5" />
-              Pilih File (.csv/.txt)
+              Pilih File (.csv/.txt/.vcf)
             </Button>
           </div>
 

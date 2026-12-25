@@ -270,6 +270,7 @@ export function LeadsOrdersPage({ isActive = true, onOpenInInbox }: LeadsOrdersP
   const exportChatCsvUrl = `/api/leads/export-chat-csv?${exportQueryString}`;
   const exportFullJsonUrl = `/api/leads/export-full?${exportQueryString}`;
   const vcfExportUrl = `/api/leads/export-vcf?${exportQueryString}`;
+  const txtExportUrl = `/api/leads/export-txt?${exportQueryString}`;
 
   const handleSaveContact = async (leadId: number) => {
     setSavingLeadId(leadId);
@@ -505,12 +506,12 @@ export function LeadsOrdersPage({ isActive = true, onOpenInInbox }: LeadsOrdersP
       setInlineStatusLead(null);
       toast({
         type: "success",
-        title: `Tahap diubah ke ${LEAD_STATUS_LABELS[nextStatus]}`,
+        title: `Status diubah ke ${LEAD_STATUS_LABELS[nextStatus]}`,
       });
     } catch (err) {
       toast({
         type: "error",
-        title: "Gagal mengubah tahap kontak",
+        title: "Gagal mengubah status kontak",
         description: err instanceof Error ? err.message : undefined,
       });
     } finally {
@@ -574,7 +575,7 @@ export function LeadsOrdersPage({ isActive = true, onOpenInInbox }: LeadsOrdersP
             ) : (
               <Layers className="h-4 w-4" />
             )}
-            {selectedIds.length > 0 ? `Ubah Tahap (${selectedIds.length})` : "Ubah Tahap"}
+            {selectedIds.length > 0 ? `Ubah Status (${selectedIds.length})` : "Ubah Status"}
           </Button>
           <Button
             type="button"
@@ -719,6 +720,15 @@ export function LeadsOrdersPage({ isActive = true, onOpenInInbox }: LeadsOrdersP
                   >
                     <Download className="h-3.5 w-3.5 text-primary" />
                     <span>Data Pelanggan (.csv)</span>
+                  </a>
+                  <a
+                    href={txtExportUrl}
+                    download
+                    onClick={() => setExportMenuOpen(false)}
+                    className="flex items-center gap-2 rounded-lg px-3 py-2 text-xs font-medium hover:bg-accent"
+                  >
+                    <Download className="h-3.5 w-3.5 text-emerald-600" />
+                    <span>Kontak Pelanggan (.txt)</span>
                   </a>
                   <a
                     href={exportChatCsvUrl}
@@ -925,7 +935,7 @@ export function LeadsOrdersPage({ isActive = true, onOpenInInbox }: LeadsOrdersP
                 </th>
                 <th className="px-4 py-3">Kontak</th>
                 <th className="px-4 py-3">Label WA</th>
-                <th className="px-4 py-3">Tahap</th>
+                <th className="px-4 py-3">Status</th>
                 <th className="px-4 py-3">Mode</th>
                 <th className="whitespace-nowrap px-4 py-3">Status Simpan WA</th>
                 <th className="px-4 py-3 text-right">Aksi</th>
@@ -1310,10 +1320,10 @@ export function LeadsOrdersPage({ isActive = true, onOpenInInbox }: LeadsOrdersP
               <div className="flex items-center justify-between gap-2">
                 <div>
                   <h3 className="text-base font-semibold">
-                    Ubah Tahap ({selectedIds.length} Kontak)
+                    Ubah Status ({selectedIds.length} Kontak)
                   </h3>
                   <p className="text-xs text-muted-foreground">
-                    Pilih tahap baru untuk semua kontak yang dicentang.
+                    Pilih status baru untuk semua kontak yang dicentang.
                   </p>
                 </div>
                 <button
@@ -1496,7 +1506,7 @@ export function LeadsOrdersPage({ isActive = true, onOpenInInbox }: LeadsOrdersP
               <div className="flex items-center justify-between gap-2 border-b border-border/60 pb-2.5">
                 <div className="min-w-0">
                   <div className="truncate text-sm font-semibold">
-                    Ubah Tahap: {inlineStatusLead.custom_name || inlineStatusLead.push_name || inlineStatusLead.phone}
+                    Ubah Status: {inlineStatusLead.custom_name || inlineStatusLead.push_name || inlineStatusLead.phone}
                   </div>
                   <div className="text-[11px] text-muted-foreground">+{inlineStatusLead.phone}</div>
                 </div>
