@@ -93,7 +93,7 @@
    npm run build
    npm start
    ```
-   Atau di Windows, klik dua kali [`start-minai.bat`](start-minai.bat) untuk otomatis cek update (`git pull --ff-only`), install dependensi bila berubah, build, dan menjalankan `npm start`.
+   Atau di Windows, klik dua kali [`start-minai.bat`](start-minai.bat) untuk otomatis cek update (`git pull --ff-only`), install dependensi bila berubah, build, dan menjalankan `npm start`. Untuk server Linux / VPS (PM2), gunakan [`start-minai.sh`](start-minai.sh) yang juga mendukung `exit code 42` auto-update dengan antrean build (`flock`) agar aman untuk multi-instance.
 
 4. **Pengaturan awal di dashboard**:
    - Buka dashboard di browser, lalu masuk ke **Pengaturan** untuk mengisi API Key AI dan menghubungkan WhatsApp lewat QR atau Kode Pairing.
