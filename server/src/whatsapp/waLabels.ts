@@ -4,17 +4,48 @@ import { applyAutoLabelRules } from "./autoLabeler.js";
 import { type AccountRuntime, getRuntime, ioRef, runtimes } from "./waRuntime.js";
 
 export function isOrderCompletionLabel(labelName: string, accountId = 1): boolean {
-  const clean = labelName.trim().toLowerCase();
+  const clean = labelName.replace(/[\u200e\u200f]/g, "").trim().toLowerCase();
   if (!clean) return false;
-  const crmTrigger = settingsRepo.get("auto_crm_require_label", accountId)?.trim().toLowerCase();
+  const crmTrigger = settingsRepo
+    .get("auto_crm_require_label", accountId)
+    ?.replace(/[\u200e\u200f]/g, "")
+    .trim()
+    .toLowerCase();
   if (crmTrigger && clean === crmTrigger) return true;
   const rawList =
     settingsRepo.get("order_completion_labels", accountId) ?? "Order Selesai, RO 1, RO 2, RO 3";
   const configured = rawList
     .split(",")
-    .map((s) => s.trim().toLowerCase())
+    .map((s) => s.replace(/[\u200e\u200f]/g, "").trim().toLowerCase())
     .filter(Boolean);
   return configured.includes(clean);
+}
+
+export function isNewOrderLabel(labelName: string, accountId = 1): boolean {
+  const clean = labelName.replace(/[\u200e\u200f]/g, "").trim().toLowerCase();
+  if (!clean) return false;
+  if (["order baru", "new order", "order masuk", "orderan baru"].includes(clean)) {
+    return true;
+  }
+  try {
+    const rawRules = settingsRepo.get("auto_labeling_rules", accountId);
+    if (rawRules) {
+      const parsed = JSON.parse(rawRules) as Array<{ trigger?: string; labelName?: string }>;
+      if (Array.isArray(parsed)) {
+        return parsed.some(
+          (r) =>
+            r.trigger === "on_order" &&
+            String(r.labelName ?? "")
+              .replace(/[\u200e\u200f]/g, "")
+              .trim()
+              .toLowerCase() === clean
+        );
+      }
+    }
+  } catch {
+    // ignore invalid JSON
+  }
+  return false;
 }
 
 export const STANDARD_WA_LABELS: Array<{ name: string; color: number }> = [
@@ -318,6 +349,30 @@ export async function syncAssignChatLabel(
     const removedLabel = labelRepo.findById(labelId, resolvedAccountId);
     if (leadForCrm && removedLabel && crmRepo.unenrollOnTriggerLabel(leadForCrm, removedLabel.name)) {
       ioRef?.emit("crm:updated", { accountId: resolvedAccountId, phone: leadForCrm.phone });
+    }
+    if (
+      leadForCrm &&
+      removedLabel &&
+      !skipLabelRules &&
+      isNewOrderLabel(removedLabel.name, resolvedAccountId)
+    ) {
+      const remainingLabels = labelRepo.getForLead(leadId);
+      const hasCompletion = remainingLabels.some((lb) =>
+        isOrderCompletionLabel(lb.name, resolvedAccountId)
+      );
+      if (!hasCompletion) {
+        const cancelled = orderRepo.cancelPendingForLead(leadId);
+        for (const ord of cancelled) {
+          ioRef?.emit("order:updated", { accountId: resolvedAccountId, order: ord });
+        }
+        if (
+          cancelled.length > 0 &&
+          leadForCrm.status === "CLOSING" &&
+          orderRepo.countForLead(leadId) === 0
+        ) {
+          leadRepo.updateStatus(leadId, "INTERESTED");
+        }
+      }
     }
   }
 

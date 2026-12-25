@@ -142,7 +142,8 @@ export function OverviewPage({
     activeStats?.prospectsCount ??
     nonExcludedLeads.filter((l) => ["ASKING", "INTERESTED", "CLOSING", "ORDERED"].includes(l.status)).length;
   const leadsToday = activeStats?.leadsToday ?? 0;
-  const totalOrders = activeStats?.totalOrders ?? orders.length;
+  const totalOrders =
+    activeStats?.totalOrders ?? orders.filter((o) => o.status !== "CANCELLED").length;
   const ordersToday = activeStats?.ordersToday ?? 0;
   const confirmedOrders = activeStats?.confirmedOrders ?? 0;
   const needHumanCs =

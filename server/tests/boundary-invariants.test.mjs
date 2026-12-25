@@ -4254,4 +4254,76 @@ describe("MinAI Boundary & Invariant Test Suite (BUG-001 to BUG-056)", () => {
       "Admin reply must NOT reset followup_step to 0 when followup_reset_on_customer_reply is false"
     );
   });
+
+  it("cancels PENDING orders when Order baru is detached without completion label and excludes CANCELLED from getStats", async () => {
+    const { orderRepo, labelRepo } = await import("../dist/database/repositories.js");
+    const { syncAssignChatLabel, isOrderCompletionLabel, isNewOrderLabel } = await import(
+      "../dist/whatsapp/waLabels.js"
+    );
+
+    const acc = accountRepo.create("Order Cancel Unlabel");
+    settingsRepo.set("order_completion_labels", "Order Selesai, Orderan selesai, selesai, RO 1", acc.id);
+    assert.equal(isOrderCompletionLabel("\u200eOrderan selesai", acc.id), true);
+    assert.equal(isNewOrderLabel("Order baru", acc.id), true);
+
+    labelRepo.upsert({ accountId: acc.id, id: "ob-1", name: "Order baru", color: 1 });
+    labelRepo.upsert({ accountId: acc.id, id: "os-1", name: "Order Selesai", color: 2 });
+
+    const leadCancel = leadRepo.upsertFromIncoming({
+      accountId: acc.id,
+      jid: "628111777001@s.whatsapp.net",
+      phone: "628111777001",
+      pushName: "Batal Customer",
+    });
+    leadRepo.updateStatus(leadCancel.id, "CLOSING");
+    const ordCancel = orderRepo.create({
+      accountId: acc.id,
+      leadId: leadCancel.id,
+      customerName: "Batal Customer",
+      phone: "628111777001",
+      address: "Jl. Test 1",
+      itemsSummary: "1 Cup",
+      notes: "COD",
+    });
+    labelRepo.attachToLead(leadCancel.id, "ob-1", acc.id);
+
+    const statsBefore = leadRepo.getStats(acc.id, "all");
+    assert.equal(statsBefore.totalOrders, 1);
+    assert.equal(statsBefore.ordersToday, 1);
+    assert.equal(statsBefore.confirmedOrders, 0);
+
+    // Manually detach "Order baru" without any completion label -> order becomes CANCELLED
+    await syncAssignChatLabel(leadCancel.jid, leadCancel.id, "ob-1", false, false, acc.id);
+    assert.equal(orderRepo.findById(ordCancel.id)?.status, "CANCELLED");
+    assert.equal(leadRepo.findById(leadCancel.id)?.status, "INTERESTED");
+
+    const statsAfterCancel = leadRepo.getStats(acc.id, "all");
+    assert.equal(statsAfterCancel.totalOrders, 0);
+    assert.equal(statsAfterCancel.ordersToday, 0);
+
+    // Second lead: attach "Order Selesai" then auto-remove "Order baru" (skipLabelRules=true) -> CONFIRMED
+    const leadDone = leadRepo.upsertFromIncoming({
+      accountId: acc.id,
+      jid: "628111777002@s.whatsapp.net",
+      phone: "628111777002",
+      pushName: "Selesai Customer",
+    });
+    const ordDone = orderRepo.create({
+      accountId: acc.id,
+      leadId: leadDone.id,
+      customerName: "Selesai Customer",
+      phone: "628111777002",
+      address: "Jl. Test 2",
+      itemsSummary: "2 Cup",
+      notes: "Transfer",
+    });
+    labelRepo.attachToLead(leadDone.id, "ob-1", acc.id);
+    await syncAssignChatLabel(leadDone.jid, leadDone.id, "os-1", true, false, acc.id);
+    await syncAssignChatLabel(leadDone.jid, leadDone.id, "ob-1", false, true, acc.id);
+
+    assert.equal(orderRepo.findById(ordDone.id)?.status, "CONFIRMED");
+    const statsAfterDone = leadRepo.getStats(acc.id, "all");
+    assert.equal(statsAfterDone.totalOrders, 1);
+    assert.equal(statsAfterDone.confirmedOrders, 1);
+  });
 });

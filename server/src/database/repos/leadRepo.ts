@@ -526,6 +526,7 @@ export const leadRepo = {
            SUM(CASE WHEN status = 'CONFIRMED' THEN 1 ELSE 0 END) as confirmedOrders
          FROM orders
          WHERE account_id = ?
+           AND status != 'CANCELLED'
            AND NOT EXISTS (
              SELECT 1 FROM leads l
              WHERE l.id = orders.lead_id AND (l.status = 'WHITELIST' OR l.jid LIKE '%@g.us')
@@ -539,6 +540,7 @@ export const leadRepo = {
         `SELECT SUM(CASE WHEN date(created_at, ?) = date('now', ?) THEN 1 ELSE 0 END) as ordersToday
          FROM orders
          WHERE account_id = ?
+           AND status != 'CANCELLED'
            AND NOT EXISTS (
              SELECT 1 FROM leads l
              WHERE l.id = orders.lead_id AND (l.status = 'WHITELIST' OR l.jid LIKE '%@g.us')

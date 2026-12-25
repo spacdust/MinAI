@@ -111,6 +111,22 @@ export const orderRepo = {
       .all(...ids) as unknown as Order[];
   },
 
+  cancelPendingForLead(leadId: number): Order[] {
+    const db = getDb();
+    const pending = db
+      .prepare(`SELECT id FROM orders WHERE lead_id = ? AND status = 'PENDING'`)
+      .all(leadId) as Array<{ id: number }>;
+    if (pending.length === 0) return [];
+    db.prepare(`UPDATE orders SET status = 'CANCELLED' WHERE lead_id = ? AND status = 'PENDING'`).run(
+      leadId
+    );
+    const ids = pending.map((p) => p.id);
+    const placeholders = ids.map(() => "?").join(",");
+    return db
+      .prepare(`SELECT * FROM orders WHERE id IN (${placeholders})`)
+      .all(...ids) as unknown as Order[];
+  },
+
   query(opts: OrderQueryOptions = {}): {
     orders: Order[];
     total: number;

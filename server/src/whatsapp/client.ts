@@ -68,6 +68,7 @@ import {
 import {
   ensureStandardWaLabels,
   getConfiguredStandardWaLabels,
+  isNewOrderLabel,
   isOrderCompletionLabel,
   resyncWaLabels,
   STANDARD_WA_LABELS,
@@ -85,6 +86,7 @@ export {
   getWaSocket,
   startWaLabelSyncLoop,
   getWaState,
+  isNewOrderLabel,
   isOrderCompletionLabel,
   isWaLabelSyncReady,
   markSentByBot,
@@ -869,6 +871,30 @@ export async function startWhatsApp(
           const removedLabel = labelRepo.findById(association.labelId, accountId);
           if (removedLabel && crmRepo.unenrollOnTriggerLabel(lead, removedLabel.name)) {
             io.emit("crm:updated", { accountId, phone: lead.phone });
+          }
+          if (
+            removedLabel &&
+            !isResyncReplay &&
+            (rt.appPendingLabelOps.get(`${lead.id}|${association.labelId}`) ?? 0) <= Date.now() &&
+            isNewOrderLabel(removedLabel.name, accountId)
+          ) {
+            const remainingLabels = labelRepo.getForLead(lead.id);
+            const hasCompletion = remainingLabels.some((lb) =>
+              isOrderCompletionLabel(lb.name, accountId)
+            );
+            if (!hasCompletion) {
+              const cancelled = orderRepo.cancelPendingForLead(lead.id);
+              for (const ord of cancelled) {
+                io.emit("order:updated", { accountId, order: ord });
+              }
+              if (
+                cancelled.length > 0 &&
+                lead.status === "CLOSING" &&
+                orderRepo.countForLead(lead.id) === 0
+              ) {
+                leadRepo.updateStatus(lead.id, "INTERESTED");
+              }
+            }
           }
         }
         const labels = labelRepo.getForLead(lead.id);
