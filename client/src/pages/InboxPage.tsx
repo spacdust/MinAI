@@ -1278,6 +1278,9 @@ export function InboxPage({
     try {
       const res = await api.openChatFromGroupSender(senderQuery, groupJid);
       onLeadUpdated(res.lead);
+      if (filter === "groups") {
+        setFilter("all");
+      }
       setSelectedLeadId(res.lead.id);
       setMobileShowChat(true);
     } catch (err) {

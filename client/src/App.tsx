@@ -756,8 +756,11 @@ function DashboardShell() {
   };
 
   const handleLeadUpdated = (updated: Lead) => {
-    setLeads((prev) =>
-      prev.map((l) =>
+    setLeads((prev) => {
+      if (!prev.some((l) => l.id === updated.id)) {
+        return [updated, ...prev];
+      }
+      return prev.map((l) =>
         l.id === updated.id
           ? {
               ...updated,
@@ -767,8 +770,8 @@ function DashboardShell() {
               labels: updated.labels ?? l.labels ?? [],
             }
           : l
-      )
-    );
+      );
+    });
   };
 
   const handleLeadDeleted = (leadId: number) => {
