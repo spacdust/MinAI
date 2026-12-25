@@ -53,6 +53,7 @@ Dokumen ini mencatat status pengerjaan aktual dari proyek **MinAI (Admin AI)**.
 ---
 
 ## Catatan Update
+- **2026-12-25 (Auto-Cleanup Stale `.git/*.lock` Saat Cek Update GitHub)**: Memperbarui `checkRemoteUpdate()` di `server/src/utils/autoUpdater.ts` agar otomatis menghapus file `.lock` usang (&gt;60 detik, misalnya sisa mati lampu saat `git fetch`) dan mengulang `git fetch --quiet` sekali.
 - **2026-12-25 (Dukungan Backup & Restore > 1 GB — Streaming ZIP Writer + Chunked Upload 5 MB)**:
   - **Backend**: Menambahkan `createBackupZipFile()` (`backup.ts`) yang menulis arsip ZIP langsung ke file temp via `fs.writeSync` dan men-stream-nya di `GET /api/backup/download` via `fs.createReadStream()` (RAM server ~25 MB meski file >1 GB, batas ZIP standar 4 GB); menambahkan endpoint `POST /api/backup/restore-full/chunk` & `POST /api/backup/restore-full/commit` (`settingsKnowledgeRoutes.ts`, `helpers.ts`).
   - **Frontend**: `api.restoreFullBackupZip()` kini memotong file menjadi chunk **5 MB** (`file.slice`) agar selalu lolos batas body & timeout Nginx/VPS untuk file >1 GB; `SettingsBackupTab.tsx` memakai download browser native untuk `Unduh Backup (.zip)` agar tidak menahan Blob 1+ GB di RAM browser.

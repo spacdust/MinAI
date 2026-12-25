@@ -147,7 +147,29 @@ export async function checkRemoteUpdate(
 
   try {
     if (doFetch) {
-      await runGit(["fetch", "--quiet"]);
+      try {
+        await runGit(["fetch", "--quiet"]);
+      } catch (fetchErr) {
+        const msg = fetchErr instanceof Error ? fetchErr.message : String(fetchErr);
+        const lockMatch = msg.match(/Unable to create '([^']+\.lock)'/i);
+        const lockPath = lockMatch?.[1]
+          ? lockMatch[1]
+          : msg.includes("refs/remotes/origin/main.lock")
+            ? path.join(env.rootDir, ".git", "refs", "remotes", "origin", "main.lock")
+            : null;
+        if (lockPath && fs.existsSync(lockPath)) {
+          const st = fs.statSync(lockPath);
+          if (Date.now() - st.mtimeMs > 60_000) {
+            fs.unlinkSync(lockPath);
+            logger.warn({ lockPath }, "Removed stale git lock file and retrying git fetch");
+            await runGit(["fetch", "--quiet"]);
+          } else {
+            throw fetchErr;
+          }
+        } else {
+          throw fetchErr;
+        }
+      }
     }
     const currentCommit = await runGit(["rev-parse", "--short", "HEAD"]);
     let remoteCommit = currentCommit;
