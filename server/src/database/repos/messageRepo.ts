@@ -87,27 +87,52 @@ export const messageRepo = {
     return getDb().prepare(`SELECT * FROM messages WHERE id = ?`).get(id) as Message | undefined;
   },
 
+  resolveSiblingLeadIds(leadId: number): number[] {
+    const db = getDb();
+    const lead = db
+      .prepare(`SELECT id, account_id, jid, phone FROM leads WHERE id = ?`)
+      .get(leadId) as
+      | { id: number; account_id: number; jid: string; phone: string }
+      | undefined;
+    if (!lead) return [leadId];
+    const cleanPhone = (lead.phone ?? "").replace(/\D/g, "");
+    if (lead.jid.endsWith("@g.us") || cleanPhone.length < 7) {
+      return [leadId];
+    }
+    const rows = db
+      .prepare(
+        `SELECT id FROM leads WHERE account_id = ? AND phone = ? AND jid NOT LIKE '%@g.us'`
+      )
+      .all(lead.account_id ?? 1, lead.phone) as Array<{ id: number }>;
+    if (rows.length <= 1) return [leadId];
+    return rows.map((r) => r.id);
+  },
+
   listByLeadId(leadId: number, limit = 150): Message[] {
+    const siblingIds = this.resolveSiblingLeadIds(leadId);
+    const placeholders = siblingIds.map(() => "?").join(", ");
     const rows = getDb()
       .prepare(
         `SELECT m.*,
            (SELECT al.channel FROM automation_logs al WHERE al.message_id = m.id ORDER BY al.id DESC LIMIT 1) AS automation_channel,
            (SELECT al.layer FROM automation_logs al WHERE al.message_id = m.id ORDER BY al.id DESC LIMIT 1) AS automation_layer
          FROM messages m
-         WHERE m.lead_id = ?
+         WHERE m.lead_id IN (${placeholders})
          ORDER BY m.created_at DESC, m.id DESC
          LIMIT ?`
       )
-      .all(leadId, limit) as unknown as Message[];
+      .all(...siblingIds, limit) as unknown as Message[];
     return rows.reverse();
   },
 
   getRecentForContext(leadId: number, limit = 20): Message[] {
+    const siblingIds = this.resolveSiblingLeadIds(leadId);
+    const placeholders = siblingIds.map(() => "?").join(", ");
     const rows = getDb()
       .prepare(
-        `SELECT * FROM messages WHERE lead_id = ? AND is_deleted = 0 ORDER BY created_at DESC, id DESC LIMIT ?`
+        `SELECT * FROM messages WHERE lead_id IN (${placeholders}) AND is_deleted = 0 ORDER BY created_at DESC, id DESC LIMIT ?`
       )
-      .all(leadId, limit) as unknown as Message[];
+      .all(...siblingIds, limit) as unknown as Message[];
     return rows.reverse();
   },
 
@@ -115,15 +140,21 @@ export const messageRepo = {
     leadId: number,
     limit = 20
   ): Array<{ wa_message_id: string; sender_type: string; created_at: string }> {
+    const siblingIds = this.resolveSiblingLeadIds(leadId);
+    const placeholders = siblingIds.map(() => "?").join(", ");
     return getDb()
       .prepare(
         `SELECT wa_message_id, sender_type, created_at
          FROM messages
-         WHERE lead_id = ? AND wa_message_id IS NOT NULL AND wa_message_id != ''
+         WHERE lead_id IN (${placeholders}) AND wa_message_id IS NOT NULL AND wa_message_id != ''
          ORDER BY created_at ASC, id ASC
          LIMIT ?`
       )
-      .all(leadId, limit) as Array<{ wa_message_id: string; sender_type: string; created_at: string }>;
+      .all(...siblingIds, limit) as Array<{
+      wa_message_id: string;
+      sender_type: string;
+      created_at: string;
+    }>;
   },
 
   hasBotMessageId(waMessageId: string, accountId?: number): boolean {

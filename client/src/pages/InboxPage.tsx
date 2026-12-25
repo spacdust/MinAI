@@ -309,14 +309,14 @@ export function InboxPage({
 
   const warmedUpCountRef = useRef(0);
   useEffect(() => {
-    if (leads.length === 0 || warmedUpCountRef.current >= 4) return;
+    if (leads.length === 0 || warmedUpCountRef.current >= 2) return;
     const timer = setTimeout(() => {
-      const candidates = leads.slice(0, 4).map((l) => l.id);
+      const candidates = leads.slice(0, 2).map((l) => l.id);
       warmedUpCountRef.current = candidates.length;
       for (const id of candidates) {
         prefetchLeadMessages(id);
       }
-    }, 650);
+    }, 1500);
     return () => clearTimeout(timer);
   }, [leads]);
   const scrollPositionsRef = useRef<Map<number, { top: number; atBottom: boolean }>>(new Map());
@@ -612,8 +612,26 @@ export function InboxPage({
       setMessages(cached);
       setMessagesLeadId(selectedLeadId);
     } else {
-      setMessages([]);
-      setMessagesLeadId(null);
+      let hydrated: Message[] | null = null;
+      try {
+        const raw = localStorage.getItem(`minai_msg_cache_v1_${getActiveAccountId()}`);
+        if (raw) {
+          const parsed = JSON.parse(raw) as Record<string, Message[]>;
+          if (Array.isArray(parsed?.[String(selectedLeadId)])) {
+            hydrated = parsed[String(selectedLeadId)];
+          }
+        }
+      } catch {
+        // ignore storage errors
+      }
+      if (hydrated && hydrated.length > 0) {
+        messagesCacheRef.current.set(selectedLeadId, hydrated);
+        setMessages(hydrated);
+        setMessagesLeadId(selectedLeadId);
+      } else {
+        setMessages([]);
+        setMessagesLeadId(null);
+      }
     }
 
     const inFlight = prefetchInFlightRef.current.get(selectedLeadId);
@@ -627,6 +645,20 @@ export function InboxPage({
       .then((res) => {
         if (cancelled) return;
         messagesCacheRef.current.set(selectedLeadId, res.messages);
+        try {
+          const key = `minai_msg_cache_v1_${getActiveAccountId()}`;
+          const raw = localStorage.getItem(key);
+          const map: Record<string, Message[]> = raw ? (JSON.parse(raw) as Record<string, Message[]>) : {};
+          delete map[String(selectedLeadId)];
+          map[String(selectedLeadId)] = res.messages.slice(-40);
+          const keys = Object.keys(map);
+          if (keys.length > 8) {
+            for (const oldKey of keys.slice(0, keys.length - 8)) delete map[oldKey];
+          }
+          localStorage.setItem(key, JSON.stringify(map));
+        } catch {
+          // ignore quota errors
+        }
         setMessages(res.messages);
         setMessagesLeadId(selectedLeadId);
         // Auto-request older WA history once per session when a chat only has <= 5 messages

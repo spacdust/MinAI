@@ -211,6 +211,7 @@ function DashboardShell() {
     let lastSyncAt = 0;
     let lastLlmBalanceAt = 0;
     let deferredSyncTimer: ReturnType<typeof setTimeout> | null = null;
+    let balanceTimer: ReturnType<typeof setTimeout> | null = null;
 
     const syncSecondaryData = (seq: number) => {
       if (disposed || seq !== activeLoadSeqRef.current) return;
@@ -247,24 +248,28 @@ function DashboardShell() {
         })
         .catch(() => {});
 
+      if (balanceTimer) clearTimeout(balanceTimer);
       if (Date.now() - lastLlmBalanceAt > 300_000) {
         lastLlmBalanceAt = Date.now();
-        void api
-          .checkLlmBalance()
-          .then((b) => {
-            if (isStale() || !b.supported || !b.totalBalance) {
-              setLlmBalanceText(null);
-              setLlmBalanceLow(false);
-              return;
-            }
-            const num = Number(b.totalBalance);
-            const cur = b.currency || "USD";
-            setLlmBalanceText(
-              Number.isFinite(num) ? `${cur} ${num.toFixed(2)}` : `${cur} ${b.totalBalance}`
-            );
-            setLlmBalanceLow(Number.isFinite(num) && num < 1);
-          })
-          .catch(() => {});
+        balanceTimer = setTimeout(() => {
+          if (isStale()) return;
+          void api
+            .checkLlmBalance()
+            .then((b) => {
+              if (isStale() || !b.supported || !b.totalBalance) {
+                setLlmBalanceText(null);
+                setLlmBalanceLow(false);
+                return;
+              }
+              const num = Number(b.totalBalance);
+              const cur = b.currency || "USD";
+              setLlmBalanceText(
+                Number.isFinite(num) ? `${cur} ${num.toFixed(2)}` : `${cur} ${b.totalBalance}`
+              );
+              setLlmBalanceLow(Number.isFinite(num) && num < 1);
+            })
+            .catch(() => {});
+        }, 1800);
       }
 
       void api
@@ -310,7 +315,7 @@ function DashboardShell() {
         .catch(() => {});
 
       if (deferredSyncTimer) clearTimeout(deferredSyncTimer);
-      deferredSyncTimer = setTimeout(() => syncSecondaryData(seq), 450);
+      deferredSyncTimer = setTimeout(() => syncSecondaryData(seq), 1200);
     };
 
     syncAll();
@@ -594,6 +599,7 @@ function DashboardShell() {
       if (deferredSyncTimer) clearTimeout(deferredSyncTimer);
       if (historySyncTimer) clearTimeout(historySyncTimer);
       if (hideBannerTimer) clearTimeout(hideBannerTimer);
+      if (balanceTimer) clearTimeout(balanceTimer);
       socket.off("connect", onConnect);
       socket.off("accounts:updated", onAccountsUpdated);
       socket.off("wa:status", onWaStatus);

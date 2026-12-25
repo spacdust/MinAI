@@ -710,7 +710,7 @@ export function registerLeadsOrdersRoutes(apiRouter: Router, io: SocketIOServer)
     const idNum = Number(replyToMessageId);
     if (!Number.isFinite(idNum) || idNum <= 0) return null;
     const target = messageRepo.findById(idNum);
-    if (!target || target.lead_id !== leadId || target.is_deleted) {
+    if (!target || !messageRepo.resolveSiblingLeadIds(leadId).includes(target.lead_id) || target.is_deleted) {
       return null;
     }
     if (requireWaMessageId && !target.wa_message_id) {
@@ -859,7 +859,7 @@ export function registerLeadsOrdersRoutes(apiRouter: Router, io: SocketIOServer)
 
     const lead = leadRepo.findById(leadId);
     const msg = messageRepo.findById(msgId);
-    if (!lead || !msg || msg.lead_id !== lead.id) {
+    if (!lead || !msg || !messageRepo.resolveSiblingLeadIds(lead.id).includes(msg.lead_id)) {
       res.status(404).json({ error: "Pesan tidak ditemukan" });
       return;
     }
@@ -912,7 +912,7 @@ export function registerLeadsOrdersRoutes(apiRouter: Router, io: SocketIOServer)
     const msgId = Number(req.params.msgId);
     const lead = leadRepo.findById(leadId);
     const msg = messageRepo.findById(msgId);
-    if (!lead || !msg || msg.lead_id !== lead.id) {
+    if (!lead || !msg || !messageRepo.resolveSiblingLeadIds(lead.id).includes(msg.lead_id)) {
       res.status(404).json({ error: "Pesan tidak ditemukan" });
       return;
     }
@@ -1420,7 +1420,7 @@ export function registerLeadsOrdersRoutes(apiRouter: Router, io: SocketIOServer)
 
     const lead = leadRepo.findById(leadId);
     const msg = messageRepo.findById(msgId);
-    if (!lead || !msg || msg.lead_id !== lead.id) {
+    if (!lead || !msg || !messageRepo.resolveSiblingLeadIds(lead.id).includes(msg.lead_id)) {
       res.status(404).json({ error: "Pesan tidak ditemukan" });
       return;
     }

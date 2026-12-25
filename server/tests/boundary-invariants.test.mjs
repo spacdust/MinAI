@@ -4158,4 +4158,62 @@ describe("MinAI Boundary & Invariant Test Suite (BUG-001 to BUG-056)", () => {
     assert.equal(anchors[0].wa_message_id, "ANCHOR-MSG-1");
     assert.equal(anchors[1].wa_message_id, "ANCHOR-MSG-2");
   });
+
+  it("merges sibling @lid and @s.whatsapp.net lead messages sharing the same (account_id, phone)", async () => {
+    const acc = accountRepo.create("Sibling Merge Test");
+    const otherAcc = accountRepo.create("Other Acc Isolation");
+
+    const lidLead = leadRepo.upsertFromIncoming({
+      accountId: acc.id,
+      jid: "58244185727157@lid",
+      phone: "6281286174026",
+      pushName: "Susy LID",
+    });
+    const pnLead = leadRepo.upsertFromIncoming({
+      accountId: acc.id,
+      jid: "6281286174026@s.whatsapp.net",
+      phone: "6281286174026",
+      pushName: "Susy PN",
+    });
+    const otherAccLead = leadRepo.upsertFromIncoming({
+      accountId: otherAcc.id,
+      jid: "6281286174026@s.whatsapp.net",
+      phone: "6281286174026",
+      pushName: "Susy Other Acc",
+    });
+
+    messageRepo.create({
+      accountId: acc.id,
+      leadId: pnLead.id,
+      waMessageId: "SIB-OLD-1",
+      senderType: "customer",
+      messageType: "text",
+      content: "Pesan lama dari PN",
+    });
+    messageRepo.create({
+      accountId: acc.id,
+      leadId: lidLead.id,
+      waMessageId: "SIB-NEW-2",
+      senderType: "customer",
+      messageType: "text",
+      content: "Pesan baru dari LID",
+    });
+    messageRepo.create({
+      accountId: otherAcc.id,
+      leadId: otherAccLead.id,
+      waMessageId: "SIB-OTHER-3",
+      senderType: "customer",
+      messageType: "text",
+      content: "Akun lain tidak boleh bocor",
+    });
+
+    const merged = messageRepo.listByLeadId(lidLead.id, 50);
+    assert.equal(merged.length, 2);
+    assert.deepEqual(
+      merged.map((m) => m.wa_message_id),
+      ["SIB-OLD-1", "SIB-NEW-2"]
+    );
+    const ctx = messageRepo.getRecentForContext(lidLead.id, 10);
+    assert.equal(ctx.length, 2);
+  });
 });
