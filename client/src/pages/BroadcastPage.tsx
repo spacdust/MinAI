@@ -689,7 +689,7 @@ export function BroadcastPage({ leads, waLabels }: BroadcastPageProps) {
                       <img
                         src={imageAttachment.mediaUrl}
                         alt={imageAttachment.mediaName}
-                        className="mb-1.5 max-h-48 w-full rounded-lg object-cover"
+                        className="mb-1.5 h-auto max-h-80 w-full rounded-lg bg-black/20 object-contain"
                       />
                     )}
                     <div className="px-1.5 pb-0.5">
