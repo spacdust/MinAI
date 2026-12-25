@@ -513,7 +513,9 @@ export const leadRepo = {
            SUM(CASE WHEN status NOT IN ('HISTORY_CHAT', 'WHITELIST') AND date(created_at, ?) = date('now', ?) THEN 1 ELSE 0 END) as leadsToday,
            SUM(CASE WHEN status = 'NEED_HUMAN' THEN 1 ELSE 0 END) as needHumanCount,
            SUM(CASE WHEN status = 'CRM_NEED_HUMAN' THEN 1 ELSE 0 END) as crmNeedHumanCount,
-           SUM(CASE WHEN is_paused = 1 AND status NOT IN ('HISTORY_CHAT', 'WHITELIST') THEN 1 ELSE 0 END) as pausedCount
+           SUM(CASE WHEN is_paused = 1 AND status NOT IN ('HISTORY_CHAT', 'WHITELIST') THEN 1 ELSE 0 END) as pausedCount,
+           SUM(CASE WHEN is_unread = 1 AND status NOT IN ('HISTORY_CHAT', 'WHITELIST') THEN 1 ELSE 0 END) as unreadCount,
+           SUM(CASE WHEN status = 'SCHEDULED' THEN 1 ELSE 0 END) as scheduledCount
          FROM leads
          WHERE account_id = ? AND jid NOT LIKE '%@g.us'`
       )
@@ -570,6 +572,7 @@ export const leadRepo = {
            SUM(CASE WHEN status = 'INTERESTED' THEN 1 ELSE 0 END) as interested,
            SUM(CASE WHEN status = 'CLOSING' THEN 1 ELSE 0 END) as closing,
            SUM(CASE WHEN status = 'ORDERED' THEN 1 ELSE 0 END) as ordered,
+           SUM(CASE WHEN status = 'SCHEDULED' THEN 1 ELSE 0 END) as scheduled,
            SUM(CASE WHEN status IN ('NEED_HUMAN', 'CRM_NEED_HUMAN') THEN 1 ELSE 0 END) as needHuman
          FROM leads
          WHERE account_id = ? AND jid NOT LIKE '%@g.us' AND status NOT IN ('HISTORY_CHAT', 'WHITELIST') ${leadDateAnd}`
@@ -686,6 +689,8 @@ export const leadRepo = {
       needHumanCount: Number(liveAgg.needHumanCount ?? 0),
       crmNeedHumanCount: Number(liveAgg.crmNeedHumanCount ?? 0),
       pausedCount: Number(liveAgg.pausedCount ?? 0),
+      unreadCount: Number(liveAgg.unreadCount ?? 0),
+      scheduledCount: Number(liveAgg.scheduledCount ?? 0),
       fbLeadsTotal: Number(leadAgg.fbLeadsTotal ?? 0),
       totalOrders: Number(orderAgg.totalOrders ?? 0),
       ordersToday: Number(orderTodayAgg.ordersToday ?? 0),
@@ -697,6 +702,7 @@ export const leadRepo = {
         interested: Number(funnelAgg?.interested ?? 0),
         closing: Number(funnelAgg?.closing ?? 0),
         ordered: Number(funnelAgg?.ordered ?? 0),
+        scheduled: Number(funnelAgg?.scheduled ?? 0),
         needHuman: Number(funnelAgg?.needHuman ?? 0),
       },
       pillars: {

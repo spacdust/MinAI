@@ -931,6 +931,9 @@ describe("MinAI HTTP API & Socket.IO Contract Suite", () => {
     assert.equal(bodyA.aiUsage.repliesToday, 2);
     assert.equal(bodyA.aiUsage.repliesInRange, 2);
     assert.ok(typeof bodyA.aiUsage.model === "string" && bodyA.aiUsage.model.length > 0);
+    assert.equal(typeof bodyA.unreadCount, "number");
+    assert.equal(typeof bodyA.scheduledCount, "number");
+    assert.equal(typeof bodyA.funnel?.scheduled, "number");
   });
 
   it("POST /api/leads/:id/toggle-crm-pause toggles leads.crm_paused and crm_contacts.crm_enabled", async () => {

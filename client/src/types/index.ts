@@ -77,6 +77,8 @@ export interface DashboardStats {
   needHumanCount: number;
   crmNeedHumanCount?: number;
   pausedCount: number;
+  unreadCount?: number;
+  scheduledCount?: number;
   fbLeadsTotal: number;
   totalOrders: number;
   ordersToday: number;
@@ -92,6 +94,7 @@ export interface DashboardStats {
     interested: number;
     closing: number;
     ordered: number;
+    scheduled?: number;
     needHuman: number;
   };
   pillars?: {

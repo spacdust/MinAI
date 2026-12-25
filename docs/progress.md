@@ -53,6 +53,9 @@ Dokumen ini mencatat status pengerjaan aktual dari proyek **MinAI (Admin AI)**.
 ---
 
 ## Catatan Update
+- **2026-12-26 (Upgrade Dashboard `Ringkasan` Lengkap & Selaras dengan Fitur Terbaru)**:
+  - **Backend**: Memperluas `leadRepo.getStats()` (`leadRepo.ts`, `types.ts`) agar menyertakan `unreadCount`, `scheduledCount`, dan `funnel.scheduled` (`Order Pending`).
+  - **Frontend**: Memperbarui `OverviewPage.tsx` dan `App.tsx`: menambahkan kartu **Storage VPS & Sistem** (bar disk, status Aman/Perhatian/Kritis, status Auto-Cleanup, klik buka Pengaturan), segmen **Order Pending** di Donut Chart, metrik **Belum Dibaca** & **Order Pending** di kartu KPI, filter `Belum Dibaca` & `Order Pending` + label `AI Nyala`/`AI Dijeda` + preview catatan di **Chat Masuk Terbaru**, serta klik item langsung membuka chat terkait di Kotak Masuk (`onOpenLead`).
 - **2026-12-26 (Status `Order Pending` (`SCHEDULED`) & Catatan Chat di Kotak Masuk)**:
   - **Backend**: Menambahkan status `SCHEDULED` (`Order Pending`) pada `LeadStatus` (`types.ts`), `ALLOWED_LEAD_STATUSES` (`leadsOrdersRoutes.ts`), `NON_FOLLOWUP_STATUSES` (`policyGate.ts`), serta query kandidat Follow-Up (`leadRepo.ts`) agar order terjadwal tidak diganggu Follow-Up otomatis; juga melampirkan `labels` saat `PATCH /api/leads/:id/profile` menyimpan catatan (`notes`).
   - **Frontend**: Menambahkan `SCHEDULED` (`Order Pending`) di `client/src/types/index.ts`, `client/src/utils/labels.ts`, dan `FUNNEL_STATUSES` di `InboxPage.tsx`; serta tombol **Catatan**, banner catatan kuning di atas chat, editor catatan inline, dan preview catatan di daftar chat kiri.

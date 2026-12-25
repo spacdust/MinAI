@@ -890,6 +890,11 @@ function DashboardShell() {
                   if (quickFilter) setInboxQuickFilter(quickFilter);
                   setActiveTab("inbox");
                 }}
+                onOpenLead={(leadId) => {
+                  setFocusedInboxLeadId(leadId);
+                  setActiveTab("inbox");
+                }}
+                onOpenSettings={() => setActiveTab("settings")}
                 onOpenFollowUp={() => setActiveTab("followup")}
                 onOpenCrm={() => setActiveTab("crm")}
               />

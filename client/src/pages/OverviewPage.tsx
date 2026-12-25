@@ -6,12 +6,14 @@ import {
   Bot,
   Clock,
   Flame,
+  HardDrive,
   Megaphone,
   PauseCircle,
   RefreshCw,
   Repeat,
   ShoppingBag,
   Sparkles,
+  StickyNote,
   TrendingUp,
   Users,
   Wallet,
@@ -24,7 +26,7 @@ import { CustomSelect } from "@/components/ui/custom-select";
 import { DateRangeInlineInputs, defaultCustomDateRange } from "@/components/ui/date-range-control";
 import { SegmentedControl } from "@/components/ui/segmented-control";
 import { LeadAvatar } from "@/components/LeadAvatar";
-import { api } from "@/services/api";
+import { api, type StorageOverview } from "@/services/api";
 import { LEAD_STATUS_LABELS } from "@/utils/labels";
 import type { DashboardStats, Lead, LeadStatus, MetricsDateRange, Order } from "@/types";
 
@@ -33,18 +35,27 @@ interface OverviewPageProps {
   orders: Order[];
   stats: DashboardStats | null;
   onOpenInbox: (quickFilter?: "all" | "need_human") => void;
+  onOpenLead?: (leadId: number) => void;
+  onOpenSettings?: () => void;
   onOpenFollowUp?: () => void;
   onOpenCrm?: () => void;
 }
 
 type CampaignSortMode = "leads" | "orders" | "conversion";
-type RecentLeadFilter = "all" | "need_human" | "fb_ads" | "paused";
+type RecentLeadFilter = "all" | "unread" | "need_human" | "scheduled" | "fb_ads" | "paused";
+
+function formatStorageGb(bytes: number): string {
+  if (bytes < 1024 * 1024 * 1024) return `${(bytes / (1024 * 1024)).toFixed(0)} MB`;
+  return `${(bytes / (1024 * 1024 * 1024)).toFixed(1)} GB`;
+}
 
 export function OverviewPage({
   leads,
   orders,
   stats,
   onOpenInbox,
+  onOpenLead,
+  onOpenSettings,
   onOpenFollowUp,
   onOpenCrm,
 }: OverviewPageProps) {
@@ -67,6 +78,20 @@ export function OverviewPage({
   } | null>(null);
   const [balanceLoading, setBalanceLoading] = useState(false);
   const [balanceError, setBalanceError] = useState<string | null>(null);
+  const [storageInfo, setStorageInfo] = useState<StorageOverview | null>(null);
+
+  useEffect(() => {
+    let cancelled = false;
+    void api
+      .getStorageOverview()
+      .then((res) => {
+        if (!cancelled) setStorageInfo(res);
+      })
+      .catch(() => {});
+    return () => {
+      cancelled = true;
+    };
+  }, []);
 
   const loadLlmBalance = async () => {
     setBalanceLoading(true);
@@ -186,6 +211,7 @@ export function OverviewPage({
     interested: 0,
     closing: 0,
     ordered: 0,
+    scheduled: 0,
     needHuman: 0,
   };
 
@@ -195,6 +221,7 @@ export function OverviewPage({
       { id: "ASKING", label: LEAD_STATUS_LABELS.ASKING, count: funnel.asking, hex: "#0ea5e9", dotClass: "bg-sky-500" },
       { id: "INTERESTED", label: LEAD_STATUS_LABELS.INTERESTED, count: funnel.interested, hex: "#f59e0b", dotClass: "bg-amber-500" },
       { id: "CLOSING", label: LEAD_STATUS_LABELS.CLOSING, count: funnel.closing, hex: "#8b5cf6", dotClass: "bg-violet-500" },
+      { id: "SCHEDULED", label: LEAD_STATUS_LABELS.SCHEDULED, count: funnel.scheduled ?? 0, hex: "#06b6d4", dotClass: "bg-cyan-500" },
       { id: "ORDERED", label: LEAD_STATUS_LABELS.ORDERED, count: funnel.ordered, hex: "#10b981", dotClass: "bg-emerald-500" },
       { id: "NEED_HUMAN", label: LEAD_STATUS_LABELS.NEED_HUMAN, count: funnel.needHuman, hex: "#f43f5e", dotClass: "bg-rose-500" },
     ],
@@ -209,9 +236,11 @@ export function OverviewPage({
   const recentCounts = useMemo(() => {
     return {
       all: activeLeadsPool.length,
+      unread: activeLeadsPool.filter((l) => Boolean(l.is_unread)).length,
       need_human: activeLeadsPool.filter(
         (l) => l.status === "NEED_HUMAN" || l.status === "CRM_NEED_HUMAN"
       ).length,
+      scheduled: activeLeadsPool.filter((l) => l.status === "SCHEDULED").length,
       fb_ads: activeLeadsPool.filter((l) => Boolean(l.ad_title)).length,
       paused: activeLeadsPool.filter((l) => Boolean(l.is_paused)).length,
     };
@@ -221,9 +250,11 @@ export function OverviewPage({
     return activeLeadsPool
       .filter((l) => {
         if (selectedStage && l.status !== selectedStage) return false;
+        if (recentFilter === "unread") return Boolean(l.is_unread);
         if (recentFilter === "need_human") {
           return l.status === "NEED_HUMAN" || l.status === "CRM_NEED_HUMAN";
         }
+        if (recentFilter === "scheduled") return l.status === "SCHEDULED";
         if (recentFilter === "fb_ads") return Boolean(l.ad_title);
         if (recentFilter === "paused") return Boolean(l.is_paused);
         return true;
@@ -312,7 +343,7 @@ export function OverviewPage({
               </span>
             </div>
             <p className="mt-1.5 text-xs text-muted-foreground tabular-nums">
-              Total {totalLeads} chat &bull; {prospectsCount} prospek
+              Total {totalLeads} chat &bull; {activeStats?.unreadCount ?? recentCounts.unread} belum dibaca
             </p>
           </CardContent>
         </Card>
@@ -340,6 +371,9 @@ export function OverviewPage({
             </div>
             <p className="mt-1.5 text-xs text-muted-foreground tabular-nums">
               Total {totalOrders} pesanan &bull; {confirmedOrders} selesai
+              {(activeStats?.scheduledCount ?? recentCounts.scheduled) > 0
+                ? ` • ${activeStats?.scheduledCount ?? recentCounts.scheduled} pending`
+                : ""}
             </p>
           </CardContent>
         </Card>
@@ -598,6 +632,72 @@ export function OverviewPage({
               </div>
             </CardContent>
           </Card>
+
+          {storageInfo && (
+            <Card
+              onClick={onOpenSettings}
+              className={`transition-all sm:col-span-2 lg:col-span-1 ${
+                onOpenSettings ? "cursor-pointer hover:-translate-y-0.5 hover:shadow-md" : ""
+              } ${
+                storageInfo.disk.status === "critical"
+                  ? "border-destructive/60 hover:border-destructive"
+                  : storageInfo.disk.status === "warning"
+                    ? "border-amber-500/50 hover:border-amber-500"
+                    : "hover:border-primary/40"
+              }`}
+            >
+              <CardContent className="space-y-2 pt-4">
+                <div className="flex items-center justify-between gap-2">
+                  <div className="flex items-center gap-2">
+                    <div className="rounded-lg bg-primary/10 p-2 text-primary">
+                      <HardDrive className="h-4 w-4" />
+                    </div>
+                    <div>
+                      <p className="text-sm font-semibold">Storage VPS &amp; Sistem</p>
+                      <p className="text-[11px] text-muted-foreground tabular-nums">
+                        {storageInfo.disk.supported
+                          ? `${formatStorageGb(storageInfo.disk.usedBytes)} / ${formatStorageGb(storageInfo.disk.totalBytes)} (${storageInfo.disk.usedPercent}%)`
+                          : `MinAI: ${formatStorageGb(storageInfo.minaiTotalBytes)}`}
+                        {" • "}Auto-Cleanup: {storageInfo.config.autoCleanupEnabled ? "ON" : "OFF"}
+                      </p>
+                    </div>
+                  </div>
+                  {storageInfo.disk.supported && (
+                    <Badge
+                      variant={storageInfo.disk.status === "critical" ? "destructive" : "secondary"}
+                      className={
+                        storageInfo.disk.status === "safe"
+                          ? "bg-emerald-500/15 text-emerald-500"
+                          : storageInfo.disk.status === "warning"
+                            ? "bg-amber-500/15 text-amber-500"
+                            : ""
+                      }
+                    >
+                      {storageInfo.disk.status === "critical"
+                        ? "Kritis"
+                        : storageInfo.disk.status === "warning"
+                          ? "Perhatian"
+                          : "Aman"}
+                    </Badge>
+                  )}
+                </div>
+                {storageInfo.disk.supported && (
+                  <div className="h-1.5 w-full overflow-hidden rounded-full bg-muted">
+                    <div
+                      className={`h-full rounded-full transition-all duration-500 ${
+                        storageInfo.disk.status === "critical"
+                          ? "bg-destructive"
+                          : storageInfo.disk.status === "warning"
+                            ? "bg-amber-500"
+                            : "bg-emerald-500"
+                      }`}
+                      style={{ width: `${Math.min(100, Math.max(2, storageInfo.disk.usedPercent))}%` }}
+                    />
+                  </div>
+                )}
+              </CardContent>
+            </Card>
+          )}
         </div>
       </div>
 
@@ -777,9 +877,11 @@ export function OverviewPage({
               {(
                 [
                   { id: "all", label: "Semua", count: recentCounts.all },
+                  { id: "unread", label: "Belum Dibaca", count: recentCounts.unread },
                   { id: "need_human", label: "Butuh Admin", count: recentCounts.need_human },
+                  { id: "scheduled", label: "Order Pending", count: recentCounts.scheduled },
                   { id: "fb_ads", label: "Iklan FB", count: recentCounts.fb_ads },
-                  { id: "paused", label: "Dijeda", count: recentCounts.paused },
+                  { id: "paused", label: "AI Dijeda", count: recentCounts.paused },
                 ] as const
               ).map((tab) => (
                 <button
@@ -815,7 +917,7 @@ export function OverviewPage({
                   <button
                     key={lead.id}
                     type="button"
-                    onClick={() => onOpenInbox("all")}
+                    onClick={() => (onOpenLead ? onOpenLead(lead.id) : onOpenInbox("all"))}
                     className="flex w-full items-center justify-between gap-3 rounded-lg px-2 py-2.5 text-left transition-colors hover:bg-muted/40"
                   >
                     <div className="flex min-w-0 items-center gap-3">
@@ -825,11 +927,21 @@ export function OverviewPage({
                         size="sm"
                       />
                       <div className="min-w-0">
-                        <p className="truncate text-sm font-medium">
-                          {lead.custom_name || lead.push_name || lead.phone}
+                        <p className="flex items-center gap-1.5 truncate text-sm font-medium">
+                          {Boolean(lead.is_unread) && (
+                            <span className="h-2 w-2 shrink-0 rounded-full bg-emerald-500" />
+                          )}
+                          <span className="truncate">
+                            {lead.custom_name || lead.push_name || lead.phone}
+                          </span>
                         </p>
                         <p className="truncate text-xs text-muted-foreground">
-                          {lead.ad_title ? (
+                          {lead.notes?.trim() ? (
+                            <span className="inline-flex items-center gap-1 text-amber-600 dark:text-amber-400">
+                              <StickyNote className="h-3 w-3 shrink-0" />
+                              {lead.notes.trim()}
+                            </span>
+                          ) : lead.ad_title ? (
                             <span className="inline-flex items-center gap-1">
                               <Flame className="h-3 w-3 text-amber-500" />
                               {lead.ad_title}
@@ -850,11 +962,11 @@ export function OverviewPage({
                       >
                         {lead.is_paused ? (
                           <>
-                            <PauseCircle className="h-2.5 w-2.5" /> Dijeda
+                            <PauseCircle className="h-2.5 w-2.5" /> AI Dijeda
                           </>
                         ) : (
                           <>
-                            <Bot className="h-2.5 w-2.5" /> AI
+                            <Bot className="h-2.5 w-2.5" /> AI Nyala
                           </>
                         )}
                       </Badge>
