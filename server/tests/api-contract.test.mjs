@@ -933,7 +933,7 @@ describe("MinAI HTTP API & Socket.IO Contract Suite", () => {
     assert.ok(typeof bodyA.aiUsage.model === "string" && bodyA.aiUsage.model.length > 0);
   });
 
-  it("POST /api/leads/:id/toggle-crm-pause toggles crm_enabled and returns 404 when not enrolled", async () => {
+  it("POST /api/leads/:id/toggle-crm-pause toggles leads.crm_paused and crm_contacts.crm_enabled", async () => {
     const { accountRepo, crmRepo, leadRepo } = await import("../dist/database/repositories.js");
 
     const acc = accountRepo.create("Toggle CRM Contract");
@@ -943,12 +943,15 @@ describe("MinAI HTTP API & Socket.IO Contract Suite", () => {
       phone: "628111999001",
       pushName: "Non CRM",
     });
-    const res404 = await fetch(`${baseUrl}/api/leads/${nonCrmLead.id}/toggle-crm-pause`, {
+    const resNonCrm = await fetch(`${baseUrl}/api/leads/${nonCrmLead.id}/toggle-crm-pause`, {
       method: "POST",
       headers: { "Content-Type": "application/json" },
       body: JSON.stringify({}),
     });
-    assert.equal(res404.status, 404);
+    assert.equal(resNonCrm.status, 200);
+    const bodyNonCrm = await resNonCrm.json();
+    assert.equal(bodyNonCrm.paused, true);
+    assert.equal(bodyNonCrm.lead.crm_paused, 1);
 
     const crmLead = leadRepo.upsertFromIncoming({
       accountId: acc.id,
@@ -971,6 +974,7 @@ describe("MinAI HTTP API & Socket.IO Contract Suite", () => {
     assert.equal(resPause.status, 200);
     const bodyPause = await resPause.json();
     assert.equal(bodyPause.paused, true);
+    assert.equal(bodyPause.lead.crm_paused, 1);
     assert.equal(bodyPause.contact.crm_enabled, 0);
 
     const resResume = await fetch(`${baseUrl}/api/leads/${crmLead.id}/toggle-crm-pause`, {
@@ -981,6 +985,7 @@ describe("MinAI HTTP API & Socket.IO Contract Suite", () => {
     assert.equal(resResume.status, 200);
     const bodyResume = await resResume.json();
     assert.equal(bodyResume.paused, false);
+    assert.equal(bodyResume.lead.crm_paused, 0);
     assert.equal(bodyResume.contact.crm_enabled, 1);
   });
 });

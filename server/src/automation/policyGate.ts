@@ -126,7 +126,7 @@ export function evaluateLeadPolicy(
   if (isGroup) crmLayerBlockReason = "chat_grup";
   else if (isWhitelisted) crmLayerBlockReason = "status_whitelist";
   else if (!crmContact || !isCrm) crmLayerBlockReason = "not_crm_contact";
-  else if (!crmContact.crm_enabled) crmLayerBlockReason = "crm_contact_paused";
+  else if (!crmContact.crm_enabled || Boolean(lead.crm_paused)) crmLayerBlockReason = "crm_contact_paused";
   else if (HUMAN_ESCALATED_STATUSES.has(lead.status)) crmLayerBlockReason = `status_${lead.status}`;
   const canSendCrmLayer = crmLayerBlockReason === null;
 

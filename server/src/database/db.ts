@@ -202,6 +202,7 @@ export function initDatabase(): DatabaseSync {
       contact_saved_at TEXT,
       followup_step INTEGER NOT NULL DEFAULT 0,
       followup_paused INTEGER NOT NULL DEFAULT 0,
+      crm_paused INTEGER NOT NULL DEFAULT 0,
       last_followup_at TEXT,
       is_pinned INTEGER NOT NULL DEFAULT 0,
       is_unread INTEGER NOT NULL DEFAULT 0,
@@ -357,6 +358,9 @@ export function initDatabase(): DatabaseSync {
   if (!leadCols.some((c) => c.name === "followup_paused")) {
     db.exec(`ALTER TABLE leads ADD COLUMN followup_paused INTEGER NOT NULL DEFAULT 0`);
   }
+  if (!leadCols.some((c) => c.name === "crm_paused")) {
+    db.exec(`ALTER TABLE leads ADD COLUMN crm_paused INTEGER NOT NULL DEFAULT 0`);
+  }
   if (!leadCols.some((c) => c.name === "last_followup_at")) {
     db.exec(`ALTER TABLE leads ADD COLUMN last_followup_at TEXT`);
   }
@@ -483,6 +487,7 @@ export function initDatabase(): DatabaseSync {
           contact_saved_at TEXT,
           followup_step INTEGER NOT NULL DEFAULT 0,
           followup_paused INTEGER NOT NULL DEFAULT 0,
+          crm_paused INTEGER NOT NULL DEFAULT 0,
           last_followup_at TEXT,
           is_pinned INTEGER NOT NULL DEFAULT 0,
           is_unread INTEGER NOT NULL DEFAULT 0,
@@ -494,13 +499,13 @@ export function initDatabase(): DatabaseSync {
           id, account_id, jid, phone, push_name, custom_name, avatar_url,
           address, city, email, notes, shareloc_url, ad_source, ad_title,
           status, is_paused, paused_until, contact_saved_at, followup_step,
-          followup_paused, last_followup_at, last_message_at, created_at
+          followup_paused, crm_paused, last_followup_at, last_message_at, created_at
         )
         SELECT
           id, 1, jid, phone, push_name, custom_name, avatar_url,
           address, city, email, notes, shareloc_url, ad_source, ad_title,
           status, is_paused, paused_until, contact_saved_at, followup_step,
-          followup_paused, last_followup_at, last_message_at, created_at
+          followup_paused, crm_paused, last_followup_at, last_message_at, created_at
         FROM leads;
         DROP TABLE leads;
         ALTER TABLE leads_new RENAME TO leads;

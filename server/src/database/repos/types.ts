@@ -52,6 +52,7 @@ export interface Lead {
   contact_saved_at: string | null;
   followup_step: number;
   followup_paused?: number;
+  crm_paused?: number;
   last_followup_at: string | null;
   is_pinned?: number;
   is_unread?: number;

@@ -459,6 +459,9 @@ export function InboxPage({
   };
 
   const selectedCrmContact = getCrmContactForLead(selectedLead);
+  const isSelectedCrmPaused =
+    Boolean(selectedLead?.crm_paused) ||
+    Boolean(selectedCrmContact && !selectedCrmContact.crm_enabled);
   const selectedIsCrm = isLeadInCrm(selectedLead);
   const globalAiOffForSelected = Boolean(
     selectedLead &&
@@ -2226,10 +2229,10 @@ export function InboxPage({
                             : "CRM Menunggu #1"}
                         </span>
                       )}
-                      {selectedCrmContact && !selectedCrmContact.crm_enabled && (
+                      {isSelectedCrmPaused && selectedLead.status !== "WHITELIST" && (
                         <span
                           title="CRM otomatis dijeda untuk kontak ini"
-                          className="rounded-md bg-amber-500/15 px-1.5 py-0.5 text-[10px] font-semibold text-amber-700 dark:text-amber-300"
+                          className="rounded-md bg-violet-500/15 px-1.5 py-0.5 text-[10px] font-semibold text-violet-700 dark:text-violet-300"
                         >
                           CRM dijeda
                         </span>
@@ -2483,25 +2486,25 @@ export function InboxPage({
                       </Button>
                     )}
 
-                    {!selectedLead.jid.endsWith("@g.us") && selectedCrmContact && (
+                    {!selectedLead.jid.endsWith("@g.us") && (
                       <Button
                         type="button"
-                        variant={!selectedCrmContact.crm_enabled ? "default" : "ghost"}
+                        variant={isSelectedCrmPaused ? "default" : "ghost"}
                         size="sm"
                         title={
-                          !selectedCrmContact.crm_enabled
+                          isSelectedCrmPaused
                             ? "Aktifkan kembali jadwal CRM untuk kontak ini"
                             : "Jeda jadwal CRM untuk kontak ini (AI tetap aktif)"
                         }
                         className={cn(
                           "h-7 gap-1 rounded-sm px-2 text-xs",
-                          !selectedCrmContact.crm_enabled
+                          isSelectedCrmPaused
                             ? "bg-violet-600 text-white hover:bg-violet-700"
                             : "text-foreground hover:bg-accent"
                         )}
                         onClick={() => void handleToggleCrmPause()}
                       >
-                        {!selectedCrmContact.crm_enabled ? (
+                        {isSelectedCrmPaused ? (
                           <>
                             <Play className="h-3 w-3" /> Lanjut CRM
                           </>
@@ -2635,7 +2638,7 @@ export function InboxPage({
                             {selectedLead.followup_paused ? "Aktifkan Follow-Up" : "Jeda Follow-Up"}
                           </button>
                         )}
-                        {selectedLead.status !== "WHITELIST" && selectedCrmContact && (
+                        {selectedLead.status !== "WHITELIST" && !selectedLead.jid.endsWith("@g.us") && (
                           <button
                             type="button"
                             onClick={() => {
@@ -2644,12 +2647,12 @@ export function InboxPage({
                             }}
                             className="flex w-full items-center gap-2 rounded-md px-2.5 py-1.5 text-left text-xs font-medium hover:bg-accent"
                           >
-                            {!selectedCrmContact.crm_enabled ? (
+                            {isSelectedCrmPaused ? (
                               <Play className="h-3.5 w-3.5 text-emerald-600" />
                             ) : (
                               <Pause className="h-3.5 w-3.5 text-violet-600" />
                             )}
-                            {!selectedCrmContact.crm_enabled ? "Aktifkan CRM" : "Jeda CRM"}
+                            {isSelectedCrmPaused ? "Aktifkan CRM" : "Jeda CRM"}
                           </button>
                         )}
                         <button

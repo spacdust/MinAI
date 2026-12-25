@@ -990,6 +990,13 @@ export const leadRepo = {
     return this.findById(id);
   },
 
+  setCrmPaused(id: number, paused: boolean): Lead | undefined {
+    getDb()
+      .prepare(`UPDATE leads SET crm_paused = ? WHERE id = ?`)
+      .run(paused ? 1 : 0, id);
+    return this.findById(id);
+  },
+
   setPinned(id: number, isPinned: boolean): Lead | undefined {
     getDb()
       .prepare(`UPDATE leads SET is_pinned = ? WHERE id = ?`)
