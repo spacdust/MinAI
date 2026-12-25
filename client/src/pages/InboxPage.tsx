@@ -246,6 +246,7 @@ export function InboxPage({
   const [statusFilterDropdownOpen, setStatusFilterDropdownOpen] = useState(false);
   const [labelFilterId, setLabelFilterId] = useState<string>("ALL");
   const [labelFilterDropdownOpen, setLabelFilterDropdownOpen] = useState(false);
+  const [moreFilterDropdownOpen, setMoreFilterDropdownOpen] = useState(false);
   const [serverFilteredLeads, setServerFilteredLeads] = useState<Lead[] | null>(null);
   const [visibleLeadCount, setVisibleLeadCount] = useState(60);
   const [inProgressOrderLabelsRaw, setInProgressOrderLabelsRaw] = useState("Order baru, Orderan baru");
@@ -2211,79 +2212,153 @@ export function InboxPage({
               <RefreshCw className="h-3.5 w-3.5" />
             </Button>
           </div>
-          <div className="grid grid-cols-3 gap-1">
+          <div className="grid grid-cols-2 gap-1">
             {(
               [
                 { id: "all", label: "Semua" },
                 { id: "unread", label: "Belum Dibaca" },
                 { id: "need_human", label: "Ke Admin" },
-                { id: "ai", label: "AI Nyala" },
-                { id: "paused", label: "AI Dijeda" },
                 { id: "order_in_progress", label: "Order Diproses" },
-                { id: "followup", label: "Follow-Up" },
-                { id: "crm", label: "CRM" },
-                { id: "non_fb_ads", label: "Non FB Ads" },
-                { id: "groups", label: "Grup" },
-                { id: "whitelist", label: "Whitelist" },
               ] as const
             ).map((f) => {
               const badge = tabAlertBadges[f.id] ?? { unread: 0, needHuman: 0 };
-              const unreadTabCount = badge.unread;
-              const needHumanTabCount = badge.needHuman;
+              const unreadTabCount = f.id === "unread" ? badge.unread : 0;
+              const needHumanTabCount = f.id === "need_human" ? badge.needHuman : 0;
               return (
-              <button
-                key={f.id}
-                type="button"
-                title={
-                  `${f.label}` +
-                  (unreadTabCount > 0 ? ` • ${unreadTabCount} belum dibaca` : "") +
-                  (needHumanTabCount > 0 ? ` • ${needHumanTabCount} butuh admin` : "")
-                }
-                onClick={() => {
-                  setFilter(f.id);
-                  setStatusFilter("ALL");
-                }}
-                className={cn(
-                  "inline-flex w-full items-center justify-center gap-1 whitespace-nowrap rounded-md px-1 py-1.5 text-center text-[11px] font-medium transition-colors",
-                  filter === f.id
-                    ? "bg-primary text-primary-foreground shadow-xs"
-                    : "bg-secondary/80 text-muted-foreground hover:bg-secondary hover:text-foreground"
-                )}
-              >
-                <span className="truncate">{f.label}</span>
-                {unreadTabCount > 0 && (
-                  <span
-                    className={cn(
-                      "inline-flex h-4 min-w-4 shrink-0 items-center justify-center rounded-full px-1 text-[9px] font-semibold leading-none tabular-nums",
-                      filter === f.id
-                        ? "bg-white text-emerald-700"
-                        : "bg-emerald-600 text-white"
-                    )}
-                  >
-                    {unreadTabCount}
-                  </span>
-                )}
-                {needHumanTabCount > 0 && (
-                  <span
-                    className={cn(
-                      "inline-flex h-4 min-w-4 shrink-0 items-center justify-center rounded-full bg-rose-500 px-1 text-[9px] font-semibold leading-none text-white tabular-nums",
-                      filter === f.id && "ring-1 ring-white/50"
-                    )}
-                  >
-                    {needHumanTabCount}
-                  </span>
-                )}
-              </button>
+                <button
+                  key={f.id}
+                  type="button"
+                  title={
+                    `${f.label}` +
+                    (unreadTabCount > 0 ? ` • ${unreadTabCount} belum dibaca` : "") +
+                    (needHumanTabCount > 0 ? ` • ${needHumanTabCount} butuh admin` : "")
+                  }
+                  onClick={() => {
+                    setFilter(f.id);
+                    setStatusFilter("ALL");
+                    setMoreFilterDropdownOpen(false);
+                  }}
+                  className={cn(
+                    "inline-flex w-full items-center justify-center gap-1.5 whitespace-nowrap rounded-md px-2 py-1.5 text-center text-[11px] font-medium transition-colors",
+                    filter === f.id
+                      ? "bg-primary text-primary-foreground shadow-xs"
+                      : "bg-secondary/80 text-muted-foreground hover:bg-secondary hover:text-foreground"
+                  )}
+                >
+                  <span className="truncate">{f.label}</span>
+                  {unreadTabCount > 0 && (
+                    <span
+                      className={cn(
+                        "inline-flex h-4 min-w-4 shrink-0 items-center justify-center rounded-full px-1 text-[9px] font-semibold leading-none tabular-nums",
+                        filter === f.id
+                          ? "bg-white text-emerald-700"
+                          : "bg-emerald-600 text-white"
+                      )}
+                    >
+                      {unreadTabCount}
+                    </span>
+                  )}
+                  {needHumanTabCount > 0 && (
+                    <span
+                      className={cn(
+                        "inline-flex h-4 min-w-4 shrink-0 items-center justify-center rounded-full bg-rose-500 px-1 text-[9px] font-semibold leading-none text-white tabular-nums",
+                        filter === f.id && "ring-1 ring-white/50"
+                      )}
+                    >
+                      {needHumanTabCount}
+                    </span>
+                  )}
+                </button>
               );
             })}
           </div>
-          <div className={cn("grid gap-1.5", waLabels.length > 0 ? "grid-cols-2" : "grid-cols-1")}>
+          {(() => {
+            const secondaryFilters = [
+              { id: "ai", label: "AI Nyala" },
+              { id: "paused", label: "AI Dijeda" },
+              { id: "followup", label: "Follow-Up" },
+              { id: "crm", label: "CRM" },
+              { id: "non_fb_ads", label: "Non FB Ads" },
+              { id: "groups", label: "Grup" },
+              { id: "whitelist", label: "Whitelist" },
+            ] as const;
+            const activeSecondary = secondaryFilters.find((s) => s.id === filter) ?? null;
+            const secondaryUnreadTotal =
+              (tabAlertBadges.groups?.unread ?? 0) + (tabAlertBadges.whitelist?.unread ?? 0);
+            return (
+              <div className={cn("grid gap-1", waLabels.length > 0 ? "grid-cols-3" : "grid-cols-2")}>
+                <div className="relative">
+                  <button
+                    type="button"
+                    onClick={() => {
+                      setMoreFilterDropdownOpen((v) => !v);
+                      setStatusFilterDropdownOpen(false);
+                      setLabelFilterDropdownOpen(false);
+                    }}
+                    className={cn(
+                      "flex h-8 w-full items-center justify-between gap-1 rounded-md border px-2 text-[11px] font-medium transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring",
+                      activeSecondary
+                        ? "border-primary/60 bg-primary/15 text-foreground"
+                        : "border-input bg-background text-foreground hover:bg-accent/40"
+                    )}
+                  >
+                    <span className="flex min-w-0 items-center gap-1">
+                      <span className="truncate">
+                        {activeSecondary ? activeSecondary.label : "Filter Lain"}
+                      </span>
+                      {!activeSecondary && secondaryUnreadTotal > 0 && (
+                        <span className="inline-flex h-4 min-w-4 shrink-0 items-center justify-center rounded-full bg-emerald-600 px-1 text-[9px] font-semibold leading-none text-white tabular-nums">
+                          {secondaryUnreadTotal}
+                        </span>
+                      )}
+                    </span>
+                    <ChevronDown
+                      className={cn(
+                        "h-3.5 w-3.5 shrink-0 text-muted-foreground transition-transform",
+                        moreFilterDropdownOpen && "rotate-180"
+                      )}
+                    />
+                  </button>
+                  {moreFilterDropdownOpen && (
+                    <div className="absolute left-0 top-9 z-40 w-44 rounded-lg border border-border bg-white p-1 text-xs shadow-xl dark:bg-zinc-900">
+                      {secondaryFilters.map((sf) => {
+                        const sfUnread =
+                          sf.id === "groups" || sf.id === "whitelist"
+                            ? tabAlertBadges[sf.id]?.unread ?? 0
+                            : 0;
+                        return (
+                          <button
+                            key={sf.id}
+                            type="button"
+                            onClick={() => {
+                              setFilter(sf.id);
+                              setStatusFilter("ALL");
+                              setMoreFilterDropdownOpen(false);
+                            }}
+                            className={cn(
+                              "flex w-full items-center justify-between gap-2 rounded-md px-2.5 py-1.5 text-left transition-colors hover:bg-accent",
+                              filter === sf.id && "bg-primary/15 font-semibold text-primary"
+                            )}
+                          >
+                            <span>{sf.label}</span>
+                            {sfUnread > 0 && (
+                              <span className="inline-flex h-4 min-w-4 items-center justify-center rounded-full bg-emerald-600 px-1 text-[9px] font-semibold text-white tabular-nums">
+                                {sfUnread}
+                              </span>
+                            )}
+                          </button>
+                        );
+                      })}
+                    </div>
+                  )}
+                </div>
             <div className="relative">
               <button
                 type="button"
                 onClick={() => {
                   setStatusFilterDropdownOpen((v) => !v);
                   setLabelFilterDropdownOpen(false);
+                  setMoreFilterDropdownOpen(false);
                 }}
                 className="flex h-8 w-full items-center justify-between gap-1.5 rounded-md border border-input bg-background px-2 text-xs font-medium transition-colors hover:bg-accent/40 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring"
               >
@@ -2381,6 +2456,7 @@ export function InboxPage({
                   onClick={() => {
                     setLabelFilterDropdownOpen((v) => !v);
                     setStatusFilterDropdownOpen(false);
+                    setMoreFilterDropdownOpen(false);
                   }}
                   className="flex h-8 w-full items-center justify-between gap-1.5 rounded-md border border-input bg-background px-2 text-xs font-medium transition-colors hover:bg-accent/40 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring"
                 >
@@ -2485,6 +2561,8 @@ export function InboxPage({
             );
           })()}
           </div>
+            );
+          })()}
         </div>
 
         <div
