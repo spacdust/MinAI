@@ -4,6 +4,8 @@ import {
   AlertTriangle,
   ArrowDown,
   ArrowLeft,
+  Bell,
+  BellOff,
   Bot,
   Check,
   CheckCheck,
@@ -82,6 +84,28 @@ import {
 import type { CrmContact, Lead, LeadStatus, Message, WaLabel } from "@/types";
 
 const CHAT_DRAFTS_STORAGE_KEY = "minai_chat_drafts_v1";
+const MUTED_FILTER_TABS_KEY = "minai_muted_filter_tabs_v1";
+
+function loadMutedFilterTabs(): Set<string> {
+  if (typeof window === "undefined") return new Set(["groups"]);
+  try {
+    const raw = window.localStorage.getItem(MUTED_FILTER_TABS_KEY);
+    if (!raw) return new Set(["groups"]);
+    const parsed = JSON.parse(raw) as unknown;
+    return Array.isArray(parsed) ? new Set(parsed.map(String)) : new Set(["groups"]);
+  } catch {
+    return new Set(["groups"]);
+  }
+}
+
+function persistMutedFilterTabs(next: Set<string>): void {
+  if (typeof window === "undefined") return;
+  try {
+    window.localStorage.setItem(MUTED_FILTER_TABS_KEY, JSON.stringify(Array.from(next)));
+  } catch {
+    // ignore storage errors
+  }
+}
 
 function loadChatDrafts(): Record<string, string> {
   if (typeof window === "undefined") return {};
@@ -247,6 +271,35 @@ export function InboxPage({
   const [labelFilterId, setLabelFilterId] = useState<string>("ALL");
   const [labelFilterDropdownOpen, setLabelFilterDropdownOpen] = useState(false);
   const [moreFilterDropdownOpen, setMoreFilterDropdownOpen] = useState(false);
+  const [mutedFilterTabs, setMutedFilterTabs] = useState<Set<string>>(() => loadMutedFilterTabs());
+  const [tabContextMenu, setTabContextMenu] = useState<{
+    tabId: InboxFilter;
+    label: string;
+    x: number;
+    y: number;
+  } | null>(null);
+
+  useEffect(() => {
+    if (!tabContextMenu) return;
+    const close = () => setTabContextMenu(null);
+    window.addEventListener("click", close);
+    window.addEventListener("scroll", close, true);
+    return () => {
+      window.removeEventListener("click", close);
+      window.removeEventListener("scroll", close, true);
+    };
+  }, [tabContextMenu]);
+
+  const toggleMuteFilterTab = (tabId: InboxFilter) => {
+    setMutedFilterTabs((prev) => {
+      const next = new Set(prev);
+      if (next.has(tabId)) next.delete(tabId);
+      else next.add(tabId);
+      persistMutedFilterTabs(next);
+      return next;
+    });
+    setTabContextMenu(null);
+  };
   const [serverFilteredLeads, setServerFilteredLeads] = useState<Lead[] | null>(null);
   const [visibleLeadCount, setVisibleLeadCount] = useState(60);
   const [inProgressOrderLabelsRaw, setInProgressOrderLabelsRaw] = useState("Order baru, Orderan baru");
@@ -2222,17 +2275,24 @@ export function InboxPage({
               ] as const
             ).map((f) => {
               const badge = tabAlertBadges[f.id] ?? { unread: 0, needHuman: 0 };
-              const unreadTabCount = f.id === "unread" ? badge.unread : 0;
-              const needHumanTabCount = f.id === "need_human" ? badge.needHuman : 0;
+              const isMuted = mutedFilterTabs.has(f.id);
+              const unreadTabCount = !isMuted && f.id === "unread" ? badge.unread : 0;
+              const needHumanTabCount = !isMuted && f.id === "need_human" ? badge.needHuman : 0;
               return (
                 <button
                   key={f.id}
                   type="button"
                   title={
                     `${f.label}` +
+                    (isMuted ? " (Notif dimatikan • klik kanan untuk ubah)" : " (Klik kanan untuk atur notif)") +
                     (unreadTabCount > 0 ? ` • ${unreadTabCount} belum dibaca` : "") +
                     (needHumanTabCount > 0 ? ` • ${needHumanTabCount} butuh admin` : "")
                   }
+                  onContextMenu={(e) => {
+                    e.preventDefault();
+                    e.stopPropagation();
+                    setTabContextMenu({ tabId: f.id, label: f.label, x: e.clientX, y: e.clientY });
+                  }}
                   onClick={() => {
                     setFilter(f.id);
                     setStatusFilter("ALL");
@@ -2246,6 +2306,7 @@ export function InboxPage({
                   )}
                 >
                   <span className="truncate">{f.label}</span>
+                  {isMuted && <BellOff className="h-3 w-3 shrink-0 opacity-60" />}
                   {unreadTabCount > 0 && (
                     <span
                       className={cn(
@@ -2284,7 +2345,8 @@ export function InboxPage({
             ] as const;
             const activeSecondary = secondaryFilters.find((s) => s.id === filter) ?? null;
             const secondaryUnreadTotal =
-              (tabAlertBadges.groups?.unread ?? 0) + (tabAlertBadges.whitelist?.unread ?? 0);
+              (!mutedFilterTabs.has("groups") ? tabAlertBadges.groups?.unread ?? 0 : 0) +
+              (!mutedFilterTabs.has("whitelist") ? tabAlertBadges.whitelist?.unread ?? 0 : 0);
             return (
               <div className={cn("grid gap-1", waLabels.length > 0 ? "grid-cols-3" : "grid-cols-2")}>
                 <div className="relative">
@@ -2322,14 +2384,26 @@ export function InboxPage({
                   {moreFilterDropdownOpen && (
                     <div className="absolute left-0 top-9 z-40 w-44 rounded-lg border border-border bg-white p-1 text-xs shadow-xl dark:bg-zinc-900">
                       {secondaryFilters.map((sf) => {
+                        const sfMuted = mutedFilterTabs.has(sf.id);
                         const sfUnread =
-                          sf.id === "groups" || sf.id === "whitelist"
+                          !sfMuted && (sf.id === "groups" || sf.id === "whitelist")
                             ? tabAlertBadges[sf.id]?.unread ?? 0
                             : 0;
                         return (
                           <button
                             key={sf.id}
                             type="button"
+                            title={sfMuted ? "Notif dimatikan • klik kanan untuk nyalakan" : "Klik kanan untuk matikan notif"}
+                            onContextMenu={(e) => {
+                              e.preventDefault();
+                              e.stopPropagation();
+                              setTabContextMenu({
+                                tabId: sf.id,
+                                label: sf.label,
+                                x: e.clientX,
+                                y: e.clientY,
+                              });
+                            }}
                             onClick={() => {
                               setFilter(sf.id);
                               setStatusFilter("ALL");
@@ -2340,7 +2414,10 @@ export function InboxPage({
                               filter === sf.id && "bg-primary/15 font-semibold text-primary"
                             )}
                           >
-                            <span>{sf.label}</span>
+                            <span className="flex items-center gap-1.5">
+                              <span>{sf.label}</span>
+                              {sfMuted && <BellOff className="h-3 w-3 opacity-55" />}
+                            </span>
                             {sfUnread > 0 && (
                               <span className="inline-flex h-4 min-w-4 items-center justify-center rounded-full bg-emerald-600 px-1 text-[9px] font-semibold text-white tabular-nums">
                                 {sfUnread}
@@ -4432,6 +4509,35 @@ export function InboxPage({
         onCancel={() => setForwardModalOpen(false)}
         onConfirm={handleForwardSelectedMessages}
       />
+
+      {tabContextMenu &&
+        typeof document !== "undefined" &&
+        createPortal(
+          <div
+            onClick={(e) => e.stopPropagation()}
+            style={{ left: tabContextMenu.x, top: tabContextMenu.y }}
+            className="fixed z-50 w-56 rounded-xl border border-border bg-white p-1 text-xs text-foreground shadow-2xl dark:bg-zinc-900"
+          >
+            <button
+              type="button"
+              onClick={() => toggleMuteFilterTab(tabContextMenu.tabId)}
+              className="flex w-full items-center gap-2 rounded-lg px-2.5 py-2 text-left hover:bg-accent"
+            >
+              {mutedFilterTabs.has(tabContextMenu.tabId) ? (
+                <>
+                  <Bell className="h-3.5 w-3.5 text-emerald-500" />
+                  <span>Nyalakan Notif &ldquo;{tabContextMenu.label}&rdquo;</span>
+                </>
+              ) : (
+                <>
+                  <BellOff className="h-3.5 w-3.5 text-muted-foreground" />
+                  <span>Matikan Notif &ldquo;{tabContextMenu.label}&rdquo;</span>
+                </>
+              )}
+            </button>
+          </div>,
+          document.body
+        )}
 
       <ForwardCourierGroupModal
         open={Boolean(confirmForward)}
