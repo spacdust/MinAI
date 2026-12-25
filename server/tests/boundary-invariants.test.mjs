@@ -4216,4 +4216,42 @@ describe("MinAI Boundary & Invariant Test Suite (BUG-001 to BUG-056)", () => {
     const ctx = messageRepo.getRecentForContext(lidLead.id, 10);
     assert.equal(ctx.length, 2);
   });
+
+  it("preserves followup_step on admin & customer replies when followup_reset_on_customer_reply is false ([BUG-083])", async () => {
+    const acc = accountRepo.create("FU Preserve On Admin Reply");
+    settingsRepo.set("followup_reset_on_customer_reply", "false", acc.id);
+    const lead = leadRepo.upsertFromIncoming({
+      accountId: acc.id,
+      jid: "628111555666@s.whatsapp.net",
+      phone: "628111555666",
+      pushName: "Theresia Test",
+    });
+
+    leadRepo.markFollowUpSent(lead.id, 1);
+    assert.equal(leadRepo.findById(lead.id)?.followup_step, 1);
+
+    messageRepo.create({
+      accountId: acc.id,
+      leadId: lead.id,
+      waMessageId: "FU-CUST-1",
+      senderType: "customer",
+      messageType: "text",
+      content: "Hari ini bs???",
+    });
+    assert.equal(leadRepo.findById(lead.id)?.followup_step, 1);
+
+    messageRepo.create({
+      accountId: acc.id,
+      leadId: lead.id,
+      waMessageId: "FU-ADM-1",
+      senderType: "admin",
+      messageType: "text",
+      content: "Bisa kak",
+    });
+    assert.equal(
+      leadRepo.findById(lead.id)?.followup_step,
+      1,
+      "Admin reply must NOT reset followup_step to 0 when followup_reset_on_customer_reply is false"
+    );
+  });
 });

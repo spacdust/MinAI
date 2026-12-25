@@ -25,6 +25,15 @@ Setiap bug yang sudah diperbaiki wajib dicatat menggunakan format berikut:
 
 ## Daftar Bug Teratasi
 
+### [BUG-083] Balasan Admin Mereset `followup_step` ke `0` Meskipun `followup_reset_on_customer_reply` OFF
+- **Tanggal Ditemukan / Diperbaiki**: 2026-12-25
+- **Komponen**: `server/src/database/repos/messageRepo.ts`
+- **Tingkat Keparahan**: High
+- **Gejala (Symptom)**: Saat opsi **Reset Tahap Saat Dibalas** (`followup_reset_on_customer_reply`) dimatikan (`false`), Follow-Up tetap ter-reset kembali ke `FU #1` setelah pelanggan membalas dan admin ikut membalas chat.
+- **Akar Masalah (Root Cause)**: Pada `messageRepo.create()`, kondisi `shouldResetFollowUp` menulis `input.senderType !== "customer" || settingsRepo.get("followup_reset_on_customer_reply", accountId) !== "false"`, sehingga setiap pesan `admin` selalu mereset `followup_step = 0` dan `last_followup_at = NULL` tanpa melihat toggle reset.
+- **Perbaikan (Fix)**: Menghapus kondisi `input.senderType !== "customer" ||` di `server/src/database/repos/messageRepo.ts` agar baik balasan `customer` maupun `admin` tidak mereset `followup_step` saat `followup_reset_on_customer_reply` bernilai `"false"`.
+- **Status**: Resolved / Verified
+
 ### [BUG-082] Kontak WHITELIST di Luar Top 400 Chat Terbaru Tidak Muncul di Filter Whitelist Kotak Masuk
 - **Tanggal Ditemukan / Diperbaiki**: 2026-12-24
 - **Komponen**: `client/src/pages/InboxPage.tsx`

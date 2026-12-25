@@ -49,7 +49,6 @@ export const messageRepo = {
 
     if (input.senderType !== "bot") {
       const shouldResetFollowUp =
-        input.senderType !== "customer" ||
         settingsRepo.get("followup_reset_on_customer_reply", accountId) !== "false";
 
       if (shouldResetFollowUp) {
