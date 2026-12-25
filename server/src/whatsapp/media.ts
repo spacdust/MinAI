@@ -8,6 +8,7 @@ import {
   type WASocket,
 } from "@whiskeysockets/baileys";
 import { env } from "../config/env.js";
+import { settingsRepo } from "../database/repositories.js";
 import { logger } from "../utils/logger.js";
 
 const MIME_EXT_MAP: Record<string, string> = {
@@ -121,6 +122,32 @@ export async function saveIncomingMedia(
   mimeType?: string | null,
   originalName?: string | null
 ): Promise<string | null> {
+  let maxIncomingBytes = 0;
+  try {
+    const maxMb = Number(settingsRepo.get("storage_max_incoming_media_mb", 1) ?? 0) || 0;
+    if (maxMb > 0) {
+      maxIncomingBytes = maxMb * 1024 * 1024;
+      const m = msg.message;
+      const declaredLen = Number(
+        m?.videoMessage?.fileLength ??
+          m?.documentMessage?.fileLength ??
+          m?.audioMessage?.fileLength ??
+          m?.imageMessage?.fileLength ??
+          m?.stickerMessage?.fileLength ??
+          0
+      );
+      if (declaredLen > maxIncomingBytes) {
+        logger.info(
+          { msgId: msg.key.id, declaredLen, maxIncomingBytes },
+          "Skipped downloading incoming media exceeding storage limit"
+        );
+        return null;
+      }
+    }
+  } catch {
+    // ignore if settings unavailable
+  }
+
   let buffer: Buffer | null = null;
   let primaryErrMsg: string | null = null;
   let primaryCause: string | null = null;
@@ -186,6 +213,14 @@ export async function saveIncomingMedia(
     } catch {
       // ignore debug write failure
     }
+    return null;
+  }
+
+  if (maxIncomingBytes > 0 && buffer.length > maxIncomingBytes) {
+    logger.info(
+      { msgId: msg.key.id, sizeBytes: buffer.length, maxIncomingBytes },
+      "Skipped saving incoming media exceeding storage limit"
+    );
     return null;
   }
 

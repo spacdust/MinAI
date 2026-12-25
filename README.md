@@ -45,7 +45,8 @@
 - Direktori **Data Pelanggan** menyimpan profil lengkap (nama, nomor WA, alamat, kota, email, link Sharelok Google Maps, catatan, riwayat order, label WA, status simpan kontak), mendukung **ubah Tahap/Status & pasang/lepas Label WA secara satuan maupun massal (checkbox)**, simpan kontak ke buku alamat WA, serta ekspor CSV/JSON lengkap beserta riwayat chat dan file `.vcf`.
 - Opsi **Sinkronisasi Kontak & Riwayat Chat Penuh** saat scan QR menarik kontak (termasuk status tersimpan dari HP) dan chat pra-bot dengan status **Arsip Chat** (`HISTORY_CHAT`) serta mode AI dijeda otomatis agar bot tidak membalas chat lama.
 
-### 8. Backup & Pemulihan Data
+### 8. Backup, Pemulihan Data, & Manajemen Storage VPS
+- **Manajemen Storage VPS** di tab **Pengaturan → Backup & Data** untuk memantau kapasitas disk server (`fs.statfsSync`), rincian SQLite + WAL, Media Chat vs Media Terproteksi (produk/FU/CRM tidak ikut terhapus), Log Aktivitas, dan file temp; lengkap dengan **Simulasi (Dry-Run)** pembersihan media berdasarkan umur/tipe/orphan, **Optimasi DB (`VACUUM`)**, **Auto-Cleanup Terjadwal** (tiap 6 jam + pembersihan darurat saat disk melewati ambang batas %), serta **Batas Ukuran Auto-Download Media Masuk (MB)**.
 - **Backup Config JSON** per akun untuk menyimpan pengaturan dan knowledge base.
 - **Backup & Restore Produk** khusus katalog produk (`.json` / `.md`) langsung di halaman **Produk & Harga** maupun **Katalog Khusus CRM**.
 - **Download Backup ZIP Lengkap** yang berisi snapshot database SQLite, seluruh folder knowledge semua akun, dan media.

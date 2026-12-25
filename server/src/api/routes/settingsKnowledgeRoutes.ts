@@ -21,6 +21,14 @@ import {
   requestGracefulUpdateRestart,
 } from "../../utils/autoUpdater.js";
 import { logActivity, maskSensitiveValue, queryActivityLogs } from "../../utils/activityLogger.js";
+import {
+  cleanupChatMedia,
+  cleanupOldLogs,
+  cleanupTempFiles,
+  getStorageOverview,
+  optimizeDatabase,
+  type MediaCategory,
+} from "../../utils/storageManager.js";
 import { saveOutgoingMediaBuffer } from "../../whatsapp/media.js";
 import { parseAccountId, uploadBackupChunk, uploadBackupZip, uploadFullBackupZip, uploadImage } from "./helpers.js";
 
@@ -119,6 +127,125 @@ export function registerSettingsKnowledgeRoutes(apiRouter: Router, io: SocketIOS
 
   apiRouter.get("/backup/info", (_req, res) => {
     res.json(getBackupInfo());
+  });
+
+  apiRouter.get("/storage/overview", (_req, res) => {
+    try {
+      res.json(getStorageOverview());
+    } catch (err) {
+      res.status(500).json({
+        error: err instanceof Error ? err.message : "Gagal memuat informasi storage",
+      });
+    }
+  });
+
+  apiRouter.post("/storage/cleanup-media", (req, res) => {
+    const body = (req.body ?? {}) as {
+      mode?: "older_than_days" | "orphans_only" | "all_chat_media" | "specific_files";
+      days?: number;
+      types?: MediaCategory[];
+      fileNames?: string[];
+      dryRun?: boolean;
+    };
+    const allowedModes = new Set([
+      "older_than_days",
+      "orphans_only",
+      "all_chat_media",
+      "specific_files",
+    ]);
+    if (!body.mode || !allowedModes.has(body.mode)) {
+      res.status(400).json({ error: "Mode pembersihan media tidak valid" });
+      return;
+    }
+    try {
+      const result = cleanupChatMedia({
+        mode: body.mode,
+        days: body.days,
+        types: Array.isArray(body.types) ? body.types : undefined,
+        fileNames: Array.isArray(body.fileNames) ? body.fileNames : undefined,
+        dryRun: Boolean(body.dryRun),
+      });
+      res.json(result);
+    } catch (err) {
+      res.status(500).json({
+        error: err instanceof Error ? err.message : "Gagal membersihkan media",
+      });
+    }
+  });
+
+  apiRouter.post("/storage/cleanup-logs", (req, res) => {
+    const body = (req.body ?? {}) as { olderThanDays?: number; dryRun?: boolean };
+    const olderThanDays = Math.max(0, Math.floor(Number(body.olderThanDays ?? 14)));
+    try {
+      res.json(cleanupOldLogs({ olderThanDays, dryRun: Boolean(body.dryRun) }));
+    } catch (err) {
+      res.status(500).json({
+        error: err instanceof Error ? err.message : "Gagal membersihkan log lama",
+      });
+    }
+  });
+
+  apiRouter.post("/storage/cleanup-temp", (req, res) => {
+    const body = (req.body ?? {}) as { dryRun?: boolean };
+    try {
+      res.json(cleanupTempFiles({ dryRun: Boolean(body.dryRun) }));
+    } catch (err) {
+      res.status(500).json({
+        error: err instanceof Error ? err.message : "Gagal membersihkan file temp",
+      });
+    }
+  });
+
+  apiRouter.post("/storage/optimize-db", (_req, res) => {
+    try {
+      const result = optimizeDatabase();
+      res.json({ ok: true, ...result });
+    } catch (err) {
+      res.status(500).json({
+        error: err instanceof Error ? err.message : "Gagal mengoptimasi database",
+      });
+    }
+  });
+
+  apiRouter.put("/storage/config", (req, res) => {
+    const body = (req.body ?? {}) as {
+      autoCleanupEnabled?: boolean;
+      mediaRetentionDays?: number;
+      logsRetentionDays?: number;
+      emergencyThresholdPercent?: number;
+      maxIncomingMediaMb?: number;
+    };
+    const updates: Record<string, string> = {};
+    if (typeof body.autoCleanupEnabled === "boolean") {
+      updates.storage_auto_cleanup_enabled = String(body.autoCleanupEnabled);
+    }
+    if (body.mediaRetentionDays !== undefined) {
+      const val = Math.min(3650, Math.max(1, Math.floor(Number(body.mediaRetentionDays) || 30)));
+      updates.storage_media_retention_days = String(val);
+    }
+    if (body.logsRetentionDays !== undefined) {
+      const val = Math.min(3650, Math.max(1, Math.floor(Number(body.logsRetentionDays) || 14)));
+      updates.storage_logs_retention_days = String(val);
+    }
+    if (body.emergencyThresholdPercent !== undefined) {
+      const val = Math.min(99, Math.max(50, Math.floor(Number(body.emergencyThresholdPercent) || 85)));
+      updates.storage_emergency_threshold_percent = String(val);
+    }
+    if (body.maxIncomingMediaMb !== undefined) {
+      const val = Math.min(500, Math.max(0, Math.floor(Number(body.maxIncomingMediaMb) || 0)));
+      updates.storage_max_incoming_media_mb = String(val);
+    }
+    for (const [key, value] of Object.entries(updates)) {
+      settingsRepo.set(key, value, 1);
+    }
+    logActivity({
+      accountId: 1,
+      actor: "admin",
+      category: "settings",
+      action: "update_storage_config",
+      summary: "Admin memperbarui pengaturan manajemen storage VPS",
+    });
+    res.json({ ok: true, overview: getStorageOverview() });
   });
 
   apiRouter.get("/system/update-status", async (req, res) => {

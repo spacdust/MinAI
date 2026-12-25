@@ -25,6 +25,75 @@ export interface SettingsResponse {
   };
 }
 
+export type StorageMediaCategory = "image" | "video" | "audio" | "document" | "other";
+
+export interface StorageOverview {
+  disk: {
+    supported: boolean;
+    totalBytes: number;
+    usedBytes: number;
+    freeBytes: number;
+    usedPercent: number;
+    status: "safe" | "warning" | "critical";
+  };
+  database: {
+    dbBytes: number;
+    walBytes: number;
+    shmBytes: number;
+    totalBytes: number;
+    freelistBytes: number;
+    messagesCount: number;
+    leadsCount: number;
+    ordersCount: number;
+  };
+  media: {
+    totalCount: number;
+    totalBytes: number;
+    protectedCount: number;
+    protectedBytes: number;
+    chatCount: number;
+    chatBytes: number;
+    orphanCount: number;
+    orphanBytes: number;
+    byAge: {
+      gt7dCount: number;
+      gt7dBytes: number;
+      gt30dCount: number;
+      gt30dBytes: number;
+      gt90dCount: number;
+      gt90dBytes: number;
+    };
+    byType: Record<StorageMediaCategory, { count: number; bytes: number }>;
+    largestFiles: Array<{
+      fileName: string;
+      sizeBytes: number;
+      ageDays: number;
+      category: StorageMediaCategory;
+      protected: boolean;
+      referencedInChat: boolean;
+    }>;
+  };
+  logs: { fileCount: number; totalBytes: number };
+  knowledge: { fileCount: number; totalBytes: number };
+  temp: { fileCount: number; totalBytes: number };
+  minaiTotalBytes: number;
+  config: {
+    autoCleanupEnabled: boolean;
+    mediaRetentionDays: number;
+    logsRetentionDays: number;
+    emergencyThresholdPercent: number;
+    maxIncomingMediaMb: number;
+  };
+}
+
+export interface StorageCleanupResult {
+  dryRun: boolean;
+  deletedCount: number;
+  freedBytes: number;
+  skippedProtectedCount?: number;
+  sampleFiles?: string[];
+}
+
 const settingsCache = new Map<number, SettingsResponse>();
 const settingsInFlight = new Map<number, Promise<SettingsResponse>>();
 const labelsCache = new Map<number, { labels: WaLabel[] }>();
@@ -695,6 +764,45 @@ export const api = {
       mediaCount: number;
       mediaSizeBytes: number;
     }>("/api/backup/info"),
+  getStorageOverview: () =>
+    requestJson<StorageOverview>("/api/storage/overview"),
+  cleanupStorageMedia: (payload: {
+    mode: "older_than_days" | "orphans_only" | "all_chat_media" | "specific_files";
+    days?: number;
+    types?: Array<"image" | "video" | "audio" | "document" | "other">;
+    fileNames?: string[];
+    dryRun?: boolean;
+  }) =>
+    requestJson<StorageCleanupResult>("/api/storage/cleanup-media", {
+      method: "POST",
+      body: JSON.stringify(payload),
+    }),
+  cleanupStorageLogs: (payload: { olderThanDays: number; dryRun?: boolean }) =>
+    requestJson<StorageCleanupResult>("/api/storage/cleanup-logs", {
+      method: "POST",
+      body: JSON.stringify(payload),
+    }),
+  cleanupStorageTemp: (payload: { dryRun?: boolean } = {}) =>
+    requestJson<StorageCleanupResult>("/api/storage/cleanup-temp", {
+      method: "POST",
+      body: JSON.stringify(payload),
+    }),
+  optimizeStorageDb: () =>
+    requestJson<{ ok: boolean; beforeBytes: number; afterBytes: number; savedBytes: number }>(
+      "/api/storage/optimize-db",
+      { method: "POST" }
+    ),
+  updateStorageConfig: (payload: {
+    autoCleanupEnabled?: boolean;
+    mediaRetentionDays?: number;
+    logsRetentionDays?: number;
+    emergencyThresholdPercent?: number;
+    maxIncomingMediaMb?: number;
+  }) =>
+    requestJson<{ ok: boolean; overview: StorageOverview }>("/api/storage/config", {
+      method: "PUT",
+      body: JSON.stringify(payload),
+    }),
 
   // CRM Pelanggan & Metrik
   getCrmMetrics: (

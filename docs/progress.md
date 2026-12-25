@@ -53,6 +53,9 @@ Dokumen ini mencatat status pengerjaan aktual dari proyek **MinAI (Admin AI)**.
 ---
 
 ## Catatan Update
+- **2026-12-25 (Manajemen Storage VPS Canggih & Penjaga Disk 25 GB)**:
+  - **Backend**: Menambahkan `server/src/utils/storageManager.ts` (`getStorageOverview()`, `cleanupChatMedia()` dengan proteksi otomatis foto Knowledge/Follow-Up/CRM/Quick Replies di semua akun serta pembersihan `messages.media_url`, `cleanupOldLogs()`, `cleanupTempFiles()`, `optimizeDatabase()` via `VACUUM` + `wal_checkpoint(TRUNCATE)`, dan `startStorageScheduler()` tiap 6 jam termasuk pembersihan darurat saat disk mencapai ambang batas %), endpoint `/api/storage/*` di `settingsKnowledgeRoutes.ts`, serta guard batas ukuran auto-download media masuk (`storage_max_incoming_media_mb`) di `media.ts`.
+  - **Frontend**: Menambahkan `SettingsStoragePanel.tsx` di tab **Pengaturan → Backup & Data** (`SettingsBackupTab.tsx`) beserta tipe & helper di `client/src/services/api.ts` (bar kapasitas disk VPS, 4 kartu rincian, simulasi *dry-run* pembersihan media, daftar 12 file terbesar, tombol optimasi DB/log/temp, dan panel konfigurasi Auto-Cleanup).
 - **2026-12-25 (Auto-Cleanup Stale `.git/*.lock` Saat Cek Update GitHub)**: Memperbarui `checkRemoteUpdate()` di `server/src/utils/autoUpdater.ts` agar otomatis menghapus file `.lock` usang (&gt;60 detik, misalnya sisa mati lampu saat `git fetch`) dan mengulang `git fetch --quiet` sekali.
 - **2026-12-25 (Dukungan Backup & Restore > 1 GB — Streaming ZIP Writer + Chunked Upload 5 MB)**:
   - **Backend**: Menambahkan `createBackupZipFile()` (`backup.ts`) yang menulis arsip ZIP langsung ke file temp via `fs.writeSync` dan men-stream-nya di `GET /api/backup/download` via `fs.createReadStream()` (RAM server ~25 MB meski file >1 GB, batas ZIP standar 4 GB); menambahkan endpoint `POST /api/backup/restore-full/chunk` & `POST /api/backup/restore-full/commit` (`settingsKnowledgeRoutes.ts`, `helpers.ts`).

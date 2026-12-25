@@ -13,6 +13,7 @@ import { processCustomerMessage } from "./llm/deepseek.js";
 import { flushActivityLogs } from "./utils/activityLogger.js";
 import { startAutoUpdateLoop } from "./utils/autoUpdater.js";
 import { logger } from "./utils/logger.js";
+import { startStorageScheduler } from "./utils/storageManager.js";
 import {
   closeAllWaSocketsForShutdown,
   getAllWaStates,
@@ -121,6 +122,7 @@ server.listen(env.port, () => {
   startWaLabelSyncLoop();
   startFollowUpScheduler(io);
   startCrmScheduler(io);
+  startStorageScheduler();
   startAutoUpdateLoop((exitCode) => gracefulShutdown("auto-update", exitCode));
 });
 

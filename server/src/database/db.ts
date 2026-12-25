@@ -11,6 +11,11 @@ export const GLOBAL_SETTING_KEYS = new Set([
   "llm_api_key",
   "llm_base_url",
   "llm_model",
+  "storage_auto_cleanup_enabled",
+  "storage_media_retention_days",
+  "storage_logs_retention_days",
+  "storage_emergency_threshold_percent",
+  "storage_max_incoming_media_mb",
 ]);
 
 export const DEFAULT_ACCOUNT_SETTINGS: Record<string, string> = {
@@ -142,6 +147,11 @@ export const DEFAULT_ACCOUNT_SETTINGS: Record<string, string> = {
       message: "Halo Kak {nama}, kangen order produk kami? Hari ini ready kirim & ada promo menarik untuk pelanggan setia ya Kak 🚚✨",
     },
   ]),
+  storage_auto_cleanup_enabled: "false",
+  storage_media_retention_days: "30",
+  storage_logs_retention_days: "14",
+  storage_emergency_threshold_percent: "85",
+  storage_max_incoming_media_mb: "0",
 };
 
 export function getDbFilePath(): string {

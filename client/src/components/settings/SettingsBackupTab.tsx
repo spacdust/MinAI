@@ -6,6 +6,7 @@ import { Card, CardContent, CardHeader, CardTitle } from "@/components/ui/card";
 import { Switch } from "@/components/ui/switch";
 import { useToast } from "@/components/ui/toast";
 import { api, getActiveAccountId } from "@/services/api";
+import { SettingsStoragePanel } from "./SettingsStoragePanel";
 
 export interface BackupInfo {
   dbSizeBytes: number;
@@ -48,6 +49,11 @@ export function SettingsBackupTab({
 
   return (
     <>
+          <SettingsStoragePanel
+            onStorageChanged={() => {
+              void api.getBackupInfo().then(setBackupInfo).catch(() => {});
+            }}
+          />
           <div className="grid max-w-5xl gap-6 lg:grid-cols-2">
             <Card>
               <CardHeader className="flex flex-row items-start gap-2.5">

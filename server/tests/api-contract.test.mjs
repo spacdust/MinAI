@@ -1052,4 +1052,54 @@ describe("MinAI HTTP API & Socket.IO Contract Suite", () => {
     assert.equal(bodyCommit.ok, true);
     assert.ok(bodyCommit.dbSizeBytes > 0);
   });
+
+  it("GET /api/storage/overview, cleanup endpoints, optimize-db, and PUT /api/storage/config", async () => {
+    const resOverview = await fetch(`${baseUrl}/api/storage/overview`);
+    assert.equal(resOverview.status, 200);
+    const overview = await resOverview.json();
+    assert.equal(typeof overview.disk?.supported, "boolean");
+    assert.equal(typeof overview.database?.totalBytes, "number");
+    assert.equal(typeof overview.media?.protectedCount, "number");
+
+    const resInvalid = await fetch(`${baseUrl}/api/storage/cleanup-media`, {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ mode: "invalid_mode" }),
+    });
+    assert.equal(resInvalid.status, 400);
+
+    const resDry = await fetch(`${baseUrl}/api/storage/cleanup-media`, {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ mode: "older_than_days", days: 30, dryRun: true }),
+    });
+    assert.equal(resDry.status, 200);
+    const dryBody = await resDry.json();
+    assert.equal(dryBody.dryRun, true);
+
+    const resOpt = await fetch(`${baseUrl}/api/storage/optimize-db`, { method: "POST" });
+    assert.equal(resOpt.status, 200);
+    const optBody = await resOpt.json();
+    assert.equal(optBody.ok, true);
+
+    const resCfg = await fetch(`${baseUrl}/api/storage/config`, {
+      method: "PUT",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({
+        autoCleanupEnabled: true,
+        mediaRetentionDays: 21,
+        logsRetentionDays: 7,
+        emergencyThresholdPercent: 80,
+        maxIncomingMediaMb: 15,
+      }),
+    });
+    assert.equal(resCfg.status, 200);
+    const cfgBody = await resCfg.json();
+    assert.equal(cfgBody.ok, true);
+    assert.equal(cfgBody.overview.config.autoCleanupEnabled, true);
+    assert.equal(cfgBody.overview.config.mediaRetentionDays, 21);
+    assert.equal(cfgBody.overview.config.logsRetentionDays, 7);
+    assert.equal(cfgBody.overview.config.emergencyThresholdPercent, 80);
+    assert.equal(cfgBody.overview.config.maxIncomingMediaMb, 15);
+  });
 });

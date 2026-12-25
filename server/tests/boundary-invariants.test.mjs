@@ -4326,4 +4326,64 @@ describe("MinAI Boundary & Invariant Test Suite (BUG-001 to BUG-056)", () => {
     assert.equal(statsAfterDone.totalOrders, 1);
     assert.equal(statsAfterDone.confirmedOrders, 1);
   });
+
+  it("storageManager protects FU/CRM/Knowledge media while cleaning chat media & clearing media_url", async () => {
+    const { cleanupChatMedia, collectAllProtectedMediaFiles } = await import("../dist/utils/storageManager.js");
+    const mediaDir = path.join(process.cwd(), "..", "data", "media");
+    fs.mkdirSync(mediaDir, { recursive: true });
+
+    const protectedName = `test-storage-protected-${Date.now()}.jpg`;
+    const chatName = `test-storage-chat-${Date.now()}.mp4`;
+    const protectedPath = path.join(mediaDir, protectedName);
+    const chatPath = path.join(mediaDir, chatName);
+
+    fs.writeFileSync(protectedPath, Buffer.from("protected-image"));
+    fs.writeFileSync(chatPath, Buffer.from("chat-video"));
+
+    try {
+      const storageAcc = accountRepo.create("Storage Guard Acc");
+      settingsRepo.set(
+        "auto_followup_rules",
+        JSON.stringify([
+          { id: "l1", delayMinutes: 10, mode: "manual", message: "Hi", imageUrl: `/api/media/${protectedName}` },
+        ]),
+        storageAcc.id
+      );
+
+      const lead = leadRepo.upsertFromIncoming({
+        accountId: storageAcc.id,
+        jid: "628111888999@s.whatsapp.net",
+        phone: "628111888999",
+        pushName: "Storage Lead",
+      });
+      const msg = messageRepo.create({
+        leadId: lead.id,
+        direction: "inbound",
+        senderType: "customer",
+        content: "Video",
+        messageType: "video",
+        mediaUrl: `/api/media/${chatName}`,
+      });
+
+      const protectedSet = collectAllProtectedMediaFiles();
+      assert.ok(protectedSet.has(protectedName));
+      assert.ok(!protectedSet.has(chatName));
+
+      const res = cleanupChatMedia({
+        mode: "specific_files",
+        fileNames: [protectedName, chatName],
+        dryRun: false,
+      });
+      assert.equal(res.deletedCount, 1);
+      assert.equal(res.skippedProtectedCount, 1);
+      assert.ok(fs.existsSync(protectedPath));
+      assert.ok(!fs.existsSync(chatPath));
+
+      const refreshed = messageRepo.listByLeadId(lead.id).find((m) => m.id === msg.id);
+      assert.equal(refreshed?.media_url, null);
+    } finally {
+      try { fs.unlinkSync(protectedPath); } catch {}
+      try { fs.unlinkSync(chatPath); } catch {}
+    }
+  });
 });
