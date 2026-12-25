@@ -58,6 +58,7 @@ export class PolicyBlockedError extends Error {
 
 const NON_FOLLOWUP_STATUSES = new Set([
   "ORDERED",
+  "SCHEDULED",
   "NEED_HUMAN",
   "CRM_NEED_HUMAN",
   "WHITELIST",

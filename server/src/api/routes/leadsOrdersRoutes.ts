@@ -168,6 +168,7 @@ export function registerLeadsOrdersRoutes(apiRouter: Router, io: SocketIOServer)
     "INTERESTED",
     "CLOSING",
     "ORDERED",
+    "SCHEDULED",
     "NEED_HUMAN",
     "CRM_NEED_HUMAN",
     "WHITELIST",
@@ -347,7 +348,8 @@ export function registerLeadsOrdersRoutes(apiRouter: Router, io: SocketIOServer)
       res.status(404).json({ error: "Kontak tidak ditemukan" });
       return;
     }
-    io.emit("lead:updated", { accountId: updated.account_id, lead: updated });
+    const leadWithLabels = { ...updated, labels: labelRepo.getForLead(updated.id) };
+    io.emit("lead:updated", { accountId: updated.account_id, lead: leadWithLabels });
     io.emit("crm:updated", { accountId: updated.account_id, leadId });
     logActivity({
       accountId: updated.account_id,
@@ -357,7 +359,7 @@ export function registerLeadsOrdersRoutes(apiRouter: Router, io: SocketIOServer)
       summary: `Admin memperbarui profil pelanggan ${updated.custom_name || updated.push_name || updated.phone}`,
       target: updated.phone,
     });
-    res.json({ lead: updated });
+    res.json({ lead: leadWithLabels });
   });
 
   apiRouter.post("/leads/sync-recent-history", async (req, res) => {

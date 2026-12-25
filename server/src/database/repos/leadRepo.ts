@@ -865,7 +865,7 @@ export const leadRepo = {
     const conditions = [
       `l.followup_paused = 0`,
       ...(opts?.allowWhenPaused ? [] : [`l.is_paused = 0`]),
-      `l.status NOT IN ('ORDERED', 'NEED_HUMAN', 'CRM_NEED_HUMAN', 'HISTORY_CHAT', 'WHITELIST')`,
+      `l.status NOT IN ('ORDERED', 'SCHEDULED', 'NEED_HUMAN', 'CRM_NEED_HUMAN', 'HISTORY_CHAT', 'WHITELIST')`,
       `NOT EXISTS (SELECT 1 FROM orders o WHERE o.lead_id = l.id AND o.status != 'CANCELLED')`,
       `l.last_message_at >= datetime('now', ?)`,
       `(
@@ -904,7 +904,7 @@ export const leadRepo = {
          FROM leads l
          WHERE l.account_id = ?
            AND l.is_paused = 0
-           AND l.status NOT IN ('ORDERED', 'NEED_HUMAN', 'CRM_NEED_HUMAN', 'HISTORY_CHAT', 'WHITELIST')
+           AND l.status NOT IN ('ORDERED', 'SCHEDULED', 'NEED_HUMAN', 'CRM_NEED_HUMAN', 'HISTORY_CHAT', 'WHITELIST')
            AND l.last_message_at >= datetime('now', ?)
            AND (
              SELECT m.sender_type

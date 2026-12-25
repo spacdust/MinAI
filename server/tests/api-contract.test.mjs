@@ -1195,4 +1195,39 @@ describe("MinAI HTTP API & Socket.IO Contract Suite", () => {
     const body = await resOk.json();
     assert.equal(body.ok, true);
   });
+
+  it("PATCH /api/leads/:id/status supports SCHEDULED and PATCH /api/leads/:id/profile updates notes while preserving labels", async () => {
+    const lead = leadRepo.upsertFromIncoming({
+      accountId: 1,
+      jid: "628111555123@s.whatsapp.net",
+      phone: "628111555123",
+      pushName: "Scheduled Order",
+    });
+    labelRepo.upsert({ id: "sched-lbl", name: "Order baru", color: 1, accountId: 1 });
+    labelRepo.attachToLead(lead.id, "sched-lbl", 1);
+
+    const resStatus = await fetch(`${baseUrl}/api/leads/${lead.id}/status`, {
+      method: "PATCH",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ status: "SCHEDULED" }),
+    });
+    assert.equal(resStatus.status, 200);
+    const statusBody = await resStatus.json();
+    assert.equal(statusBody.lead.status, "SCHEDULED");
+
+    const { evaluateLeadPolicy } = await import("../dist/automation/policyGate.js");
+    const policy = evaluateLeadPolicy(1, statusBody.lead);
+    assert.equal(policy.canSendScheduledFollowUp, false);
+    assert.equal(policy.followUpBlockReason, "status_SCHEDULED");
+
+    const resNote = await fetch(`${baseUrl}/api/leads/${lead.id}/profile`, {
+      method: "PATCH",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ notes: "Kirim Sabtu jam 09.00, 2 cup" }),
+    });
+    assert.equal(resNote.status, 200);
+    const noteBody = await resNote.json();
+    assert.equal(noteBody.lead.notes, "Kirim Sabtu jam 09.00, 2 cup");
+    assert.ok(Array.isArray(noteBody.lead.labels) && noteBody.lead.labels.length === 1);
+  });
 });

@@ -24,6 +24,7 @@ export type LeadStatus =
   | "INTERESTED"
   | "CLOSING"
   | "ORDERED"
+  | "SCHEDULED"
   | "NEED_HUMAN"
   | "CRM_NEED_HUMAN"
   | "WHITELIST";

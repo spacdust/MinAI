@@ -53,6 +53,9 @@ Dokumen ini mencatat status pengerjaan aktual dari proyek **MinAI (Admin AI)**.
 ---
 
 ## Catatan Update
+- **2026-12-26 (Status `Order Pending` (`SCHEDULED`) & Catatan Chat di Kotak Masuk)**:
+  - **Backend**: Menambahkan status `SCHEDULED` (`Order Pending`) pada `LeadStatus` (`types.ts`), `ALLOWED_LEAD_STATUSES` (`leadsOrdersRoutes.ts`), `NON_FOLLOWUP_STATUSES` (`policyGate.ts`), serta query kandidat Follow-Up (`leadRepo.ts`) agar order terjadwal tidak diganggu Follow-Up otomatis; juga melampirkan `labels` saat `PATCH /api/leads/:id/profile` menyimpan catatan (`notes`).
+  - **Frontend**: Menambahkan `SCHEDULED` (`Order Pending`) di `client/src/types/index.ts`, `client/src/utils/labels.ts`, dan `FUNNEL_STATUSES` di `InboxPage.tsx`; serta tombol **Catatan**, banner catatan kuning di atas chat, editor catatan inline, dan preview catatan di daftar chat kiri.
 - **2026-12-26 (Filter Kotak Masuk: `Belum Dibaca`, `Order Diproses`, `AI Nyala`, & `AI Dijeda`)**:
   - Menambahkan filter **`Belum Dibaca`** (`unread`) dan **`Order Diproses`** (`order_in_progress`), serta memperjelas label **`AI`** → **`AI Nyala`** dan **`Dijeda`** → **`AI Dijeda`** di `InboxPage.tsx`.
   - Menambahkan setting per-akun `in_progress_order_labels` (default `"Order baru, Orderan baru"`) di `server/src/database/db.ts` dan input pengaturannya di **Pengaturan → Auto-Labeling** (`SettingsPage.tsx`) agar setiap akun dapat menyesuaikan nama label order dalam proses.

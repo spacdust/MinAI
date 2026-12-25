@@ -39,6 +39,7 @@ import {
   Send,
   SmilePlus,
   Sparkles,
+  StickyNote,
   Tag,
   Trash2,
   User,
@@ -163,6 +164,7 @@ const FUNNEL_STATUSES: LeadStatus[] = [
   "INTERESTED",
   "CLOSING",
   "ORDERED",
+  "SCHEDULED",
   "NEED_HUMAN",
   "CRM_NEED_HUMAN",
   "WHITELIST",
@@ -271,6 +273,33 @@ export function InboxPage({
   const [labelFilterId, setLabelFilterId] = useState<string>("ALL");
   const [labelFilterDropdownOpen, setLabelFilterDropdownOpen] = useState(false);
   const [moreFilterDropdownOpen, setMoreFilterDropdownOpen] = useState(false);
+  const [editingNoteOpen, setEditingNoteOpen] = useState(false);
+  const [noteDraft, setNoteDraft] = useState("");
+  const [savingNote, setSavingNote] = useState(false);
+
+  const handleSaveLeadNote = async (nextText: string) => {
+    if (!selectedLead || savingNote) return;
+    setSavingNote(true);
+    try {
+      const res = await api.updateLeadProfile(selectedLead.id, {
+        notes: nextText.trim() || null,
+      });
+      onLeadUpdated(res.lead);
+      setEditingNoteOpen(false);
+      toast({
+        type: "success",
+        title: nextText.trim() ? "Catatan chat disimpan" : "Catatan chat dihapus",
+      });
+    } catch (err) {
+      toast({
+        type: "error",
+        title: "Gagal menyimpan catatan",
+        description: err instanceof Error ? err.message : undefined,
+      });
+    } finally {
+      setSavingNote(false);
+    }
+  };
   const [mutedFilterTabs, setMutedFilterTabs] = useState<Set<string>>(() => loadMutedFilterTabs());
   const [tabContextMenu, setTabContextMenu] = useState<{
     tabId: InboxFilter;
@@ -2109,6 +2138,12 @@ export function InboxPage({
                   lead.last_message_preview || "Belum ada pesan"
                 )}
               </p>
+              {lead.notes?.trim() && (
+                <p className="mt-0.5 flex items-center gap-1 truncate text-[11px] text-amber-600 dark:text-amber-400">
+                  <StickyNote className="h-3 w-3 shrink-0" />
+                  <span className="truncate">{lead.notes.trim()}</span>
+                </p>
+              )}
               <div className="mt-1.5 flex items-center justify-between gap-2 text-[10px]">
                 <div className="flex min-w-0 items-center gap-1 overflow-hidden">
                   <span
@@ -2297,6 +2332,8 @@ export function InboxPage({
                     setFilter(f.id);
                     setStatusFilter("ALL");
                     setMoreFilterDropdownOpen(false);
+    setEditingNoteOpen(false);
+    setNoteDraft("");
                   }}
                   className={cn(
                     "inline-flex w-full items-center justify-center gap-1.5 whitespace-nowrap rounded-md px-2 py-1.5 text-center text-[11px] font-medium transition-colors",
@@ -2408,6 +2445,8 @@ export function InboxPage({
                               setFilter(sf.id);
                               setStatusFilter("ALL");
                               setMoreFilterDropdownOpen(false);
+    setEditingNoteOpen(false);
+    setNoteDraft("");
                             }}
                             className={cn(
                               "flex w-full items-center justify-between gap-2 rounded-md px-2.5 py-1.5 text-left transition-colors hover:bg-accent",
@@ -2436,6 +2475,8 @@ export function InboxPage({
                   setStatusFilterDropdownOpen((v) => !v);
                   setLabelFilterDropdownOpen(false);
                   setMoreFilterDropdownOpen(false);
+    setEditingNoteOpen(false);
+    setNoteDraft("");
                 }}
                 className="flex h-8 w-full items-center justify-between gap-1.5 rounded-md border border-input bg-background px-2 text-xs font-medium transition-colors hover:bg-accent/40 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring"
               >
@@ -2534,6 +2575,8 @@ export function InboxPage({
                     setLabelFilterDropdownOpen((v) => !v);
                     setStatusFilterDropdownOpen(false);
                     setMoreFilterDropdownOpen(false);
+    setEditingNoteOpen(false);
+    setNoteDraft("");
                   }}
                   className="flex h-8 w-full items-center justify-between gap-1.5 rounded-md border border-input bg-background px-2 text-xs font-medium transition-colors hover:bg-accent/40 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring"
                 >
@@ -2881,6 +2924,24 @@ export function InboxPage({
               </div>
 
               <div className="flex flex-wrap items-center gap-1.5">
+                <Button
+                  type="button"
+                  variant={selectedLead.notes?.trim() ? "secondary" : "outline"}
+                  size="sm"
+                  title={selectedLead.notes?.trim() ? `Catatan: ${selectedLead.notes.trim()}` : "Tambah catatan chat"}
+                  onClick={() => {
+                    setNoteDraft(selectedLead.notes ?? "");
+                    setEditingNoteOpen((v) => !v);
+                  }}
+                  className={cn(
+                    "h-8 gap-1.5 px-2.5 text-xs",
+                    selectedLead.notes?.trim() &&
+                      "border-amber-500/40 bg-amber-500/15 text-amber-700 hover:bg-amber-500/25 dark:text-amber-300"
+                  )}
+                >
+                  <StickyNote className="h-3.5 w-3.5" />
+                  <span className="hidden sm:inline">Catatan</span>
+                </Button>
                 {/* Dropdown Label WA (mirip WA Web) */}
                 <div className="relative">
                   <Button
@@ -3296,6 +3357,82 @@ export function InboxPage({
                 </div>
               </div>
             </header>
+
+            {(editingNoteOpen || Boolean(selectedLead.notes?.trim())) && (
+              <div className="border-b border-amber-500/30 bg-amber-500/10 px-3 py-2 text-xs">
+                {editingNoteOpen ? (
+                  <div className="flex flex-wrap items-center gap-2">
+                    <StickyNote className="h-4 w-4 shrink-0 text-amber-500" />
+                    <Input
+                      value={noteDraft}
+                      onChange={(e) => setNoteDraft(e.target.value)}
+                      onKeyDown={(e) => {
+                        if (e.key === "Enter") {
+                          e.preventDefault();
+                          void handleSaveLeadNote(noteDraft);
+                        } else if (e.key === "Escape") {
+                          setEditingNoteOpen(false);
+                        }
+                      }}
+                      placeholder="Tulis catatan chat (mis: Kirim Sabtu 28 Des jam 09.00, 2 cup)..."
+                      className="h-8 min-w-[200px] flex-1 bg-background text-xs"
+                      autoFocus
+                    />
+                    <div className="flex items-center gap-1.5">
+                      {selectedLead.notes?.trim() && (
+                        <Button
+                          type="button"
+                          size="sm"
+                          variant="ghost"
+                          className="h-8 px-2 text-xs text-destructive hover:text-destructive"
+                          disabled={savingNote}
+                          onClick={() => void handleSaveLeadNote("")}
+                        >
+                          Hapus
+                        </Button>
+                      )}
+                      <Button
+                        type="button"
+                        size="sm"
+                        variant="outline"
+                        className="h-8 px-2.5 text-xs"
+                        disabled={savingNote}
+                        onClick={() => setEditingNoteOpen(false)}
+                      >
+                        Batal
+                      </Button>
+                      <Button
+                        type="button"
+                        size="sm"
+                        className="h-8 px-2.5 text-xs"
+                        disabled={savingNote}
+                        onClick={() => void handleSaveLeadNote(noteDraft)}
+                      >
+                        {savingNote ? "Menyimpan..." : "Simpan"}
+                      </Button>
+                    </div>
+                  </div>
+                ) : (
+                  <div className="flex items-center justify-between gap-2">
+                    <p className="flex min-w-0 items-center gap-1.5 text-amber-900 dark:text-amber-200">
+                      <StickyNote className="h-3.5 w-3.5 shrink-0 text-amber-500" />
+                      <span className="font-semibold">Catatan:</span>
+                      <span className="truncate">{selectedLead.notes}</span>
+                    </p>
+                    <button
+                      type="button"
+                      onClick={() => {
+                        setNoteDraft(selectedLead.notes ?? "");
+                        setEditingNoteOpen(true);
+                      }}
+                      className="shrink-0 rounded px-2 py-0.5 text-[11px] font-medium text-amber-700 hover:bg-amber-500/20 dark:text-amber-300"
+                    >
+                      Edit
+                    </button>
+                  </div>
+                )}
+              </div>
+            )}
 
             {inChatSearchOpen && (
               <div className="flex items-center gap-2 border-b border-border bg-card/90 px-3 py-2">
