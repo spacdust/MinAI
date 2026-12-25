@@ -152,6 +152,7 @@ export const DEFAULT_ACCOUNT_SETTINGS: Record<string, string> = {
   storage_logs_retention_days: "14",
   storage_emergency_threshold_percent: "85",
   storage_max_incoming_media_mb: "0",
+  admin_typing_presence_enabled: "true",
 };
 
 export function getDbFilePath(): string {

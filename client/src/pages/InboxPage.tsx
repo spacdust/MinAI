@@ -11,8 +11,10 @@ import {
   ChevronDown,
   ChevronUp,
   Download,
+  ExternalLink,
   FileText,
   Forward,
+  Globe,
   ImagePlus,
   Loader2,
   MailOpen,
@@ -222,6 +224,9 @@ export function InboxPage({
     setSelectMode(false);
     setSelectedMsgIds(new Set());
     setMsgMenuOpenId(null);
+    if (activeTypingLeadRef.current) {
+      notifyAdminTyping(false, activeTypingLeadRef.current);
+    }
     setPendingVideoFile(null);
     setPendingVideoPreview((prev) => {
       if (prev) URL.revokeObjectURL(prev);
@@ -272,6 +277,36 @@ export function InboxPage({
   const [forwardModalOpen, setForwardModalOpen] = useState(false);
   const [forwardingMessages, setForwardingMessages] = useState(false);
   const [msgMenuOpenId, setMsgMenuOpenId] = useState<number | null>(null);
+  const lastTypingSentAtRef = useRef<number>(0);
+  const typingIdleTimerRef = useRef<number | null>(null);
+  const activeTypingLeadRef = useRef<number | null>(null);
+
+  const notifyAdminTyping = (isTyping: boolean, explicitLeadId?: number) => {
+    const targetId = explicitLeadId ?? selectedLeadId;
+    if (!targetId) return;
+    if (typingIdleTimerRef.current) {
+      window.clearTimeout(typingIdleTimerRef.current);
+      typingIdleTimerRef.current = null;
+    }
+    if (isTyping) {
+      const now = Date.now();
+      if (activeTypingLeadRef.current !== targetId || now - lastTypingSentAtRef.current > 4000) {
+        lastTypingSentAtRef.current = now;
+        activeTypingLeadRef.current = targetId;
+        void api.sendLeadTyping(targetId, true).catch(() => {});
+      }
+      typingIdleTimerRef.current = window.setTimeout(() => {
+        if (activeTypingLeadRef.current === targetId) {
+          activeTypingLeadRef.current = null;
+          void api.sendLeadTyping(targetId, false).catch(() => {});
+        }
+      }, 5000);
+    } else if (activeTypingLeadRef.current === targetId) {
+      activeTypingLeadRef.current = null;
+      lastTypingSentAtRef.current = 0;
+      void api.sendLeadTyping(targetId, false).catch(() => {});
+    }
+  };
 
   useEffect(() => {
     if (msgMenuOpenId === null) return;
@@ -977,23 +1012,98 @@ export function InboxPage({
     });
   }, [messages, messagesLeadId, selectedLeadId, pendingJumpMsgId]);
 
+  const extractFirstLink = (text: string): { href: string; host: string; display: string } | null => {
+    const match = text.match(/(https?:\/\/[^\s<>"']+|www\.[^\s<>"']+)/i);
+    if (!match) return null;
+    const raw = match[0].replace(/[.,!?;:)\]]+$/, "");
+    const href = raw.startsWith("http") ? raw : `https://${raw}`;
+    try {
+      const u = new URL(href);
+      return { href, host: u.hostname.replace(/^www\./, ""), display: raw };
+    } catch {
+      return null;
+    }
+  };
+
   const renderMessageContent = (text: string, isCustomerBubble: boolean) => {
-    const parts = text.split(/(@[^\s,.;:!?@]+)/g);
-    return parts.map((part, idx) =>
-      part.startsWith("@") && part.length > 1 ? (
-        <span
-          key={idx}
-          className={
+    const tokenRegex = /(https?:\/\/[^\s<>"']+|www\.[^\s<>"']+|@[^\s,.;:!?@]+)/gi;
+    const nodes: React.ReactNode[] = [];
+    let lastIndex = 0;
+    let match: RegExpExecArray | null;
+    let keyIdx = 0;
+    while ((match = tokenRegex.exec(text)) !== null) {
+      if (match.index > lastIndex) {
+        nodes.push(<span key={keyIdx++}>{text.slice(lastIndex, match.index)}</span>);
+      }
+      const token = match[0];
+      if (token.startsWith("@") && token.length > 1) {
+        nodes.push(
+          <span
+            key={keyIdx++}
+            className={
+              isCustomerBubble
+                ? "font-medium text-emerald-600 dark:text-emerald-400"
+                : "font-medium text-emerald-200"
+            }
+          >
+            {token}
+          </span>
+        );
+      } else {
+        const cleanUrl = token.replace(/[.,!?;:)\]]+$/, "");
+        const trailing = token.slice(cleanUrl.length);
+        const href = cleanUrl.startsWith("http") ? cleanUrl : `https://${cleanUrl}`;
+        nodes.push(
+          <a
+            key={keyIdx++}
+            href={href}
+            target="_blank"
+            rel="noopener noreferrer"
+            onClick={(e) => e.stopPropagation()}
+            className={cn(
+              "underline decoration-1 underline-offset-2 break-all",
+              isCustomerBubble
+                ? "text-sky-600 hover:text-sky-500 dark:text-sky-400 dark:hover:text-sky-300"
+                : "text-sky-200 hover:text-white"
+            )}
+          >
+            {cleanUrl}
+          </a>
+        );
+        if (trailing) nodes.push(<span key={keyIdx++}>{trailing}</span>);
+      }
+      lastIndex = tokenRegex.lastIndex;
+    }
+    if (lastIndex < text.length) {
+      nodes.push(<span key={keyIdx++}>{text.slice(lastIndex)}</span>);
+    }
+
+    const firstLink = extractFirstLink(text);
+    if (!firstLink) return nodes;
+
+    return (
+      <>
+        {nodes}
+        <a
+          href={firstLink.href}
+          target="_blank"
+          rel="noopener noreferrer"
+          onClick={(e) => e.stopPropagation()}
+          className={cn(
+            "mt-2 flex items-center gap-2 rounded-lg border px-2.5 py-2 text-left text-xs transition-colors",
             isCustomerBubble
-              ? "font-medium text-emerald-600 dark:text-emerald-400"
-              : "font-medium text-emerald-200"
-          }
+              ? "border-border bg-secondary/40 text-foreground hover:bg-secondary/70"
+              : "border-white/20 bg-black/20 text-white hover:bg-black/30"
+          )}
         >
-          {part}
-        </span>
-      ) : (
-        <span key={idx}>{part}</span>
-      )
+          <Globe className="h-4 w-4 shrink-0 opacity-80" />
+          <div className="min-w-0 flex-1">
+            <p className="truncate font-semibold">{firstLink.host}</p>
+            <p className="truncate text-[10px] opacity-75">{firstLink.display}</p>
+          </div>
+          <ExternalLink className="h-3.5 w-3.5 shrink-0 opacity-70" />
+        </a>
+      </>
     );
   };
 
@@ -4058,10 +4168,12 @@ export function InboxPage({
                 rows={1}
                 value={replyText}
                 onChange={(e) => {
-                  setReplyText(e.target.value);
-                  if (slashDismissed && e.target.value === "/") {
+                  const val = e.target.value;
+                  setReplyText(val);
+                  notifyAdminTyping(val.trim().length > 0);
+                  if (slashDismissed && val === "/") {
                     setSlashDismissed(false);
-                  } else if (!e.target.value.startsWith("/")) {
+                  } else if (!val.startsWith("/")) {
                     setSlashDismissed(false);
                   }
                 }}

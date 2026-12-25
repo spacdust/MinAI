@@ -18,6 +18,7 @@ import {
   sendWhatsAppImage,
   sendWhatsAppReaction,
   sendWhatsAppText,
+  sendWhatsAppTypingPresence,
   sendWhatsAppVideo,
   syncAssignChatLabel,
   syncCreateOrUpdateWaLabel,
@@ -1721,6 +1722,18 @@ export function registerLeadsOrdersRoutes(apiRouter: Router, io: SocketIOServer)
         error: err instanceof Error ? err.message : "Gagal meneruskan pesan",
       });
     }
+  });
+
+  apiRouter.post("/leads/:id/typing", async (req, res) => {
+    const leadId = Number(req.params.id);
+    const lead = leadRepo.findById(leadId);
+    if (!lead) {
+      res.status(404).json({ error: "Prospek tidak ditemukan" });
+      return;
+    }
+    const isTyping = Boolean(req.body?.isTyping);
+    const sent = await sendWhatsAppTypingPresence(lead.jid, isTyping, lead.account_id ?? 1);
+    res.json({ ok: true, sent });
   });
 
   apiRouter.post("/leads/:id/messages/:msgId/react", async (req, res) => {

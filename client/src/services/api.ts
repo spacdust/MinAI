@@ -667,6 +667,11 @@ export const api = {
         body: JSON.stringify({ messageIds, targetLeadIds }),
       }
     ),
+  sendLeadTyping: (leadId: number, isTyping: boolean) =>
+    requestJson<{ ok: boolean; sent: boolean }>(`/api/leads/${leadId}/typing`, {
+      method: "POST",
+      body: JSON.stringify({ isTyping }),
+    }),
 
   getOrders: (params?: {
     search?: string;

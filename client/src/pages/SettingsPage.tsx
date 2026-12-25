@@ -77,6 +77,7 @@ export function SettingsPage({ waState, onConnectWa, onLogoutWa }: SettingsPageP
   const [copySourceId, setCopySourceId] = useState<number>(0);
   const [copyingSettings, setCopyingSettings] = useState(false);
   const [fbAutoDetect, setFbAutoDetect] = useState(true);
+  const [adminTypingPresenceEnabled, setAdminTypingPresenceEnabled] = useState(true);
   const [debounceMs, setDebounceMs] = useState("2800");
   const [autoPauseEnabled, setAutoPauseEnabled] = useState(true);
   const [autoPauseMinutes, setAutoPauseMinutes] = useState("60");
@@ -256,6 +257,7 @@ export function SettingsPage({ waState, onConnectWa, onLogoutWa }: SettingsPageP
       setAdminNotifyCrmEscalationEnabled(settings.admin_notify_crm_escalation_enabled !== "false");
       setAdminNotifyNontextEnabled(settings.admin_notify_nontext_enabled !== "false");
       setAdminNotifyCrmNontextEnabled(settings.admin_notify_crm_nontext_enabled !== "false");
+      setAdminTypingPresenceEnabled(settings.admin_typing_presence_enabled !== "false");
       if (settings.admin_notify_template_order !== undefined) {
         setAdminNotifyTemplateOrder(settings.admin_notify_template_order);
       }
@@ -444,6 +446,7 @@ export function SettingsPage({ waState, onConnectWa, onLogoutWa }: SettingsPageP
         admin_notify_crm_escalation_enabled: String(adminNotifyCrmEscalationEnabled),
         admin_notify_nontext_enabled: String(adminNotifyNontextEnabled),
         admin_notify_crm_nontext_enabled: String(adminNotifyCrmNontextEnabled),
+        admin_typing_presence_enabled: String(adminTypingPresenceEnabled),
         admin_notify_template_order: adminNotifyTemplateOrder,
         admin_notify_template_crm_order: adminNotifyTemplateCrmOrder,
         admin_notify_template_escalation: adminNotifyTemplateEscalation,
@@ -1230,6 +1233,19 @@ export function SettingsPage({ waState, onConnectWa, onLogoutWa }: SettingsPageP
                     </p>
                   </div>
                   <Switch checked={fbAutoDetect} onCheckedChange={setFbAutoDetect} />
+                </div>
+
+                <div className="flex items-center justify-between rounded-md border border-border p-3">
+                  <div>
+                    <p className="text-sm font-medium">Status &ldquo;Sedang Mengetik...&rdquo; ke Pelanggan</p>
+                    <p className="text-xs text-muted-foreground">
+                      Saat CS mengetik balasan di Kotak Masuk, WhatsApp pelanggan menampilkan status typing.
+                    </p>
+                  </div>
+                  <Switch
+                    checked={adminTypingPresenceEnabled}
+                    onCheckedChange={setAdminTypingPresenceEnabled}
+                  />
                 </div>
 
                 <div className="grid gap-4 sm:grid-cols-2">

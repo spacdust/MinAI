@@ -1379,6 +1379,26 @@ export async function sendWhatsAppDocument(
   return msgId;
 }
 
+export async function sendWhatsAppTypingPresence(
+  jid: string,
+  isTyping: boolean,
+  accountId = 1
+): Promise<boolean> {
+  if (settingsRepo.get("admin_typing_presence_enabled", accountId) === "false") {
+    return false;
+  }
+  const rt = getRuntime(accountId);
+  if (!rt.sock || rt.state.status !== "connected") {
+    return false;
+  }
+  try {
+    await rt.sock.sendPresenceUpdate(isTyping ? "composing" : "paused", jid);
+    return true;
+  } catch {
+    return false;
+  }
+}
+
 export async function sendWhatsAppLocation(
   jid: string,
   latitude: number,

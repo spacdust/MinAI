@@ -53,6 +53,9 @@ Dokumen ini mencatat status pengerjaan aktual dari proyek **MinAI (Admin AI)**.
 ---
 
 ## Catatan Update
+- **2026-12-26 (Status *"Sedang Mengetik..."* ke Pelanggan & Link Klik + Preview di Kotak Masuk)**:
+  - **Backend**: Menambahkan setting `admin_typing_presence_enabled` (`DEFAULT_ACCOUNT_SETTINGS` di `db.ts`), `sendWhatsAppTypingPresence()` (`client.ts`), dan endpoint `POST /api/leads/:id/typing` (`leadsOrdersRoutes.ts`).
+  - **Frontend**: Menambahkan `api.sendLeadTyping()` (`api.ts`), toggle on/off di **Pengaturan → Perilaku Bot** (`SettingsPage.tsx`), throttled outgoing typing presence + parser URL klik & kartu **Link Preview** di `renderMessageContent()` (`InboxPage.tsx`).
 - **2026-12-26 (Upgrade Kotak Masuk Rasa WhatsApp Full Fitur — Draft per Chat, Drag & Drop Video/Dokumen, Voice Note Mic, & Multi-Select Forward)**:
   - **Backend**: Menambahkan `sendWhatsAppVideo()` & `sendWhatsAppAudio()` (`server/src/whatsapp/client.ts`) dengan `OutboundGuardContext`, serta endpoint `POST /api/leads/:id/send-video`, `POST /api/leads/:id/send-audio`, dan `POST /api/leads/:id/forward-messages` (`leadsOrdersRoutes.ts`, mendukung forward teks & media ke beberapa kontak/grup dengan isolasi `accountId`).
   - **Frontend**: Menambahkan penyimpanan **Draft per Chat** (`localStorage` + preview `Draft:` di list kiri), **Drag & Drop** universal (Foto, Video dengan preview, & Dokumen), **Rekam & Kirim Voice Note** langsung dari browser (`MediaRecorder`), dan **Multi-Select Pesan + `ForwardMessagesModal.tsx`** di `InboxPage.tsx`.

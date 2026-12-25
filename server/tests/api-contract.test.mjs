@@ -1171,4 +1171,28 @@ describe("MinAI HTTP API & Socket.IO Contract Suite", () => {
       setOutboundTestTransport(null);
     }
   });
+
+  it("POST /api/leads/:id/typing validates lead and returns ok", async () => {
+    const resMissing = await fetch(`${baseUrl}/api/leads/999999/typing`, {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ isTyping: true }),
+    });
+    assert.equal(resMissing.status, 404);
+
+    const lead = leadRepo.upsertFromIncoming({
+      accountId: 1,
+      jid: "628111555099@s.whatsapp.net",
+      phone: "628111555099",
+      pushName: "Typing Test",
+    });
+    const resOk = await fetch(`${baseUrl}/api/leads/${lead.id}/typing`, {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ isTyping: true }),
+    });
+    assert.equal(resOk.status, 200);
+    const body = await resOk.json();
+    assert.equal(body.ok, true);
+  });
 });
