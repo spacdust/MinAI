@@ -526,6 +526,7 @@ export async function startWhatsApp(
     socket.ev.on("messages.update", async (updates) => {
       if (rt.sock !== socket) return;
       for (const item of updates) {
+        try {
         const waMsgId = item.key?.id;
         if (!waMsgId) continue;
         const upd = item.update as {
@@ -599,6 +600,9 @@ export async function startWhatsApp(
               io.emit("chat:message_updated", { accountId, leadId: updated.lead_id, message: updated });
             }
           }
+        }
+        } catch (err) {
+          logger.warn({ err, accountId, waMsgId: item.key?.id }, "Failed to process messages.update item");
         }
       }
     });
