@@ -221,6 +221,7 @@ export function InboxPage({
     draftingLeadIdRef.current = null;
     setSelectMode(false);
     setSelectedMsgIds(new Set());
+    setMsgMenuOpenId(null);
     setPendingVideoFile(null);
     setPendingVideoPreview((prev) => {
       if (prev) URL.revokeObjectURL(prev);
@@ -270,6 +271,14 @@ export function InboxPage({
   const [selectedMsgIds, setSelectedMsgIds] = useState<Set<number>>(new Set());
   const [forwardModalOpen, setForwardModalOpen] = useState(false);
   const [forwardingMessages, setForwardingMessages] = useState(false);
+  const [msgMenuOpenId, setMsgMenuOpenId] = useState<number | null>(null);
+
+  useEffect(() => {
+    if (msgMenuOpenId === null) return;
+    const handleOutside = () => setMsgMenuOpenId(null);
+    window.addEventListener("click", handleOutside);
+    return () => window.removeEventListener("click", handleOutside);
+  }, [msgMenuOpenId]);
   const [replyToMessage, setReplyToMessage] = useState<Message | null>(null);
   const replyInputRef = useRef<HTMLTextAreaElement | null>(null);
   const messageElsRef = useRef<Map<number, HTMLDivElement>>(new Map());
@@ -3142,82 +3151,132 @@ export function InboxPage({
                   editRemainingMin > 0;
                 const canDeleteMsg = !isCustomer && !isDeletedMsg;
                 const isEditingThis = editingMessage?.id === m.id;
-                const actionButtons =
-                  (canReplyMsg || canEditMsg || canDeleteMsg) && !isEditingThis ? (
-                    <div className="flex shrink-0 items-center gap-0.5 opacity-0 transition-opacity group-hover:opacity-100 focus-within:opacity-100">
-                      {canReplyMsg && (
-                        <button
-                          type="button"
-                          title="Teruskan pesan ke Grup Kurir"
-                          onClick={() =>
-                            setConfirmForward({
-                              text: m.content,
-                              preview: m.content,
-                            })
-                          }
-                          className="inline-flex h-6 w-6 items-center justify-center rounded-md text-muted-foreground hover:bg-accent hover:text-foreground"
-                        >
-                          <Forward className="h-3 w-3" />
-                        </button>
-                      )}
-                      {canReplyMsg && (
-                        <button
-                          type="button"
-                          title="Beri reaksi emoji"
-                          onClick={() =>
-                            setReactingMsgId((prev) => (prev === m.id ? null : m.id))
-                          }
-                          className="inline-flex h-6 w-6 items-center justify-center rounded-md text-muted-foreground hover:bg-accent hover:text-foreground"
-                        >
-                          <SmilePlus className="h-3 w-3" />
-                        </button>
-                      )}
-                      {canReplyMsg && (
-                        <button
-                          type="button"
-                          title="Balas pesan ini"
-                          onClick={() => {
-                            setReplyToMessage(m);
-                            setTimeout(() => replyInputRef.current?.focus(), 0);
-                          }}
-                          className="inline-flex h-6 w-6 items-center justify-center rounded-md text-muted-foreground hover:bg-accent hover:text-foreground"
-                        >
-                          <Reply className="h-3 w-3" />
-                        </button>
-                      )}
+                const isMsgMenuOpen = msgMenuOpenId === m.id;
+                const hasMoreActions = canReplyMsg || !isDeletedMsg || canEditMsg || canDeleteMsg;
+                const actionButtons = !isEditingThis ? (
+                  <div
+                    className={cn(
+                      "relative flex shrink-0 items-center gap-0.5 rounded-full border border-border/60 bg-card/95 px-1 py-0.5 shadow-xs backdrop-blur-xs transition-opacity",
+                      isMsgMenuOpen
+                        ? "opacity-100"
+                        : "opacity-0 group-hover:opacity-100 focus-within:opacity-100"
+                    )}
+                  >
+                    {canReplyMsg && (
                       <button
                         type="button"
-                        title="Pilih / Teruskan pesan"
+                        title="Beri reaksi emoji"
                         onClick={() => {
-                          setSelectMode(true);
-                          setSelectedMsgIds(new Set([m.id]));
+                          setMsgMenuOpenId(null);
+                          setReactingMsgId((prev) => (prev === m.id ? null : m.id));
                         }}
-                        className="inline-flex h-6 w-6 items-center justify-center rounded-md text-muted-foreground hover:bg-accent hover:text-foreground"
+                        className="inline-flex h-6 w-6 items-center justify-center rounded-full text-muted-foreground hover:bg-accent hover:text-foreground"
                       >
-                        <Forward className="h-3 w-3" />
+                        <SmilePlus className="h-3.5 w-3.5" />
                       </button>
-                      {canEditMsg && (
-                        <button
-                          type="button"
-                          title={`Edit pesan (sisa waktu ${editRemainingMin} menit)`}
-                          onClick={() => setEditingMessage({ id: m.id, content: m.content })}
-                          className="inline-flex h-6 w-6 items-center justify-center rounded-md text-muted-foreground hover:bg-accent hover:text-foreground"
-                        >
-                          <Pencil className="h-3 w-3" />
-                        </button>
-                      )}
-                      {canDeleteMsg && (
-                        <button
-                          type="button"
-                          title="Tarik / hapus pesan untuk semua"
-                          onClick={() => setConfirmDeleteMsg(m)}
-                          className="inline-flex h-6 w-6 items-center justify-center rounded-md text-muted-foreground hover:bg-destructive/15 hover:text-destructive"
-                        >
-                          <Trash2 className="h-3 w-3" />
-                        </button>
-                      )}
-                    </div>
-                  ) : null;
+                    )}
+                    {canReplyMsg && (
+                      <button
+                        type="button"
+                        title="Balas pesan ini"
+                        onClick={() => {
+                          setMsgMenuOpenId(null);
+                          setReplyToMessage(m);
+                          setTimeout(() => replyInputRef.current?.focus(), 0);
+                        }}
+                        className="inline-flex h-6 w-6 items-center justify-center rounded-full text-muted-foreground hover:bg-accent hover:text-foreground"
+                      >
+                        <Reply className="h-3.5 w-3.5" />
+                      </button>
+                    )}
+                    {hasMoreActions && (
+                      <button
+                        type="button"
+                        title="Menu aksi pesan"
+                        onClick={(e) => {
+                          e.stopPropagation();
+                          setReactingMsgId(null);
+                          setMsgMenuOpenId((prev) => (prev === m.id ? null : m.id));
+                        }}
+                        className="inline-flex h-6 w-6 items-center justify-center rounded-full text-muted-foreground hover:bg-accent hover:text-foreground"
+                      >
+                        <ChevronDown className="h-3.5 w-3.5" />
+                      </button>
+                    )}
+
+                    {isMsgMenuOpen && (
+                      <div
+                        onClick={(e) => e.stopPropagation()}
+                        className={cn(
+                          "absolute bottom-8 z-50 w-52 rounded-xl border border-border bg-popover p-1 text-xs text-popover-foreground shadow-xl",
+                          isCustomer ? "left-0" : "right-0"
+                        )}
+                      >
+                        {!isDeletedMsg && (
+                          <button
+                            type="button"
+                            onClick={() => {
+                              setMsgMenuOpenId(null);
+                              setSelectMode(true);
+                              setSelectedMsgIds(new Set([m.id]));
+                            }}
+                            className="flex w-full items-center gap-2 rounded-lg px-2.5 py-2 text-left hover:bg-accent"
+                          >
+                            <CheckSquare className="h-3.5 w-3.5 text-primary" />
+                            <span>Pilih / Teruskan ke Chat</span>
+                          </button>
+                        )}
+                        {canReplyMsg && (
+                          <button
+                            type="button"
+                            onClick={() => {
+                              setMsgMenuOpenId(null);
+                              setConfirmForward({
+                                text: m.content,
+                                preview: m.content,
+                              });
+                            }}
+                            className="flex w-full items-center gap-2 rounded-lg px-2.5 py-2 text-left hover:bg-accent"
+                          >
+                            <Forward className="h-3.5 w-3.5 text-amber-500" />
+                            <span>Teruskan ke Grup Kurir</span>
+                          </button>
+                        )}
+                        {canEditMsg && (
+                          <button
+                            type="button"
+                            onClick={() => {
+                              setMsgMenuOpenId(null);
+                              setEditingMessage({ id: m.id, content: m.content });
+                            }}
+                            className="flex w-full items-center justify-between gap-2 rounded-lg px-2.5 py-2 text-left hover:bg-accent"
+                          >
+                            <span className="flex items-center gap-2">
+                              <Pencil className="h-3.5 w-3.5" />
+                              Edit Pesan
+                            </span>
+                            <span className="text-[10px] text-muted-foreground">
+                              {editRemainingMin}m
+                            </span>
+                          </button>
+                        )}
+                        {canDeleteMsg && (
+                          <button
+                            type="button"
+                            onClick={() => {
+                              setMsgMenuOpenId(null);
+                              setConfirmDeleteMsg(m);
+                            }}
+                            className="flex w-full items-center gap-2 rounded-lg px-2.5 py-2 text-left text-destructive hover:bg-destructive/10"
+                          >
+                            <Trash2 className="h-3.5 w-3.5" />
+                            <span>Tarik / Hapus Pesan</span>
+                          </button>
+                        )}
+                      </div>
+                    )}
+                  </div>
+                ) : null;
                 return (
                   <div key={m.id} className="space-y-2">
                     {dateDividerEl}
