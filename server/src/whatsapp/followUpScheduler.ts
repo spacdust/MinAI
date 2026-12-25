@@ -242,7 +242,15 @@ export async function sendFollowUpToLead(
   });
   await applyAutoLabelRules(freshLead.id, "on_followup_layer", { layerNumber: step + 1 });
 
-  io.emit("chat:message", { accountId, leadId: freshLead.id, message: savedMsg });
+  io.emit("chat:message", {
+    accountId,
+    leadId: freshLead.id,
+    message: {
+      ...savedMsg,
+      automation_channel: "followup",
+      automation_layer: step + 1,
+    },
+  });
   io.emit("lead:updated", {
     accountId,
     lead: { ...updatedLead, labels: labelRepo.getForLead(updatedLead.id) },

@@ -4067,4 +4067,69 @@ describe("MinAI Boundary & Invariant Test Suite (BUG-001 to BUG-056)", () => {
     assert.equal(promptFull.includes("Nama Panggilan Customer"), false);
     assert.equal(promptFull.includes('TANPA menambah kata "Kak"'), true);
   });
+
+  it("attaches automation_channel & automation_layer metadata to Follow-Up & CRM messages in listByLeadId", async () => {
+    const { automationLogRepo } = await import("../dist/database/repositories.js");
+    const acc = accountRepo.create("Message Automation Badge");
+    const lead = leadRepo.upsertFromIncoming({
+      accountId: acc.id,
+      jid: "628111555666@s.whatsapp.net",
+      phone: "628111555666",
+      pushName: "Badge Tester",
+    });
+
+    const fuMsg = messageRepo.create({
+      accountId: acc.id,
+      leadId: lead.id,
+      senderType: "bot",
+      messageType: "text",
+      content: "Follow up layer 2",
+    });
+    automationLogRepo.recordSent({
+      accountId: acc.id,
+      channel: "followup",
+      leadId: lead.id,
+      phone: lead.phone,
+      layer: 2,
+      mode: "manual",
+      messageId: fuMsg.id,
+    });
+
+    const crmMsg = messageRepo.create({
+      accountId: acc.id,
+      leadId: lead.id,
+      senderType: "bot",
+      messageType: "text",
+      content: "CRM layer 3",
+    });
+    automationLogRepo.recordSent({
+      accountId: acc.id,
+      channel: "crm",
+      leadId: lead.id,
+      phone: lead.phone,
+      layer: 3,
+      mode: "manual",
+      messageId: crmMsg.id,
+    });
+
+    const normalMsg = messageRepo.create({
+      accountId: acc.id,
+      leadId: lead.id,
+      senderType: "bot",
+      messageType: "text",
+      content: "Normal AI reply",
+    });
+
+    const list = messageRepo.listByLeadId(lead.id);
+    const fuFound = list.find((m) => m.id === fuMsg.id);
+    const crmFound = list.find((m) => m.id === crmMsg.id);
+    const normalFound = list.find((m) => m.id === normalMsg.id);
+
+    assert.equal(fuFound?.automation_channel, "followup");
+    assert.equal(fuFound?.automation_layer, 2);
+    assert.equal(crmFound?.automation_channel, "crm");
+    assert.equal(crmFound?.automation_layer, 3);
+    assert.equal(normalFound?.automation_channel ?? null, null);
+    assert.equal(normalFound?.automation_layer ?? null, null);
+  });
 });

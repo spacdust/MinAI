@@ -267,8 +267,9 @@ export async function sendCrmLayerToContact(
   }
 
   let savedMsgId: number | null = null;
+  let savedMsg: ReturnType<typeof messageRepo.create> | null = null;
   if (linkedLead) {
-    const savedMsg = messageRepo.create({
+    savedMsg = messageRepo.create({
       accountId,
       leadId: linkedLead.id,
       waMessageId,
@@ -280,7 +281,6 @@ export async function sendCrmLayerToContact(
       tokensUsed,
     });
     savedMsgId = savedMsg.id;
-    io.emit("chat:message", { accountId, leadId: linkedLead.id, message: savedMsg });
   }
 
   const updated = crmRepo.markCrmSent(fresh.id, layerIndex + 1);
@@ -294,6 +294,17 @@ export async function sendCrmLayerToContact(
     mode: rule.mode,
     messageId: savedMsgId,
   });
+  if (linkedLead && savedMsg) {
+    io.emit("chat:message", {
+      accountId,
+      leadId: linkedLead.id,
+      message: {
+        ...savedMsg,
+        automation_channel: "crm",
+        automation_layer: layerIndex + 1,
+      },
+    });
+  }
   if (updated) {
     io.emit("crm:updated", { accountId, contact: updated });
   }

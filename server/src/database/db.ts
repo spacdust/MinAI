@@ -572,6 +572,7 @@ export function initDatabase(): DatabaseSync {
         CREATE INDEX IF NOT EXISTS idx_orders_account_created ON orders(account_id, id DESC);
         CREATE INDEX IF NOT EXISTS idx_crm_account_order ON crm_contacts(account_id, last_order_at DESC);
         CREATE INDEX IF NOT EXISTS idx_automation_logs_account_channel ON automation_logs(account_id, channel, sent_at);
+    CREATE INDEX IF NOT EXISTS idx_automation_logs_message_id ON automation_logs(message_id);
       `);
       db.exec("COMMIT;");
     } catch (err) {
@@ -607,6 +608,7 @@ export function initDatabase(): DatabaseSync {
     CREATE INDEX IF NOT EXISTS idx_crm_account_phone ON crm_contacts(account_id, phone);
     CREATE INDEX IF NOT EXISTS idx_crm_lead_id ON crm_contacts(lead_id);
     CREATE INDEX IF NOT EXISTS idx_automation_logs_account_channel ON automation_logs(account_id, channel, sent_at);
+    CREATE INDEX IF NOT EXISTS idx_automation_logs_message_id ON automation_logs(message_id);
 
     CREATE VIRTUAL TABLE IF NOT EXISTS leads_fts USING fts5(
       custom_name,

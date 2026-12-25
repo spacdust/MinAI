@@ -2870,10 +2870,31 @@ export function InboxPage({
                             {groupSenderName}
                           </button>
                         ) : (
-                          <span className="flex items-center gap-1">
+                          <span className="flex items-center gap-1.5">
                             {m.sender_type === "bot" && <Bot className="h-3 w-3" />}
                             {m.sender_type === "admin" && <User className="h-3 w-3" />}
-                            {customerHeaderName}
+                            <span>{customerHeaderName}</span>
+                            {m.sender_type === "bot" &&
+                              m.automation_channel &&
+                              m.automation_layer && (
+                                <span
+                                  title={
+                                    m.automation_channel === "crm"
+                                      ? `Pesan CRM Layer #${m.automation_layer}`
+                                      : `Pesan Follow-Up Layer #${m.automation_layer}`
+                                  }
+                                  className={cn(
+                                    "rounded px-1.5 py-0.5 text-[9px] font-semibold leading-none",
+                                    m.automation_channel === "crm"
+                                      ? "bg-violet-500/25 text-violet-100 ring-1 ring-violet-300/40"
+                                      : "bg-sky-500/25 text-sky-100 ring-1 ring-sky-300/40"
+                                  )}
+                                >
+                                  {m.automation_channel === "crm"
+                                    ? `CRM #${m.automation_layer}`
+                                    : `FU #${m.automation_layer}`}
+                                </span>
+                              )}
                           </span>
                         )}
                         <span className="inline-flex items-center gap-1">

@@ -89,7 +89,15 @@ export const messageRepo = {
 
   listByLeadId(leadId: number, limit = 150): Message[] {
     const rows = getDb()
-      .prepare(`SELECT * FROM messages WHERE lead_id = ? ORDER BY created_at DESC, id DESC LIMIT ?`)
+      .prepare(
+        `SELECT m.*,
+           (SELECT al.channel FROM automation_logs al WHERE al.message_id = m.id ORDER BY al.id DESC LIMIT 1) AS automation_channel,
+           (SELECT al.layer FROM automation_logs al WHERE al.message_id = m.id ORDER BY al.id DESC LIMIT 1) AS automation_layer
+         FROM messages m
+         WHERE m.lead_id = ?
+         ORDER BY m.created_at DESC, m.id DESC
+         LIMIT ?`
+      )
       .all(leadId, limit) as unknown as Message[];
     return rows.reverse();
   },

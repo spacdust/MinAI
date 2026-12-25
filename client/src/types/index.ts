@@ -145,6 +145,8 @@ export interface Message {
   quoted_content?: string | null;
   wa_ack?: number;
   reactions_json?: string | null;
+  automation_channel?: "followup" | "crm" | null;
+  automation_layer?: number | null;
   created_at: string;
 }
 
