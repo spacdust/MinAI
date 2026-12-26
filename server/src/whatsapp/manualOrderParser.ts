@@ -103,9 +103,9 @@ export async function syncManualOrderAndNameFromText(opts: {
     const latestMs = Date.parse(`${latest.created_at.replace(" ", "T")}Z`);
     const ageMs = Number.isFinite(latestMs) ? Date.now() - latestMs : Infinity;
     const isWithin30m = ageMs >= 0 && ageMs < 30 * 60_000;
-    const isWithin5mPending = latest.status === "PENDING" && ageMs >= 0 && ageMs < 5 * 60_000;
+    const isWithin12hPending = latest.status === "PENDING" && ageMs >= 0 && ageMs < 12 * 60 * 60_000;
     if (
-      isWithin5mPending ||
+      isWithin12hPending ||
       (isWithin30m &&
         normField(latest.address) === normField(parsedOrder.address) &&
         normField(latest.items_summary) === normField(parsedOrder.itemsSummary))

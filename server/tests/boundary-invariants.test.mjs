@@ -945,6 +945,17 @@ describe("MinAI Boundary & Invariant Test Suite (BUG-001 to BUG-056)", () => {
       detectOrder: true,
     });
     assert.equal(orderRepo.countForLead(lead.id), 1);
+
+    // CS sending a slightly edited recap while PENDING within 12 hours must NOT duplicate order
+    await syncManualOrderAndNameFromText({
+      accountId,
+      lead: updated,
+      text: `CS : Anin\nNama Pemesan : Budi Santoso\nAlamat : Jl. Melati No. 10 (Depan Masjid)\nJumlah : 3 Cup\nPembayaran : Transfer`,
+      actor: "admin",
+      io: mockIo,
+      detectOrder: true,
+    });
+    assert.equal(orderRepo.countForLead(lead.id), 1);
   });
 
   it("blocks AI, Follow-Up, CRM, and auto-order for WHITELIST contacts while keeping Inbox chat active", async () => {
