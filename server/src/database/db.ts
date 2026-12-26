@@ -105,6 +105,7 @@ export const DEFAULT_ACCOUNT_SETTINGS: Record<string, string> = {
   followup_cooldown_seconds: "8",
   auto_crm_enabled: "false",
   auto_crm_escalate_on_reply: "true",
+  auto_crm_skip_need_human: "false",
   auto_crm_resume_ai: "false",
   auto_crm_repeat_order_mode: "confirm_existing",
   auto_crm_ro_layer_mode: "preserve",

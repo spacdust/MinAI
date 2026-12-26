@@ -253,6 +253,7 @@ export function CrmPage({ isActive = true, onOpenInInbox }: { isActive?: boolean
   const [autoCrmHoursEnabled, setAutoCrmHoursEnabled] = useState(true);
   const [autoCrmSkipSunday, setAutoCrmSkipSunday] = useState(false);
   const [autoCrmEscalateOnReply, setAutoCrmEscalateOnReply] = useState(true);
+  const [autoCrmSkipNeedHuman, setAutoCrmSkipNeedHuman] = useState(false);
   const [autoCrmResumeAi, setAutoCrmResumeAi] = useState(false);
   const [autoCrmRepeatOrderMode, setAutoCrmRepeatOrderMode] = useState<
     "confirm_existing" | "ask_full"
@@ -312,7 +313,8 @@ export function CrmPage({ isActive = true, onOpenInInbox }: { isActive?: boolean
           autoCrmHoursEnabled,
           crmStartTime,
           autoCrmSkipSunday,
-          timezoneOffsetHours
+          timezoneOffsetHours,
+          autoCrmSkipNeedHuman
         );
         if (cd.ready) {
           ready += 1;
@@ -331,6 +333,7 @@ export function CrmPage({ isActive = true, onOpenInInbox }: { isActive?: boolean
     crmStartTime,
     autoCrmSkipSunday,
     timezoneOffsetHours,
+    autoCrmSkipNeedHuman,
   ]);
 
   const filteredContacts = useMemo(() => {
@@ -351,7 +354,8 @@ export function CrmPage({ isActive = true, onOpenInInbox }: { isActive?: boolean
           autoCrmHoursEnabled,
           crmStartTime,
           autoCrmSkipSunday,
-          timezoneOffsetHours
+          timezoneOffsetHours,
+          autoCrmSkipNeedHuman
         );
         if (!cd.ready) return false;
       }
@@ -365,7 +369,8 @@ export function CrmPage({ isActive = true, onOpenInInbox }: { isActive?: boolean
           autoCrmHoursEnabled,
           crmStartTime,
           autoCrmSkipSunday,
-          timezoneOffsetHours
+          timezoneOffsetHours,
+          autoCrmSkipNeedHuman
         );
         if (cd.ready) return false;
       }
@@ -443,6 +448,7 @@ export function CrmPage({ isActive = true, onOpenInInbox }: { isActive?: boolean
     crmStartTime,
     autoCrmSkipSunday,
     timezoneOffsetHours,
+    autoCrmSkipNeedHuman,
   ]);
 
   useEffect(() => {
@@ -495,6 +501,7 @@ export function CrmPage({ isActive = true, onOpenInInbox }: { isActive?: boolean
       setAutoCrmHoursEnabled(settings.auto_crm_hours_enabled !== "false");
       setAutoCrmSkipSunday(settings.auto_crm_skip_sunday === "true");
       setAutoCrmEscalateOnReply(settings.auto_crm_escalate_on_reply !== "false");
+      setAutoCrmSkipNeedHuman(settings.auto_crm_skip_need_human === "true");
       setAutoCrmResumeAi(settings.auto_crm_resume_ai === "true");
       setAutoCrmRepeatOrderMode(
         settings.auto_crm_repeat_order_mode === "ask_full" ? "ask_full" : "confirm_existing"
@@ -677,6 +684,7 @@ export function CrmPage({ isActive = true, onOpenInInbox }: { isActive?: boolean
         auto_crm_hours_enabled: String(autoCrmHoursEnabled),
         auto_crm_skip_sunday: String(autoCrmSkipSunday),
         auto_crm_escalate_on_reply: String(autoCrmEscalateOnReply),
+        auto_crm_skip_need_human: String(autoCrmSkipNeedHuman),
         auto_crm_resume_ai: String(autoCrmResumeAi),
         auto_crm_repeat_order_mode: autoCrmRepeatOrderMode,
         auto_crm_ro_layer_mode: autoCrmRoLayerMode,
@@ -1226,7 +1234,8 @@ export function CrmPage({ isActive = true, onOpenInInbox }: { isActive?: boolean
                           autoCrmHoursEnabled,
                           crmStartTime,
                           autoCrmSkipSunday,
-                          timezoneOffsetHours
+                          timezoneOffsetHours,
+                          autoCrmSkipNeedHuman
                         );
                         return (
                           <tr
@@ -1412,7 +1421,8 @@ export function CrmPage({ isActive = true, onOpenInInbox }: { isActive?: boolean
                       autoCrmHoursEnabled,
                       crmStartTime,
                       autoCrmSkipSunday,
-                      timezoneOffsetHours
+                      timezoneOffsetHours,
+                      autoCrmSkipNeedHuman
                     );
                     return (
                       <div key={c.id} className="space-y-2.5 p-4">
@@ -1607,6 +1617,19 @@ export function CrmPage({ isActive = true, onOpenInInbox }: { isActive?: boolean
                   <Switch
                     checked={autoCrmEscalateOnReply}
                     onCheckedChange={setAutoCrmEscalateOnReply}
+                  />
+                </div>
+
+                <div className="flex items-center justify-between gap-2 rounded-lg border bg-muted/20 p-3 sm:col-span-2">
+                  <div>
+                    <p className="text-xs font-medium">Jeda Layer CRM Saat Status Butuh Admin</p>
+                    <p className="text-[11px] text-muted-foreground">
+                      Jika aktif, jadwal kirim layer CRM ditahan sementara selama status chat Butuh Admin / CRM Butuh Admin. Jika mati (default), layer CRM tetap terkirim sesuai jadwal tanpa peduli siapa yang terakhir chat.
+                    </p>
+                  </div>
+                  <Switch
+                    checked={autoCrmSkipNeedHuman}
+                    onCheckedChange={setAutoCrmSkipNeedHuman}
                   />
                 </div>
               </div>

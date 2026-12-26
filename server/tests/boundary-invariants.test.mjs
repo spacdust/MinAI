@@ -112,7 +112,7 @@ describe("MinAI Boundary & Invariant Test Suite (BUG-001 to BUG-056)", () => {
     assert.equal(ids.has(doneLead.id), false, "completed followup_step lead must be excluded");
   });
 
-  it("prevents CRM batch-50 starvation from NEED_HUMAN/CRM_NEED_HUMAN and anchors to last_order_at ([BUG-015], [BUG-025], [BUG-056])", () => {
+  it("prevents CRM batch-50 starvation from NEED_HUMAN/CRM_NEED_HUMAN and anchors to last_order_at ([BUG-015], [BUG-025], [BUG-056])", async () => {
     const crmRules = parseCrmRules(
       JSON.stringify([
         { id: "c2", delayDays: 365, mode: "manual", message: "1 tahun" },
@@ -181,6 +181,17 @@ describe("MinAI Boundary & Invariant Test Suite (BUG-001 to BUG-056)", () => {
     assert.equal(activeIds.has(validCrm.id), true, "Valid paused-AI CRM contact must not be starved");
     assert.equal(activeIds.has(needHumanCrm.id), true, "CRM_NEED_HUMAN contact must still receive CRM layers");
     assert.equal(activeIds.has(doneCrm.id), false);
+
+    // When auto_crm_skip_need_human is enabled, CRM_NEED_HUMAN must be excluded from scheduler and policyGate
+    const { evaluateLeadPolicy } = await import("../dist/automation/policyGate.js");
+    settingsRepo.set("auto_crm_skip_need_human", "true", accountId);
+    const activeWhenSkipped = crmRepo.listActiveForScheduler(accountId, 3);
+    assert.equal(activeWhenSkipped.some((c) => c.id === needHumanCrm.id), false);
+    const refreshedNeedHumanLead = leadRepo.findById(needHumanLead.id);
+    assert.ok(refreshedNeedHumanLead);
+    assert.equal(evaluateLeadPolicy(accountId, refreshedNeedHumanLead).canSendCrmLayer, false);
+    settingsRepo.set("auto_crm_skip_need_human", "false", accountId);
+    assert.equal(evaluateLeadPolicy(accountId, refreshedNeedHumanLead).canSendCrmLayer, true);
 
     // Verify markCrmSent preserves last_order_at (Hari ke-N stays anchored to order date)
     const beforeOrderAt = validCrm.last_order_at;

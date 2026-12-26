@@ -540,9 +540,15 @@ export const crmRepo = {
   },
 
   listActiveForScheduler(accountId?: number, maxSteps?: number): CrmContact[] {
+    const skipNeedHuman =
+      accountId !== undefined
+        ? settingsRepo.get("auto_crm_skip_need_human", accountId) === "true"
+        : false;
     const conditions = [
       `c.crm_enabled = 1`,
-      `COALESCE(l.status, '') != 'WHITELIST'`,
+      skipNeedHuman
+        ? `COALESCE(l.status, '') NOT IN ('NEED_HUMAN', 'CRM_NEED_HUMAN', 'WHITELIST')`
+        : `COALESCE(l.status, '') != 'WHITELIST'`,
     ];
     const params: Array<string | number> = [];
     if (accountId !== undefined) {
