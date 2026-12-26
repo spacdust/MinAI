@@ -126,7 +126,7 @@ describe("MinAI Boundary & Invariant Test Suite (BUG-001 to BUG-056)", () => {
       "CRM rules should clamp to 365 and sort ascending"
     );
 
-    // Create 60 contacts whose linked lead is CRM_NEED_HUMAN or NEED_HUMAN
+    // Create 60 contacts whose linked lead is WHITELIST or CRM-paused (excluded from scheduler)
     for (let i = 0; i < 60; i++) {
       const phone = `62822200${String(i).padStart(4, "0")}`;
       const lead = leadRepo.upsertFromIncoming({
@@ -135,9 +135,29 @@ describe("MinAI Boundary & Invariant Test Suite (BUG-001 to BUG-056)", () => {
         phone,
         pushName: `Blocked ${i}`,
       });
-      leadRepo.updateStatus(lead.id, i % 2 === 0 ? "CRM_NEED_HUMAN" : "NEED_HUMAN");
-      crmRepo.upsertFromOrder({ accountId, phone, name: `Blocked ${i}`, leadId: lead.id });
+      const crm = crmRepo.upsertFromOrder({ accountId, phone, name: `Blocked ${i}`, leadId: lead.id });
+      if (i % 2 === 0) {
+        leadRepo.updateStatus(lead.id, "WHITELIST");
+      } else if (crm) {
+        crmRepo.update(crm.id, { crm_enabled: false });
+      }
     }
+
+    // NEED_HUMAN / CRM_NEED_HUMAN must STILL remain eligible for scheduled CRM layers
+    const needHumanPhone = "628222999000";
+    const needHumanLead = leadRepo.upsertFromIncoming({
+      accountId,
+      jid: `${needHumanPhone}@s.whatsapp.net`,
+      phone: needHumanPhone,
+      pushName: "Need Human CRM",
+    });
+    leadRepo.updateStatus(needHumanLead.id, "CRM_NEED_HUMAN");
+    const needHumanCrm = crmRepo.upsertFromOrder({
+      accountId,
+      phone: needHumanPhone,
+      name: "Need Human CRM",
+      leadId: needHumanLead.id,
+    });
 
     // Create valid paused-AI lead (must STILL be eligible for CRM per [BUG-015])
     const validPhone = "628222999001";
@@ -157,8 +177,9 @@ describe("MinAI Boundary & Invariant Test Suite (BUG-001 to BUG-056)", () => {
 
     const active = crmRepo.listActiveForScheduler(accountId, 3);
     const activeIds = new Set(active.map((c) => c.id));
-    assert.equal(active.length, 1, "All 60 NEED_HUMAN/CRM_NEED_HUMAN and completed contacts must be excluded");
+    assert.equal(active.length, 2, "All 60 WHITELIST/paused and completed contacts must be excluded while NEED_HUMAN remains eligible");
     assert.equal(activeIds.has(validCrm.id), true, "Valid paused-AI CRM contact must not be starved");
+    assert.equal(activeIds.has(needHumanCrm.id), true, "CRM_NEED_HUMAN contact must still receive CRM layers");
     assert.equal(activeIds.has(doneCrm.id), false);
 
     // Verify markCrmSent preserves last_order_at (Hari ke-N stays anchored to order date)

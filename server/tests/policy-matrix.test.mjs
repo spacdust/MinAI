@@ -276,8 +276,7 @@ describe("MinAI Exhaustive State-Matrix & Fail-Safe Policy Gate Suite", () => {
 
                   const expectedCrmLayer =
                     expectedIsCrm &&
-                    arch.key !== "CRM_PAUSED" &&
-                    arch.key !== "CRM_NEED_HUMAN";
+                    arch.key !== "CRM_PAUSED";
                   assert.equal(policy.canSendCrmLayer, expectedCrmLayer, `canSendCrmLayer mismatch ${tag}`);
 
                   const expectedEscalate =

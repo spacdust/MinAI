@@ -123,13 +123,12 @@ export function evaluateLeadPolicy(
   }
   const canSendScheduledFollowUp = followUpBlockReason === null;
 
-  // 4. CRM Layer eligibility
+  // 4. CRM Layer eligibility (independent of who chatted last or NEED_HUMAN/CRM_NEED_HUMAN status)
   let crmLayerBlockReason: string | null = null;
   if (isGroup) crmLayerBlockReason = "chat_grup";
   else if (isWhitelisted) crmLayerBlockReason = "status_whitelist";
   else if (!crmContact || !isCrm) crmLayerBlockReason = "not_crm_contact";
   else if (!crmContact.crm_enabled || Boolean(lead.crm_paused)) crmLayerBlockReason = "crm_contact_paused";
-  else if (HUMAN_ESCALATED_STATUSES.has(lead.status)) crmLayerBlockReason = `status_${lead.status}`;
   const canSendCrmLayer = crmLayerBlockReason === null;
 
   // 5. Unpause AI only if auto_crm_resume_ai ON, AI CRM switch ON, and lead not escalated/blocked

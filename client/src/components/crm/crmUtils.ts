@@ -58,9 +58,6 @@ export function formatCrmCountdown(
   if (contact.lead_status === "WHITELIST") {
     return { text: "Whitelist (Non-CRM)", ready: false };
   }
-  if (contact.lead_status === "CRM_NEED_HUMAN" || contact.lead_status === "NEED_HUMAN") {
-    return { text: "Menunggu balasan admin (Butuh Admin)", ready: false };
-  }
   const step = contact.crm_step ?? 0;
   if (step >= layers.length) return { text: "Semua layer selesai", ready: false };
   const rule = layers[step];
