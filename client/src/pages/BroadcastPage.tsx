@@ -39,6 +39,7 @@ import { useToast } from "@/components/ui/toast";
 import { getSocket } from "@/lib/socket";
 import {
   api,
+  getActiveAccountId,
   type BroadcastStatusSnapshot,
 } from "@/services/api";
 import { cn } from "@/lib/utils";
@@ -96,6 +97,7 @@ export function BroadcastPage({ leads, waLabels }: BroadcastPageProps) {
 
     const socket = getSocket();
     const onProgress = (data: BroadcastStatusSnapshot) => {
+      if (data.accountId !== getActiveAccountId()) return;
       setSnapshot(data);
     };
     socket.on("broadcast:progress", onProgress);
@@ -104,6 +106,17 @@ export function BroadcastPage({ leads, waLabels }: BroadcastPageProps) {
       socket.off("broadcast:progress", onProgress);
     };
   }, [isDev]);
+
+  useEffect(() => {
+    if (!isDev || snapshot?.status !== "running") return;
+    const timer = window.setInterval(() => {
+      void api
+        .getBroadcastStatus()
+        .then((res) => setSnapshot(res))
+        .catch(() => {});
+    }, 2000);
+    return () => window.clearInterval(timer);
+  }, [isDev, snapshot?.status]);
 
   const resolvedRecipients = useMemo(() => {
     const validLeads = leads.filter(

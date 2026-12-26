@@ -200,11 +200,9 @@ function buildSnapshot(state: InternalJobState): BroadcastJobSnapshot {
   };
 }
 
-function emitToAccount(accountId: number, event: string, payload: unknown): void {
+function emitToAccount(_accountId: number, event: string, payload: unknown): void {
   if (!ioInstance) return;
-  if (typeof ioInstance.to === "function") {
-    ioInstance.to(`account:${accountId}`).emit(event, payload);
-  } else if (typeof ioInstance.emit === "function") {
+  if (typeof ioInstance.emit === "function") {
     ioInstance.emit(event, payload);
   }
 }
@@ -323,10 +321,14 @@ async function processNextItem(accountId: number): Promise<void> {
       const updatedLead = leadRepo.setBroadcastState(lead.id, true, state.replyMode) ?? lead;
 
       emitToAccount(accountId, "chat:message", {
+        accountId,
         leadId: lead.id,
         message: savedMsg,
       });
-      emitToAccount(accountId, "lead:updated", updatedLead);
+      emitToAccount(accountId, "lead:updated", {
+        accountId,
+        lead: updatedLead,
+      });
 
       nextItem.status = "sent";
       nextItem.sentAt = new Date().toISOString();
