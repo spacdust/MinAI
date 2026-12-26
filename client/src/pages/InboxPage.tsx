@@ -1620,9 +1620,6 @@ export function InboxPage({
     try {
       const res = await api.updateLeadStatus(selectedLead.id, status);
       onLeadUpdated(res.lead);
-      if (statusFilter !== "ALL" && statusFilter !== status) {
-        setStatusFilter(status);
-      }
       if (status === "WHITELIST") {
         setFilter("whitelist");
       } else if (filter === "whitelist") {
