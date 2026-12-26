@@ -232,6 +232,8 @@ export function InboxPage({
   const [mobileShowChat, setMobileShowChat] = useState(false);
   const [messages, setMessages] = useState<Message[]>([]);
   const [messagesLeadId, setMessagesLeadId] = useState<number | null>(null);
+  const [messageLoadError, setMessageLoadError] = useState<string | null>(null);
+  const [reloadMessagesTick, setReloadMessagesTick] = useState(0);
   const [search, setSearch] = useState("");
   const [filter, setFilter] = useState<InboxFilter>("all");
   const [showScrollBottom, setShowScrollBottom] = useState(false);
@@ -881,6 +883,7 @@ export function InboxPage({
       return null;
     });
     setImageCaption("");
+    setMessageLoadError(null);
     if (!selectedLeadId) {
       setMessages([]);
       setMessagesLeadId(null);
@@ -924,6 +927,7 @@ export function InboxPage({
     void req
       .then((res) => {
         if (cancelled) return;
+        setMessageLoadError(null);
         messagesCacheRef.current.set(selectedLeadId, res.messages);
         try {
           const key = `minai_msg_cache_v1_${getActiveAccountId()}`;
@@ -963,10 +967,13 @@ export function InboxPage({
       })
       .catch((err) => {
         if (cancelled) return;
+        const msg = err instanceof Error ? err.message : "Koneksi ke server lambat atau terputus";
+        setMessageLoadError(msg);
+        setMessagesLeadId(selectedLeadId);
         toast({
           type: "error",
           title: "Gagal memuat percakapan",
-          description: err instanceof Error ? err.message : undefined,
+          description: msg,
         });
       });
 
@@ -1060,7 +1067,7 @@ export function InboxPage({
       socket.off("settings:updated", onSettingsUpdated);
       socket.off("chat:presence", onPresence);
     };
-  }, [selectedLeadId, toast]);
+  }, [selectedLeadId, reloadMessagesTick, toast]);
 
   useEffect(() => {
     void api
@@ -3567,6 +3574,22 @@ export function InboxPage({
                   <div className="flex items-center justify-center gap-2 py-10 text-xs text-muted-foreground">
                     <Loader2 className="h-4 w-4 animate-spin" />
                     <span>Memuat percakapan...</span>
+                  </div>
+                )}
+                {selectedLeadId && messageLoadError && messages.length === 0 && (
+                  <div className="flex flex-col items-center justify-center gap-2 py-10 text-center text-xs text-muted-foreground">
+                    <span>Gagal memuat percakapan ({messageLoadError})</span>
+                    <button
+                      type="button"
+                      onClick={() => {
+                        setMessageLoadError(null);
+                        setMessagesLeadId(null);
+                        setReloadMessagesTick((t) => t + 1);
+                      }}
+                      className="rounded-lg border border-border bg-card px-3 py-1.5 text-xs font-medium text-foreground hover:bg-accent"
+                    >
+                      Coba Muat Ulang
+                    </button>
                   </div>
                 )}
                 {selectedLeadId && messagesLeadId === selectedLeadId && messages.length > 0 && messages.length <= 5 && (

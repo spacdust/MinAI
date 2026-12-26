@@ -541,7 +541,9 @@ export const api = {
       }
     ),
   getLeadMessages: (leadId: number) =>
-    requestJson<{ lead: Lead; messages: Message[] }>(`/api/leads/${leadId}/messages`),
+    requestJson<{ lead: Lead; messages: Message[] }>(`/api/leads/${leadId}/messages`, {
+      signal: typeof AbortSignal !== "undefined" && "timeout" in AbortSignal ? AbortSignal.timeout(12_000) : undefined,
+    }),
   toggleLeadPause: (leadId: number) =>
     requestJson<{ lead: Lead }>(`/api/leads/${leadId}/toggle-pause`, { method: "POST" }),
   toggleFollowUpPause: (leadId: number, paused?: boolean) =>
