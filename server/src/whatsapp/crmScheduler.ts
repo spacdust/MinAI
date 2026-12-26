@@ -323,13 +323,32 @@ export async function sendCrmLayerToContact(
     }
   }
 
-  if (layerIndex === 0 && linkedLead) {
+  const labelLead = linkedLead ?? leadRepo.findByPhone(cleanPhone, accountId);
+  if (layerIndex === 0 && labelLead) {
     const applyLabelName = settingsRepo.get("auto_crm_apply_label_name", accountId)?.trim();
     if (applyLabelName) {
       const targetLabel = labelRepo.findByName(applyLabelName, accountId);
       if (targetLabel) {
-        await syncAssignChatLabel(linkedLead.jid, linkedLead.id, targetLabel.id, true, false, accountId).catch(
-          (err) => logger.warn({ err, accountId, contactId: fresh.id }, "Failed to apply CRM label")
+        try {
+          await syncAssignChatLabel(labelLead.jid, labelLead.id, targetLabel.id, true, false, accountId);
+        } catch (err) {
+          logger.warn(
+            { err, accountId, contactId: fresh.id, labelName: applyLabelName },
+            "Failed to sync CRM label to WhatsApp, attaching locally"
+          );
+          labelRepo.attachToLead(labelLead.id, targetLabel.id, accountId);
+          const refreshed = leadRepo.findById(labelLead.id);
+          if (refreshed) {
+            io.emit("lead:updated", {
+              accountId,
+              lead: { ...refreshed, labels: labelRepo.getForLead(refreshed.id) },
+            });
+          }
+        }
+      } else {
+        logger.warn(
+          { accountId, contactId: fresh.id, applyLabelName },
+          "CRM Layer #1 apply label not found in wa_labels"
         );
       }
     }
