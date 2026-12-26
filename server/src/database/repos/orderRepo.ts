@@ -16,10 +16,11 @@ export const orderRepo = {
     notes?: string;
   }): Order {
     const db = getDb();
-    const leadRow = db.prepare(`SELECT account_id FROM leads WHERE id = ?`).get(input.leadId) as
-      | { account_id: number }
+    const leadRow = db.prepare(`SELECT account_id, phone FROM leads WHERE id = ?`).get(input.leadId) as
+      | { account_id: number; phone: string }
       | undefined;
     const accountId = input.accountId ?? leadRow?.account_id ?? 1;
+    const crmPhone = leadRow?.phone?.trim() || input.phone;
     const result = db
       .prepare(
         `INSERT INTO orders (account_id, lead_id, customer_name, phone, address, items_summary, notes)
@@ -50,14 +51,14 @@ export const orderRepo = {
 
     crmRepo.upsertFromOrder({
       accountId,
-      phone: input.phone,
+      phone: crmPhone,
       name: input.customerName,
       leadId: input.leadId,
       orderedAt: created.created_at,
       respectRequireLabel: true,
     });
 
-    automationLogRepo.markConvertedForLead(input.leadId, input.phone, created.id, accountId);
+    automationLogRepo.markConvertedForLead(input.leadId, crmPhone, created.id, accountId);
 
     return created;
   },

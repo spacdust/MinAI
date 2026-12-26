@@ -1,4 +1,4 @@
-import { Suspense, lazy, useEffect, useMemo, useRef, useState } from "react";
+import { Component, type ErrorInfo, type ReactNode, Suspense, lazy, useEffect, useMemo, useRef, useState } from "react";
 import { Loader2 } from "lucide-react";
 import { HistorySyncBanner, type HistorySyncBannerData } from "@/components/HistorySyncBanner";
 import { Sidebar } from "@/components/Sidebar";
@@ -7,31 +7,95 @@ import { ToastProvider, useToast } from "@/components/ui/toast";
 import { getSocket } from "@/lib/socket";
 import { api, getActiveAccountId, setActiveAccountId } from "@/services/api";
 
-const OverviewPage = lazy(() =>
+function lazyWithRetry<T extends React.ComponentType<any>>(
+  factory: () => Promise<{ default: T }>
+) {
+  return lazy(async () => {
+    try {
+      const mod = await factory();
+      if (typeof window !== "undefined") {
+        window.sessionStorage.removeItem("minai_chunk_reload");
+      }
+      return mod;
+    } catch (err) {
+      if (typeof window !== "undefined") {
+        const alreadyReloaded = window.sessionStorage.getItem("minai_chunk_reload");
+        if (!alreadyReloaded) {
+          window.sessionStorage.setItem("minai_chunk_reload", "1");
+          window.location.reload();
+        }
+      }
+      throw err;
+    }
+  });
+}
+
+class AppErrorBoundary extends Component<
+  { children: ReactNode },
+  { hasError: boolean; message: string }
+> {
+  constructor(props: { children: ReactNode }) {
+    super(props);
+    this.state = { hasError: false, message: "" };
+  }
+
+  static getDerivedStateFromError(error: Error) {
+    return { hasError: true, message: error?.message || "Terjadi kesalahan tampilan" };
+  }
+
+  componentDidCatch(error: Error, info: ErrorInfo) {
+    console.error("[MinAI ErrorBoundary]", error, info);
+  }
+
+  render() {
+    if (this.state.hasError) {
+      return (
+        <div className="flex min-h-screen flex-col items-center justify-center gap-4 bg-background p-6 text-center text-foreground">
+          <div className="max-w-md space-y-2 rounded-2xl border border-border bg-card p-6 shadow-xl">
+            <h2 className="text-base font-semibold">Tampilan Perlu Dimuat Ulang</h2>
+            <p className="text-xs text-muted-foreground">
+              Terjadi gangguan sementara pada komponen halaman ({this.state.message}).
+            </p>
+            <button
+              type="button"
+              onClick={() => window.location.reload()}
+              className="mt-2 inline-flex h-9 items-center justify-center rounded-lg bg-primary px-4 text-xs font-semibold text-primary-foreground hover:opacity-90"
+            >
+              Muat Ulang Halaman
+            </button>
+          </div>
+        </div>
+      );
+    }
+    return this.props.children;
+  }
+}
+
+const OverviewPage = lazyWithRetry(() =>
   import("@/pages/OverviewPage").then((m) => ({ default: m.OverviewPage }))
 );
-const InboxPage = lazy(() =>
+const InboxPage = lazyWithRetry(() =>
   import("@/pages/InboxPage").then((m) => ({ default: m.InboxPage }))
 );
-const LeadsOrdersPage = lazy(() =>
+const LeadsOrdersPage = lazyWithRetry(() =>
   import("@/pages/LeadsOrdersPage").then((m) => ({ default: m.LeadsOrdersPage }))
 );
-const FollowUpPage = lazy(() =>
+const FollowUpPage = lazyWithRetry(() =>
   import("@/pages/FollowUpPage").then((m) => ({ default: m.FollowUpPage }))
 );
-const CrmPage = lazy(() =>
+const CrmPage = lazyWithRetry(() =>
   import("@/pages/CrmPage").then((m) => ({ default: m.CrmPage }))
 );
-const BroadcastPage = lazy(() =>
+const BroadcastPage = lazyWithRetry(() =>
   import("@/pages/BroadcastPage").then((m) => ({ default: m.BroadcastPage }))
 );
-const KnowledgePage = lazy(() =>
+const KnowledgePage = lazyWithRetry(() =>
   import("@/pages/KnowledgePage").then((m) => ({ default: m.KnowledgePage }))
 );
-const SettingsPage = lazy(() =>
+const SettingsPage = lazyWithRetry(() =>
   import("@/pages/SettingsPage").then((m) => ({ default: m.SettingsPage }))
 );
-const LogsPage = lazy(() =>
+const LogsPage = lazyWithRetry(() =>
   import("@/pages/LogsPage").then((m) => ({ default: m.LogsPage }))
 );
 import type {
@@ -383,7 +447,10 @@ function DashboardShell() {
       setWaState((prev) => ({ ...prev, status: "qr", qr: payload.qr }));
     };
 
-    const onLeadUpdated = ({ accountId, lead }: { accountId?: number; lead: Lead }) => {
+    const onLeadUpdated = (payload: { accountId?: number; lead?: Lead } | undefined) => {
+      const lead = payload?.lead;
+      if (!lead?.id) return;
+      const accountId = payload?.accountId;
       if ((accountId ?? lead.account_id ?? activeAccountId) !== activeAccountId) return;
       setLeads((prev) => {
         const existing = prev.find((l) => l.id === lead.id);
@@ -1041,9 +1108,11 @@ function DashboardShell() {
 
 export function App() {
   return (
-    <ToastProvider>
-      <DashboardShell />
-    </ToastProvider>
+    <AppErrorBoundary>
+      <ToastProvider>
+        <DashboardShell />
+      </ToastProvider>
+    </AppErrorBoundary>
   );
 }
 

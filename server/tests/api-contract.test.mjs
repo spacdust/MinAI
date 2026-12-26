@@ -1338,4 +1338,38 @@ describe("MinAI HTTP API & Socket.IO Contract Suite", () => {
     assert.ok(found);
     assert.equal(found.automation_channel, "broadcast");
   });
+
+  it("POST /api/leads/:id/orders with a different recipient phone keeps CRM anchored to lead WA phone without duplicating CRM", async () => {
+    const { crmRepo, settingsRepo } = await import("../dist/database/repositories.js");
+    const prevRequireLabel = settingsRepo.get("auto_crm_require_label", 1);
+    settingsRepo.set("auto_crm_require_label", "", 1);
+    try {
+      const lead = leadRepo.upsertFromIncoming({
+        accountId: 1,
+        jid: "628158789004@s.whatsapp.net",
+        phone: "628158789004",
+        pushName: "Ibu Ellen",
+      });
+      const orderRes = await fetch(`${baseUrl}/api/leads/${lead.id}/orders`, {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({
+          customerName: "Ibu Ellen",
+          phone: "081511555570",
+          address: "Jl. Mawar No 5",
+          itemsSummary: "2 Cup",
+        }),
+      });
+      assert.equal(orderRes.status, 200);
+      const { order } = await orderRes.json();
+      assert.equal(order.phone, "081511555570");
+
+      assert.equal(crmRepo.findByPhone("6281511555570", 1), undefined);
+      const primaryCrm = crmRepo.findByPhone("628158789004", 1);
+      assert.ok(primaryCrm);
+      assert.equal(primaryCrm.lead_id, lead.id);
+    } finally {
+      settingsRepo.set("auto_crm_require_label", prevRequireLabel ?? "", 1);
+    }
+  });
 });

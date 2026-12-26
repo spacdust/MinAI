@@ -338,10 +338,37 @@ export const crmRepo = {
       ).map((r) => r.id)
     );
 
+    const leadPhoneById = new Map<number, string>();
+    for (const r of db
+      .prepare(`SELECT id, phone FROM leads WHERE account_id = ?`)
+      .all(accountId) as Array<{ id: number; phone: string }>) {
+      const norm = normalizeIndoPhone(r.phone);
+      if (norm) leadPhoneById.set(r.id, norm);
+    }
+
+    // Bersihkan duplikat CRM yang terlanjur tercatat memakai nomor penerima form (bukan nomor WA lead)
+    db.prepare(
+      `DELETE FROM crm_contacts
+       WHERE account_id = ?
+         AND lead_id IS NOT NULL
+         AND EXISTS (
+           SELECT 1 FROM leads l
+           WHERE l.id = crm_contacts.lead_id
+             AND l.account_id = crm_contacts.account_id
+             AND l.phone != ''
+             AND crm_contacts.phone != l.phone
+             AND EXISTS (
+               SELECT 1 FROM crm_contacts c2
+               WHERE c2.account_id = crm_contacts.account_id
+                 AND c2.phone = l.phone
+             )
+         )`
+    ).run(accountId);
+
     let count = 0;
     for (const o of orders) {
       if (whitelistedLeadIds.has(o.lead_id)) continue;
-      const phone = normalizeIndoPhone(o.phone);
+      const phone = leadPhoneById.get(o.lead_id) || normalizeIndoPhone(o.phone);
       if (!phone) continue;
       if (requireLabel && !allowedLeadIds.has(o.lead_id) && !allowedPhones.has(phone)) {
         continue;
