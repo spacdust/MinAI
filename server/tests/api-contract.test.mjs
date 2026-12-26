@@ -1271,6 +1271,11 @@ describe("MinAI HTTP API & Socket.IO Contract Suite", () => {
     assert.equal(res.status, 200);
     const text = await res.text();
     assert.ok(!text.includes("6281234500111"), "Non-ORDERED imported lead must be excluded by status=ORDERED");
+
+    const multiLabelRes = await fetch(`${baseUrl}/api/leads?accountId=1&labelId=lbl_a,lbl_b`);
+    assert.equal(multiLabelRes.status, 200);
+    const multiLabelBody = await multiLabelRes.json();
+    assert.ok(Array.isArray(multiLabelBody.leads));
   });
 
   it("Broadcast API endpoints validate input, manage queue state, and preserve broadcast channel tag", async () => {

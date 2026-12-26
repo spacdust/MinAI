@@ -183,10 +183,22 @@ export const leadRepo = {
         )`
       );
     } else if (opts.labelId && opts.labelId !== "ALL") {
-      conditions.push(
-        `EXISTS (SELECT 1 FROM lead_labels ll WHERE ll.account_id = l.account_id AND ll.lead_id = l.id AND ll.label_id = ?)`
-      );
-      params.push(opts.labelId);
+      const labelIds = opts.labelId
+        .split(",")
+        .map((id) => id.trim())
+        .filter(Boolean);
+      if (labelIds.length === 1) {
+        conditions.push(
+          `EXISTS (SELECT 1 FROM lead_labels ll WHERE ll.account_id = l.account_id AND ll.lead_id = l.id AND ll.label_id = ?)`
+        );
+        params.push(labelIds[0]);
+      } else if (labelIds.length > 1) {
+        const ph = labelIds.map(() => "?").join(", ");
+        conditions.push(
+          `EXISTS (SELECT 1 FROM lead_labels ll WHERE ll.account_id = l.account_id AND ll.lead_id = l.id AND ll.label_id IN (${ph}))`
+        );
+        params.push(...labelIds);
+      }
     }
     if (opts.contactSaved === "saved") {
       conditions.push(`l.contact_saved_at IS NOT NULL`);

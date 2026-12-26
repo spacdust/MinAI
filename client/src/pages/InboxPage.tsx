@@ -563,13 +563,30 @@ export function InboxPage({
 
   useEffect(() => {
     const trimmedSearch = search.trim();
+    const orderInProgressLabelIds =
+      filter === "order_in_progress"
+        ? waLabels
+            .filter((lb) =>
+              inProgressOrderLabelSet.has(
+                lb.name.replace(/[\u200e\u200f]/g, "").trim().toLowerCase()
+              )
+            )
+            .map((lb) => lb.id)
+        : [];
+    const effectiveLabelId =
+      labelFilterId !== "ALL"
+        ? labelFilterId
+        : orderInProgressLabelIds.length > 0
+          ? orderInProgressLabelIds.join(",")
+          : undefined;
     const needsServerQuery =
       labelFilterId !== "ALL" ||
       statusFilter !== "ALL" ||
       trimmedSearch.length > 0 ||
       filter === "paused" ||
       filter === "need_human" ||
-      filter === "whitelist";
+      filter === "whitelist" ||
+      (filter === "order_in_progress" && orderInProgressLabelIds.length > 0);
     if (!needsServerQuery) {
       setServerFilteredLeads(null);
       return;
@@ -589,7 +606,7 @@ export function InboxPage({
                   : statusFilter !== "ALL"
                     ? statusFilter
                     : undefined,
-            labelId: labelFilterId !== "ALL" ? labelFilterId : undefined,
+            labelId: effectiveLabelId,
             pausedOnly: filter === "paused" ? true : undefined,
             limit: 500,
           })
@@ -609,7 +626,7 @@ export function InboxPage({
       cancelled = true;
       clearTimeout(timer);
     };
-  }, [labelFilterId, statusFilter, search, filter]);
+  }, [labelFilterId, statusFilter, search, filter, waLabels, inProgressOrderLabelSet]);
 
   const mergedLeads = useMemo(() => {
     if (!serverFilteredLeads) return leads;
