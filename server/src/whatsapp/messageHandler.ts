@@ -707,10 +707,25 @@ export async function handleIncomingMessages(
     });
 
     if (!isGroup && lead.broadcast_pending_reply === 1) {
+      const replyMode = lead.broadcast_reply_mode;
       lead = leadRepo.setBroadcastState(lead.id, false) ?? lead;
-      if (lead.broadcast_reply_mode === "admin" && lead.status !== "WHITELIST") {
-        lead = leadRepo.updateStatus(lead.id, "NEED_HUMAN") ?? lead;
-        lead = leadRepo.setPaused(lead.id, true) ?? lead;
+      if (lead.status !== "WHITELIST") {
+        if (replyMode === "admin") {
+          lead = leadRepo.updateStatus(lead.id, "NEED_HUMAN") ?? lead;
+          lead = leadRepo.setPaused(lead.id, true) ?? lead;
+        } else {
+          // Mode "ai" (Dijawab AI Otomatis): aktifkan kembali AI untuk nomor ini saat pelanggan membalas
+          if (lead.is_paused) {
+            lead = leadRepo.setPaused(lead.id, false) ?? lead;
+          }
+          if (
+            lead.status === "NEED_HUMAN" ||
+            lead.status === "CRM_NEED_HUMAN" ||
+            lead.status === "HISTORY_CHAT"
+          ) {
+            lead = leadRepo.updateStatus(lead.id, "ASKING") ?? lead;
+          }
+        }
       }
     }
 

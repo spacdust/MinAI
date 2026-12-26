@@ -309,7 +309,7 @@ async function processNextItem(accountId: number): Promise<void> {
         accountId,
         leadId: lead.id,
         waMessageId,
-        senderType: "admin",
+        senderType: "bot",
         messageType: hasImage ? "image" : "text",
         content: text,
         mediaUrl: hasImage ? state.mediaUrl : null,
