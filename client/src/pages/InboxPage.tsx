@@ -946,6 +946,9 @@ export function InboxPage({
         }
         setMessages(res.messages);
         setMessagesLeadId(selectedLeadId);
+        if (res.lead && onLeadUpdated) {
+          onLeadUpdated(res.lead);
+        }
         // Auto-request older WA history once per session when a chat only has <= 5 messages
         if (
           res.messages.length > 0 &&
