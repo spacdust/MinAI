@@ -229,15 +229,25 @@ export function KnowledgePage() {
     };
 
     const loadAll = () => {
-      void api.getKnowledge().then((res) => {
-        setRawFiles(res.rawFiles);
-        const currentTab = activeTabRef.current;
-        const currentFile = getFileNameForTab(currentTab);
-        const currentContent = res.rawFiles[currentFile] ?? "";
-        setRawDraft(currentContent);
-        syncVisualFromRaw(currentTab, currentContent);
-        setKnowledgeLoaded(true);
-      });
+      void api
+        .getKnowledge()
+        .then((res) => {
+          setRawFiles(res.rawFiles);
+          const currentTab = activeTabRef.current;
+          const currentFile = getFileNameForTab(currentTab);
+          const currentContent = res.rawFiles[currentFile] ?? "";
+          setRawDraft(currentContent);
+          syncVisualFromRaw(currentTab, currentContent);
+          setKnowledgeLoaded(true);
+        })
+        .catch((err) => {
+          setKnowledgeLoaded(true);
+          toast({
+            type: "error",
+            title: "Gagal memuat data knowledge/katalog",
+            description: err instanceof Error ? err.message : undefined,
+          });
+        });
       void api
         .getSettings()
         .then((res) => applySettings(res.settings))
