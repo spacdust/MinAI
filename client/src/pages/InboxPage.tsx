@@ -610,6 +610,7 @@ export function InboxPage({
                     : undefined,
             labelId: effectiveLabelId,
             pausedOnly: filter === "paused" ? true : undefined,
+            compact: true,
             limit: 500,
           })
           .then((res) => {
@@ -2099,6 +2100,7 @@ export function InboxPage({
           <button
             key={lead.id}
             type="button"
+            style={{ contentVisibility: "auto", containIntrinsicSize: "76px" }}
             onMouseEnter={() => prefetchLeadMessages(lead.id)}
             onClick={() => {
               setSelectedLeadId(lead.id);

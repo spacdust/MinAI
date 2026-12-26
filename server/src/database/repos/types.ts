@@ -146,6 +146,7 @@ export interface LeadQueryOptions {
   endDate?: string;
   forExport?: boolean;
   excludeGroups?: boolean;
+  compact?: boolean;
   page?: number;
   limit?: number;
 }
@@ -159,6 +160,7 @@ export interface OrderQueryOptions {
   endDate?: string;
   forExport?: boolean;
   excludeGroups?: boolean;
+  compact?: boolean;
   page?: number;
   limit?: number;
 }

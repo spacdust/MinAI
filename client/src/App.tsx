@@ -272,7 +272,7 @@ function DashboardShell() {
             if (!disposed && seq === activeLoadSeqRef.current) setStats(s);
           })
           .catch(() => {});
-      }, 800);
+      }, 1800);
     };
 
     let lastSyncAt = 0;
@@ -357,7 +357,7 @@ function DashboardShell() {
         })
         .catch(() => {});
       void api
-        .getLeads({ limit: 400 })
+        .getLeads({ limit: 400, compact: true })
         .then((r) => {
           if (isStale()) return;
           setLeads(r.leads);
@@ -576,7 +576,7 @@ function DashboardShell() {
         if (deferredSyncTimer) clearTimeout(deferredSyncTimer);
         if (historySyncTimer) clearTimeout(historySyncTimer);
         historySyncTimer = setTimeout(() => {
-          void api.getLeads({ limit: 400 }).then((r) => setLeads(r.leads)).catch(() => {});
+          void api.getLeads({ limit: 400, compact: true }).then((r) => setLeads(r.leads)).catch(() => {});
           refreshStats();
         }, 450);
       }

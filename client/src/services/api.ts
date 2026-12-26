@@ -293,6 +293,7 @@ export const api = {
     pausedOnly?: boolean;
     fbOnly?: boolean;
     excludeGroups?: boolean;
+    compact?: boolean;
     dateRange?: "today" | "7d" | "30d" | "all" | "custom";
     startDate?: string;
     endDate?: string;
@@ -309,6 +310,7 @@ export const api = {
     if (params?.pausedOnly) qs.set("pausedOnly", "true");
     if (params?.fbOnly) qs.set("fbOnly", "true");
     if (params?.excludeGroups) qs.set("excludeGroups", "true");
+    if (params?.compact) qs.set("compact", "1");
     if (params?.dateRange) qs.set("dateRange", params.dateRange);
     if (params?.dateRange === "custom" && params.startDate) qs.set("startDate", params.startDate);
     if (params?.dateRange === "custom" && params.endDate) qs.set("endDate", params.endDate);

@@ -45,6 +45,8 @@ import { getMediaDir, saveOutgoingMediaBuffer } from "../../whatsapp/media.js";
 import { parseAccountId, uploadImage } from "./helpers.js";
 
 export function registerLeadsOrdersRoutes(apiRouter: Router, io: SocketIOServer): void {
+  const statsCache = new Map<string, { expiresAt: number; data: ReturnType<typeof leadRepo.getStats> }>();
+
   apiRouter.get("/stats", (req, res) => {
     const accountId = parseAccountId(req);
     const q = req.query as Record<string, string | undefined>;
@@ -57,7 +59,17 @@ export function registerLeadsOrdersRoutes(apiRouter: Router, io: SocketIOServer)
       rawRange === "custom"
         ? rawRange
         : "all";
-    res.json(leadRepo.getStats(accountId, dateRange, q.startDate, q.endDate));
+    const cacheKey = `${accountId}:${dateRange}:${q.startDate ?? ""}:${q.endDate ?? ""}`;
+    const now = Date.now();
+    const cached = statsCache.get(cacheKey);
+    if (cached && cached.expiresAt > now) {
+      res.json(cached.data);
+      return;
+    }
+    const data = leadRepo.getStats(accountId, dateRange, q.startDate, q.endDate);
+    if (statsCache.size > 50) statsCache.clear();
+    statsCache.set(cacheKey, { expiresAt: now + 5_000, data });
+    res.json(data);
   });
 
   apiRouter.get("/leads", (req, res) => {
@@ -77,6 +89,7 @@ export function registerLeadsOrdersRoutes(apiRouter: Router, io: SocketIOServer)
       pausedOnly: q.pausedOnly === "true",
       fbOnly: q.fbOnly === "true",
       excludeGroups: q.excludeGroups === "true",
+      compact: q.compact === "1" || q.compact === "true",
       dateRange: (q.dateRange as "today" | "7d" | "30d" | "all" | "custom") ?? "all",
       startDate: q.startDate,
       endDate: q.endDate,

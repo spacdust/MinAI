@@ -91,11 +91,71 @@ io.on("connection", (socket) => {
   });
 });
 
-// Serve React Vite static build in production
+// Serve React Vite static build in production with gzip + immutable asset caching
 const clientDistPath = path.join(env.rootDir, "client", "dist");
 if (env.nodeEnv === "production" && fs.existsSync(clientDistPath)) {
-  app.use(express.static(clientDistPath));
+  const staticGzipCache = new Map<string, { mtimeMs: number; gz: Buffer; contentType: string }>();
+  const STATIC_TYPES: Record<string, string> = {
+    ".js": "application/javascript; charset=utf-8",
+    ".css": "text/css; charset=utf-8",
+    ".svg": "image/svg+xml",
+    ".html": "text/html; charset=utf-8",
+  };
+
+  app.use((req, res, next) => {
+    if (req.method !== "GET" || req.path.startsWith("/api/") || req.path.startsWith("/socket.io")) {
+      next();
+      return;
+    }
+    const acceptEncoding = String(req.headers["accept-encoding"] ?? "");
+    const relPath = req.path === "/" ? "index.html" : req.path.replace(/^\/+/, "");
+    const ext = path.extname(relPath).toLowerCase();
+    const contentType = STATIC_TYPES[ext];
+    if (!contentType || !acceptEncoding.includes("gzip")) {
+      next();
+      return;
+    }
+    const filePath = path.resolve(clientDistPath, relPath);
+    if (!filePath.startsWith(path.resolve(clientDistPath)) || !fs.existsSync(filePath)) {
+      next();
+      return;
+    }
+    const stat = fs.statSync(filePath);
+    if (!stat.isFile() || stat.size < 1024) {
+      next();
+      return;
+    }
+    let cached = staticGzipCache.get(filePath);
+    if (!cached || cached.mtimeMs !== stat.mtimeMs) {
+      const raw = fs.readFileSync(filePath);
+      cached = { mtimeMs: stat.mtimeMs, gz: zlib.gzipSync(raw, { level: zlib.constants.Z_BEST_SPEED }), contentType };
+      if (staticGzipCache.size > 200) staticGzipCache.clear();
+      staticGzipCache.set(filePath, cached);
+    }
+    if (relPath.startsWith("assets/")) {
+      res.setHeader("Cache-Control", "public, max-age=31536000, immutable");
+    } else {
+      res.setHeader("Cache-Control", "no-cache");
+    }
+    res.setHeader("Content-Type", cached.contentType);
+    res.setHeader("Content-Encoding", "gzip");
+    res.setHeader("Vary", "Accept-Encoding");
+    res.end(cached.gz);
+  });
+
+  app.use(
+    express.static(clientDistPath, {
+      setHeaders: (res, filePath) => {
+        if (filePath.includes(`${path.sep}assets${path.sep}`)) {
+          res.setHeader("Cache-Control", "public, max-age=31536000, immutable");
+        } else if (filePath.endsWith(".html")) {
+          res.setHeader("Cache-Control", "no-cache");
+        }
+      },
+    })
+  );
   app.get("*", (_req, res) => {
+    res.setHeader("Cache-Control", "no-cache");
     res.sendFile(path.join(clientDistPath, "index.html"));
   });
 }

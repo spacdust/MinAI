@@ -279,7 +279,18 @@ export const leadRepo = {
             )
             .all(...params, limit, offset) as unknown as LeadWithMeta[]);
 
-    return { leads: attachLabelsToLeads(leads), total, page, totalPages };
+    const withLabels = attachLabelsToLeads(leads);
+    if (opts.compact) {
+      for (const l of withLabels) {
+        l.address = null;
+        l.notes = null;
+        l.shareloc_url = null;
+        if (l.last_message_preview && l.last_message_preview.length > 140) {
+          l.last_message_preview = `${l.last_message_preview.slice(0, 140)}…`;
+        }
+      }
+    }
+    return { leads: withLabels, total, page, totalPages };
   },
 
   forEachExportBatch(

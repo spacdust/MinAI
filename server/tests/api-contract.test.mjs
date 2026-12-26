@@ -1272,7 +1272,7 @@ describe("MinAI HTTP API & Socket.IO Contract Suite", () => {
     const text = await res.text();
     assert.ok(!text.includes("6281234500111"), "Non-ORDERED imported lead must be excluded by status=ORDERED");
 
-    const multiLabelRes = await fetch(`${baseUrl}/api/leads?accountId=1&labelId=lbl_a,lbl_b`);
+    const multiLabelRes = await fetch(`${baseUrl}/api/leads?accountId=1&labelId=lbl_a,lbl_b&compact=1`);
     assert.equal(multiLabelRes.status, 200);
     const multiLabelBody = await multiLabelRes.json();
     assert.ok(Array.isArray(multiLabelBody.leads));
