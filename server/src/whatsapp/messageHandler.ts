@@ -117,7 +117,13 @@ function unwrapMessageContent(m: WAMessage["message"]): WAMessage["message"] {
 }
 
 export function parseIncomingMessage(msg: WAMessage): ParsedIncomingMessage | null {
-  const m = unwrapMessageContent(msg.message);
+  const unwrapped = unwrapMessageContent(msg.message);
+  const m =
+    unwrapped?.associatedChildMessage?.message
+      ? unwrapMessageContent(unwrapped.associatedChildMessage.message) ?? unwrapped
+      : unwrapped?.botInvokeMessage?.message
+        ? unwrapMessageContent(unwrapped.botInvokeMessage.message) ?? unwrapped
+        : unwrapped;
   if (!m) return null;
 
   let interactiveFlowText = "";
@@ -281,6 +287,14 @@ export function parseIncomingMessage(msg: WAMessage): ParsedIncomingMessage | nu
   if (m.eventMessage?.name?.trim()) {
     const eventText = `📅 Acara: ${m.eventMessage.name.trim()}`;
     return { messageType: "text", displayText: eventText, aiText: eventText };
+  }
+
+  if (m.albumMessage) {
+    const imgCount = m.albumMessage.expectedImageCount ?? 0;
+    const vidCount = m.albumMessage.expectedVideoCount ?? 0;
+    const total = imgCount + vidCount;
+    const albumText = total > 0 ? `🖼️ Album (${total} media)` : "🖼️ Album Media";
+    return { messageType: "image", displayText: albumText, aiText: albumText };
   }
 
   // Ignore internal protocol, context-only, or reaction messages
@@ -664,8 +678,17 @@ export async function handleIncomingMessages(
       }
       debouncer.clear(jid, accountId);
 
+      const freshFromMeLead = leadRepo.findById(updatedLead.id) ?? updatedLead;
+      io.emit("lead:updated", {
+        accountId,
+        lead: {
+          ...freshFromMeLead,
+          last_sender: savedMsg.sender_type,
+          last_message_preview: savedMsg.content,
+          labels: labelRepo.getForLead(freshFromMeLead.id),
+        },
+      });
       io.emit("chat:message", { accountId, leadId: lead.id, message: savedMsg });
-      io.emit("lead:updated", { accountId, lead: updatedLead });
 
       logger.info(
         { accountId, jid, leadId: lead.id, pauseMinutes },
@@ -805,8 +828,16 @@ export async function handleIncomingMessages(
     });
 
     const freshLead = leadRepo.findById(lead.id) ?? lead;
+    io.emit("lead:updated", {
+      accountId,
+      lead: {
+        ...freshLead,
+        last_sender: savedMsg.sender_type,
+        last_message_preview: savedMsg.content,
+        labels: labelRepo.getForLead(freshLead.id),
+      },
+    });
     io.emit("chat:message", { accountId, leadId: lead.id, message: savedMsg });
-    io.emit("lead:updated", { accountId, lead: freshLead });
 
     void maybeRefreshLeadAvatar(accountId, freshLead, jid, io);
 

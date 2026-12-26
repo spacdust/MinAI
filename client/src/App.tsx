@@ -498,9 +498,13 @@ function DashboardShell() {
     const onChatMessage = (payload: { accountId?: number; leadId: number; message: Message }) => {
       if ((payload.accountId ?? activeAccountId) !== activeAccountId) return;
       setIncomingMessage(payload);
+      let missingLead = false;
       setLeads((prev) => {
         const target = prev.find((l) => l.id === payload.leadId);
-        if (!target) return prev;
+        if (!target) {
+          missingLead = true;
+          return prev;
+        }
         const updatedLead: Lead = {
           ...target,
           last_sender: payload.message.sender_type,
@@ -509,6 +513,12 @@ function DashboardShell() {
         };
         return [updatedLead, ...prev.filter((l) => l.id !== payload.leadId)];
       });
+      if (missingLead) {
+        void api
+          .getLeads({ limit: 400, compact: true })
+          .then((r) => setLeads(r.leads))
+          .catch(() => {});
+      }
       refreshStats();
     };
 
