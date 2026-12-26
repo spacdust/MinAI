@@ -142,6 +142,7 @@ export function KnowledgePage() {
   const [rawFiles, setRawFiles] = useState<Record<string, string>>({});
   const [activeTab, setActiveTab] = useState<KnowledgeTab>("products.md");
   const activeTabRef = useRef<KnowledgeTab>("products.md");
+  const [knowledgeLoaded, setKnowledgeLoaded] = useState(false);
   activeTabRef.current = activeTab;
   const [rawMode, setRawMode] = useState(false);
   const [rawDraft, setRawDraft] = useState("");
@@ -235,6 +236,7 @@ export function KnowledgePage() {
         const currentContent = res.rawFiles[currentFile] ?? "";
         setRawDraft(currentContent);
         syncVisualFromRaw(currentTab, currentContent);
+        setKnowledgeLoaded(true);
       });
       void api
         .getSettings()
@@ -350,6 +352,7 @@ export function KnowledgePage() {
   };
 
   const handleSave = async () => {
+    if (!knowledgeLoaded || saving) return;
     setSaving(true);
     const contentToSave = getCurrentSerializedContent();
     const file = getFileNameForTab(activeTab);
@@ -468,7 +471,7 @@ export function KnowledgePage() {
                   </>
                 )}
               </Button>
-              <Button size="sm" onClick={handleSave} disabled={saving}>
+              <Button size="sm" onClick={handleSave} disabled={saving || !knowledgeLoaded}>
                 <Save className="h-4 w-4" />
                 {saving ? "Menyimpan..." : "Simpan & Aktifkan"}
               </Button>
