@@ -1,0 +1,7 @@
+<?xml version='1.0' encoding='utf-8'?>
+<resources>
+    <string name="app_name">MinAI</string>
+    <string name="title_activity_main">MinAI</string>
+    <string name="package_name">com.spacdust.minai</string>
+    <string name="custom_url_scheme">com.spacdust.minai</string>
+</resources>

@@ -1,0 +1,685 @@
+<!doctype html>
+<html lang="id">
+  <head>
+    <meta charset="UTF-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+    <title>MinAI — Memperbarui Aplikasi...</title>
+    <style>
+      :root {
+        color-scheme: light dark;
+        --bg: #f4f7f5;
+        --card: rgba(255, 255, 255, 0.88);
+        --panel: rgba(241, 245, 249, 0.72);
+        --border: rgba(148, 163, 184, 0.32);
+        --text: #0f172a;
+        --muted: #64748b;
+        --track: rgba(148, 163, 184, 0.25);
+        --accent: #16a34a;
+        --accent-soft: rgba(22, 163, 74, 0.14);
+        --orb-a: rgba(22, 163, 74, 0.18);
+        --orb-b: rgba(14, 165, 233, 0.14);
+        --dot: rgba(15, 23, 42, 0.06);
+      }
+      @media (prefers-color-scheme: dark) {
+        :root {
+          --bg: #090b0f;
+          --card: rgba(21, 25, 34, 0.86);
+          --panel: rgba(30, 36, 48, 0.68);
+          --border: rgba(148, 163, 184, 0.18);
+          --text: #f4f4f5;
+          --muted: #94a3b8;
+          --track: rgba(51, 65, 85, 0.65);
+          --accent: #22c55e;
+          --accent-soft: rgba(34, 197, 94, 0.16);
+          --orb-a: rgba(34, 197, 94, 0.22);
+          --orb-b: rgba(14, 165, 233, 0.16);
+          --dot: rgba(255, 255, 255, 0.06);
+        }
+      }
+      * {
+        box-sizing: border-box;
+        margin: 0;
+        padding: 0;
+      }
+      body {
+        position: relative;
+        min-height: 100vh;
+        display: flex;
+        align-items: center;
+        justify-content: center;
+        padding: 16px;
+        overflow-x: hidden;
+        font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif;
+        background: var(--bg);
+        color: var(--text);
+      }
+      .ambient {
+        position: fixed;
+        inset: 0;
+        overflow: hidden;
+        pointer-events: none;
+        z-index: 0;
+      }
+      .ambient-grid {
+        position: absolute;
+        inset: 0;
+        background-image: radial-gradient(var(--dot) 1px, transparent 1px);
+        background-size: 24px 24px;
+      }
+      .orb {
+        position: absolute;
+        border-radius: 9999px;
+        filter: blur(72px);
+      }
+      .orb-a {
+        width: 380px;
+        height: 380px;
+        top: -90px;
+        left: -90px;
+        background: var(--orb-a);
+        animation: orbFloatA 11s ease-in-out infinite;
+      }
+      .orb-b {
+        width: 400px;
+        height: 400px;
+        bottom: -110px;
+        right: -90px;
+        background: var(--orb-b);
+        animation: orbFloatB 14s ease-in-out infinite;
+      }
+      @keyframes orbFloatA {
+        0%, 100% { transform: translate3d(0, 0, 0) scale(1); }
+        50% { transform: translate3d(28px, -22px, 0) scale(1.08); }
+      }
+      @keyframes orbFloatB {
+        0%, 100% { transform: translate3d(0, 0, 0) scale(1); }
+        50% { transform: translate3d(-26px, 24px, 0) scale(0.94); }
+      }
+      @keyframes cardEnter {
+        from { opacity: 0; transform: translate3d(0, 14px, 0) scale(0.97); }
+        to { opacity: 1; transform: translate3d(0, 0, 0) scale(1); }
+      }
+      @keyframes pulseRing {
+        0% { transform: scale(0.92); opacity: 0.7; }
+        75%, 100% { transform: scale(1.42); opacity: 0; }
+      }
+      @keyframes pulseRocket {
+        0%, 100% { transform: translate3d(0, 0, 0) scale(1); opacity: 1; }
+        50% { transform: translate3d(0, -1px, 0) scale(1.06); opacity: 0.82; }
+      }
+      @keyframes spin {
+        to { transform: rotate(360deg); }
+      }
+      @keyframes sheen {
+        0% { transform: translate3d(-100%, 0, 0); }
+        100% { transform: translate3d(250%, 0, 0); }
+      }
+      .card {
+        position: relative;
+        z-index: 1;
+        width: 100%;
+        max-width: 560px;
+        background: var(--card);
+        border: 1px solid var(--border);
+        border-radius: 20px;
+        padding: 24px;
+        box-shadow: 0 24px 64px rgba(0, 0, 0, 0.24);
+        backdrop-filter: blur(20px);
+        -webkit-backdrop-filter: blur(20px);
+        animation: cardEnter 280ms cubic-bezier(0.16, 1, 0.3, 1);
+      }
+      .header {
+        display: flex;
+        align-items: flex-start;
+        justify-content: space-between;
+        gap: 14px;
+        flex-wrap: wrap;
+      }
+      .header-left {
+        display: flex;
+        align-items: flex-start;
+        gap: 14px;
+        flex: 1;
+        min-width: 240px;
+      }
+      .core-wrap {
+        position: relative;
+        width: 46px;
+        height: 46px;
+        flex-shrink: 0;
+        border-radius: 14px;
+        border: 1px solid rgba(34, 197, 94, 0.32);
+        background: var(--accent-soft);
+        display: flex;
+        align-items: center;
+        justify-content: center;
+      }
+      .core-ring {
+        position: absolute;
+        inset: 0;
+        border-radius: 14px;
+        background: var(--accent-soft);
+        animation: pulseRing 2.1s cubic-bezier(0, 0, 0.2, 1) infinite;
+      }
+      .rocket-icon {
+        position: relative;
+        width: 22px;
+        height: 22px;
+        color: var(--accent);
+        animation: pulseRocket 1.8s ease-in-out infinite;
+      }
+      .title-row {
+        display: flex;
+        flex-wrap: wrap;
+        align-items: center;
+        gap: 8px;
+        margin-bottom: 4px;
+      }
+      .status-badge {
+        display: inline-flex;
+        align-items: center;
+        gap: 5px;
+        padding: 2px 8px;
+        border-radius: 999px;
+        border: 1px solid rgba(56, 189, 248, 0.38);
+        background: rgba(56, 189, 248, 0.12);
+        color: #38bdf8;
+        font-size: 10px;
+        font-weight: 600;
+      }
+      @media (prefers-color-scheme: light) {
+        .status-badge { color: #0284c7; }
+      }
+      h1 {
+        font-size: 17px;
+        font-weight: 700;
+        letter-spacing: -0.015em;
+      }
+      .subtitle {
+        font-size: 12px;
+        line-height: 1.5;
+        color: var(--muted);
+      }
+      .commit-pill {
+        display: none;
+        align-items: center;
+        gap: 6px;
+        padding: 5px 10px;
+        border-radius: 9px;
+        border: 1px solid var(--border);
+        background: var(--panel);
+        font-family: ui-monospace, SFMono-Regular, Menlo, monospace;
+        font-size: 11px;
+        color: var(--accent);
+        font-weight: 600;
+      }
+      .progress-section {
+        margin-top: 20px;
+      }
+      .progress-meta {
+        display: flex;
+        justify-content: space-between;
+        align-items: center;
+        gap: 10px;
+        font-size: 12.5px;
+        font-weight: 600;
+        margin-bottom: 7px;
+      }
+      .progress-stage {
+        min-width: 0;
+        overflow: hidden;
+        text-overflow: ellipsis;
+        white-space: nowrap;
+      }
+      .progress-pct {
+        color: var(--accent);
+        font-family: ui-monospace, SFMono-Regular, monospace;
+        font-size: 14px;
+        font-weight: 700;
+        font-variant-numeric: tabular-nums;
+        flex-shrink: 0;
+      }
+      .progress-track {
+        width: 100%;
+        height: 10px;
+        border-radius: 999px;
+        background: var(--track);
+        padding: 2px;
+        overflow: hidden;
+      }
+      .progress-fill {
+        position: relative;
+        height: 100%;
+        width: 10%;
+        border-radius: 999px;
+        background: linear-gradient(90deg, var(--accent), #4ade80);
+        transition: width 0.55s cubic-bezier(0.22, 1, 0.36, 1);
+        overflow: hidden;
+      }
+      .progress-fill::after {
+        content: "";
+        position: absolute;
+        inset: 0 auto 0 0;
+        width: 45%;
+        background: linear-gradient(90deg, transparent, rgba(255, 255, 255, 0.45), transparent);
+        animation: sheen 1.6s cubic-bezier(0.4, 0, 0.2, 1) infinite;
+      }
+      .progress-detail {
+        margin-top: 6px;
+        font-size: 11.5px;
+        color: var(--muted);
+        min-height: 16px;
+        word-break: break-word;
+      }
+      .steps {
+        margin-top: 14px;
+        display: grid;
+        grid-template-columns: repeat(2, minmax(0, 1fr));
+        gap: 8px;
+        font-size: 11.5px;
+      }
+      @media (max-width: 520px) {
+        .steps { grid-template-columns: 1fr; }
+      }
+      .step {
+        display: flex;
+        align-items: center;
+        gap: 8px;
+        padding: 8px 10px;
+        border-radius: 11px;
+        border: 1px solid var(--border);
+        background: var(--panel);
+        color: var(--muted);
+        transition: border-color 0.25s, color 0.25s, background 0.25s;
+      }
+      .step.active {
+        border-color: rgba(34, 197, 94, 0.45);
+        color: var(--text);
+        font-weight: 600;
+      }
+      .step.done {
+        border-color: rgba(34, 197, 94, 0.32);
+        background: var(--accent-soft);
+        color: var(--accent);
+        font-weight: 600;
+      }
+      .step-dot {
+        width: 16px;
+        height: 16px;
+        border-radius: 50%;
+        border: 2px solid var(--border);
+        display: inline-flex;
+        align-items: center;
+        justify-content: center;
+        font-size: 10px;
+        flex-shrink: 0;
+      }
+      .step.active .step-dot {
+        border-color: var(--accent);
+        border-top-color: transparent;
+        animation: spin 0.85s linear infinite;
+      }
+      .step.done .step-dot {
+        border-color: var(--accent);
+        background: var(--accent);
+        color: #fff;
+      }
+      .tips-box {
+        margin-top: 14px;
+        border: 1px solid var(--border);
+        border-radius: 13px;
+        background: var(--panel);
+        padding: 12px 14px;
+      }
+      .tips-head {
+        display: flex;
+        align-items: center;
+        justify-content: space-between;
+        gap: 8px;
+        margin-bottom: 6px;
+      }
+      .tips-badge {
+        display: inline-flex;
+        align-items: center;
+        gap: 6px;
+        padding: 2px 9px;
+        border-radius: 999px;
+        background: var(--accent-soft);
+        color: var(--accent);
+        font-size: 10.5px;
+        font-weight: 700;
+      }
+      .tips-nav {
+        display: flex;
+        align-items: center;
+        gap: 6px;
+      }
+      .tips-nav button {
+        padding: 3px 8px;
+        font-size: 11px;
+        border-radius: 6px;
+      }
+      .tips-title {
+        font-size: 12.5px;
+        font-weight: 700;
+        margin-bottom: 3px;
+      }
+      .tips-body {
+        font-size: 11.5px;
+        line-height: 1.5;
+        color: var(--muted);
+      }
+      .footer {
+        margin-top: 16px;
+        display: flex;
+        align-items: center;
+        justify-content: space-between;
+        gap: 10px;
+      }
+      .elapsed {
+        font-size: 11.5px;
+        color: var(--muted);
+        font-variant-numeric: tabular-nums;
+      }
+      button {
+        appearance: none;
+        border: 1px solid var(--border);
+        background: transparent;
+        color: var(--text);
+        font-size: 12px;
+        font-weight: 600;
+        padding: 7px 14px;
+        border-radius: 9px;
+        cursor: pointer;
+        transition: border-color 0.2s, color 0.2s;
+      }
+      button:hover {
+        border-color: var(--accent);
+        color: var(--accent);
+      }
+    </style>
+  </head>
+  <body>
+    <div class="ambient">
+      <div class="orb orb-a"></div>
+      <div class="orb orb-b"></div>
+      <div class="ambient-grid"></div>
+    </div>
+
+    <div class="card">
+      <div class="header">
+        <div class="header-left">
+          <div class="core-wrap">
+            <div class="core-ring"></div>
+            <svg
+              id="main-spinner"
+              class="rocket-icon"
+              viewBox="0 0 24 24"
+              fill="none"
+              stroke="currentColor"
+              stroke-width="2"
+              stroke-linecap="round"
+              stroke-linejoin="round"
+              aria-hidden="true"
+            >
+              <path d="M4.5 16.5c-1.5 1.26-2 5-2 5s3.74-.5 5-2c.71-.84.7-2.13-.09-2.91a2.18 2.18 0 0 0-2.91-.09z" />
+              <path d="m12 15-3-3a22 22 0 0 1 2-3.95A12.88 12.88 0 0 1 22 2c0 2.72-.78 7.5-6 11a22.35 22.35 0 0 1-4 2z" />
+              <path d="M9 12H4s.55-3.03 2-4c1.62-1.08 5 0 5 0" />
+              <path d="M12 15v5s3.03-.55 4-2c1.08-1.62 0-5 0-5" />
+            </svg>
+          </div>
+          <div>
+            <div class="title-row">
+              <h1 id="main-title">Memperbarui Aplikasi MinAI</h1>
+              <span class="status-badge">
+                <svg width="11" height="11" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+                  <path d="M12 20h.01" />
+                  <path d="M2 8.82a15 15 0 0 1 20 0" />
+                  <path d="M5 12.859a10 10 0 0 1 14 0" />
+                  <path d="M8.5 16.429a5 5 0 0 1 7 0" />
+                </svg>
+                Restart &amp; Reconnecting...
+              </span>
+            </div>
+            <p class="subtitle">
+              Proses pull, build ulang, &amp; restart berlangsung otomatis di latar. Sesi WhatsApp &amp; database pelanggan tetap aman.
+            </p>
+          </div>
+        </div>
+        <div class="commit-pill" id="commit-pill"></div>
+      </div>
+
+      <div class="progress-section">
+        <div class="progress-meta">
+          <span class="progress-stage" id="stage-label">Menghubungkan ke status update server...</span>
+          <span class="progress-pct" id="progress-pct">12%</span>
+        </div>
+        <div class="progress-track">
+          <div class="progress-fill" id="progress-fill"></div>
+        </div>
+        <div class="progress-detail" id="stage-detail">Memeriksa proses update aktif di server...</div>
+      </div>
+
+      <div class="steps">
+        <div class="step" id="step-1">
+          <span class="step-dot" id="dot-1"></span>
+          <span>1. Jeda Antrean WA Aman</span>
+        </div>
+        <div class="step" id="step-2">
+          <span class="step-dot" id="dot-2"></span>
+          <span>2. Tarik Update GitHub</span>
+        </div>
+        <div class="step" id="step-3">
+          <span class="step-dot" id="dot-3"></span>
+          <span>3. Build Client &amp; Server</span>
+        </div>
+        <div class="step" id="step-4">
+          <span class="step-dot" id="dot-4"></span>
+          <span>4. Nyalakan &amp; Verifikasi</span>
+        </div>
+      </div>
+
+      <div class="tips-box">
+        <div class="tips-head">
+          <span class="tips-badge" id="tip-badge">Tips CS • Memuat</span>
+          <div class="tips-nav">
+            <button type="button" id="tip-prev">&lt;</button>
+            <span id="tip-counter" style="font-size:10.5px;color:var(--muted);font-family:monospace">1/5</span>
+            <button type="button" id="tip-next">&gt;</button>
+          </div>
+        </div>
+        <div class="tips-title" id="tip-title"></div>
+        <div class="tips-body" id="tip-body"></div>
+      </div>
+
+      <div class="footer">
+        <span class="elapsed" id="elapsed-text">Waktu proses: 0 detik</span>
+        <button type="button" onclick="window.location.reload()">Muat Ulang</button>
+      </div>
+    </div>
+
+    <script>
+      (function () {
+        var STORAGE_KEY = "minai_live_update_state";
+        var TIPS = [
+          { badge: "Tips • Template", title: "Gunakan {cs} & {nama} Otomatis", body: "Variabel {cs} dan {nama} otomatis mengikuti profil akun WA di AI, Follow-Up, CRM, & Broadcast." },
+          { badge: "Tips • CRM", title: "Katalog Khusus CRM Multi-Aturan", body: "Atur katalog berbeda per Layer CRM, kondisi Tanpa Label, serta rentang jam promo di tab CRM." },
+          { badge: "Tips • Broadcast", title: "Promo Broadcast Per Customer", body: "Pilih profil promo & batas jam/tanggal langsung di halaman Buat Broadcast. Lewat batas waktu AI kembali ke harga normal." },
+          { badge: "Tips • Kotak Masuk", title: "Ketik / untuk Balasan Cepat", body: "Di ruang chat Kotak Masuk, ketik / untuk memanggil Balasan Cepat instan beserta nama pelanggan & CS." },
+          { badge: "Tips • Antrean", title: "Monitor Antrean Real-Time", body: "Pantau pesan Follow-Up, CRM, Reply AI, serta istirahat gelombang dari tombol pulsa hijau di TopBar." }
+        ];
+        var tipIdx = Math.floor(Math.random() * TIPS.length);
+        function renderTip() {
+          var t = TIPS[tipIdx];
+          var b = document.getElementById("tip-badge");
+          var ti = document.getElementById("tip-title");
+          var bo = document.getElementById("tip-body");
+          var c = document.getElementById("tip-counter");
+          if (b) b.textContent = t.badge;
+          if (ti) ti.textContent = t.title;
+          if (bo) bo.textContent = t.body;
+          if (c) c.textContent = (tipIdx + 1) + "/" + TIPS.length;
+        }
+        renderTip();
+        setInterval(function () { tipIdx = (tipIdx + 1) % TIPS.length; renderTip(); }, 6500);
+        document.getElementById("tip-prev").onclick = function () { tipIdx = (tipIdx - 1 + TIPS.length) % TIPS.length; renderTip(); };
+        document.getElementById("tip-next").onclick = function () { tipIdx = (tipIdx + 1) % TIPS.length; renderTip(); };
+
+        var saved = null;
+        try {
+          var raw = sessionStorage.getItem(STORAGE_KEY);
+          if (raw) saved = JSON.parse(raw);
+        } catch (e) {}
+
+        var now = Date.now();
+        var startedAt =
+          saved && saved.startedAt && now - saved.startedAt < 20 * 60 * 1000
+            ? Number(saved.startedAt)
+            : now;
+        var lastKnown =
+          saved && saved.updatedAt && now - saved.updatedAt < 5 * 60 * 1000
+            ? saved
+            : null;
+        var done = false;
+        var latestTargetCommit = "";
+
+        var fillEl = document.getElementById("progress-fill");
+        var pctEl = document.getElementById("progress-pct");
+        var stageEl = document.getElementById("stage-label");
+        var detailEl = document.getElementById("stage-detail");
+        var elapsedEl = document.getElementById("elapsed-text");
+        var titleEl = document.getElementById("main-title");
+        var commitPillEl = document.getElementById("commit-pill");
+
+        function persistState(state) {
+          try {
+            sessionStorage.setItem(STORAGE_KEY, JSON.stringify(state));
+          } catch (e) {}
+        }
+
+        function setStep(idx, state) {
+          var el = document.getElementById("step-" + idx);
+          var dot = document.getElementById("dot-" + idx);
+          if (!el || !dot) return;
+          el.className = "step" + (state ? " " + state : "");
+          dot.textContent = state === "done" ? "✓" : "";
+        }
+
+        function renderState(st) {
+          if (!st) return;
+          if (st.startedAt && st.startedAt > 0) startedAt = Number(st.startedAt);
+          if (st.targetCommit) latestTargetCommit = st.targetCommit;
+          var pct = Math.max(0, Math.min(100, Number(st.progress || 0)));
+          var stepNum = Math.max(1, Math.min(4, Number(st.step || 1)));
+
+          if (fillEl) fillEl.style.width = pct + "%";
+          if (pctEl) pctEl.textContent = pct + "%";
+          if (stageEl) stageEl.textContent = st.label || "Memperbarui aplikasi...";
+          if (commitPillEl && st.fromCommit && st.targetCommit && st.fromCommit !== st.targetCommit) {
+            commitPillEl.style.display = "inline-flex";
+            commitPillEl.textContent = st.fromCommit + " → " + st.targetCommit;
+          }
+          if (detailEl) {
+            detailEl.textContent = st.detail || "Memproses pembaruan server...";
+          }
+
+          for (var i = 1; i <= 4; i++) {
+            if (st.phase === "done") {
+              setStep(i, "done");
+            } else if (i < stepNum) {
+              setStep(i, "done");
+            } else if (i === stepNum) {
+              setStep(i, "active");
+            } else {
+              setStep(i, "");
+            }
+          }
+
+          persistState({
+            startedAt: startedAt,
+            updatedAt: Date.now(),
+            step: stepNum,
+            progress: pct,
+            phase: st.phase,
+            label: st.label,
+            detail: st.detail,
+            fromCommit: st.fromCommit,
+            targetCommit: st.targetCommit,
+          });
+        }
+
+        if (lastKnown) {
+          renderState(lastKnown);
+        } else {
+          persistState({ startedAt: startedAt, updatedAt: now, step: 1, progress: 10, phase: "stopping" });
+        }
+
+        function tickElapsed() {
+          if (done) return;
+          var sec = Math.max(0, Math.floor((Date.now() - startedAt) / 1000));
+          if (elapsedEl) elapsedEl.textContent = "Waktu proses: " + sec + " detik";
+        }
+        setInterval(tickElapsed, 1000);
+        tickElapsed();
+
+        function finishReload() {
+          if (done) return;
+          done = true;
+          try {
+            sessionStorage.removeItem(STORAGE_KEY);
+            sessionStorage.removeItem("minai_update_active_session");
+            sessionStorage.setItem("minai_just_updated_commit", latestTargetCommit || "");
+            localStorage.setItem("minai_active_tab", "overview");
+            if (window.history && window.history.replaceState) {
+              window.history.replaceState(null, "", "#overview");
+            }
+          } catch (e) {}
+          for (var i = 1; i <= 4; i++) setStep(i, "done");
+          if (fillEl) fillEl.style.width = "100%";
+          if (pctEl) pctEl.textContent = "100%";
+          if (stageEl) stageEl.textContent = "Pembaruan selesai! Mengalihkan ke Dashboard...";
+          if (titleEl) titleEl.textContent = "Pembaruan Selesai!";
+          setTimeout(function () {
+            window.location.reload();
+          }, 900);
+        }
+
+        function checkRealHealthAndFinish() {
+          return fetch("/api/health", { cache: "no-store" })
+            .then(function (h) {
+              if (!h.ok) return false;
+              return h.json().then(function (j) { return Boolean(j && j.ok === true && !j.updating); }).catch(function () { return false; });
+            })
+            .then(function (healthy) {
+              if (healthy) finishReload();
+            });
+        }
+
+        function poll() {
+          if (done) return;
+          fetch("/api/system/update-progress", { cache: "no-store" })
+            .then(function (res) {
+              if (!res.ok) return null;
+              return res.json();
+            })
+            .then(function (data) {
+              if (data && data.phase && data.phase !== "idle") {
+                renderState(data);
+                if (data.phase === "done" || data.active === false) {
+                  return checkRealHealthAndFinish();
+                }
+                return;
+              }
+              return checkRealHealthAndFinish();
+            })
+            .catch(function () {})
+            .finally(function () {
+              if (!done) setTimeout(poll, 1200);
+            });
+        }
+
+        poll();
+      })();
+    </script>
+  </body>
+</html>
